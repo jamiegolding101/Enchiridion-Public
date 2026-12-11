@@ -22,8 +22,9 @@ final class ChatGptPlanProtocol {
     static final String RESOURCE = "https://api.openai.com/v1";
     static final String DIRECT_SCOPE = "chatgpt.tokens.use.direct";
     static final class Failure extends Exception {
-        final String code;
-        Failure(String code) { super(code); this.code = code; }
+        final String code, detail;
+        Failure(String code) { this(code, code); }
+        Failure(String code, String detail) { super(code); this.code = code; this.detail = detail; }
     }
     static final class Callback {
         final String code, clientId;

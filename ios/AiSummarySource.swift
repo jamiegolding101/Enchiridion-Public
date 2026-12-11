@@ -108,8 +108,9 @@ enum AiSummarySource {
             case "Mood" where (1...5).contains(amount) && amount.rounded() == amount:
                 totals["Mood (out of 5)", default: 0] += amount
                 moodCount += 1
-            case "Energy" where (1...5).contains(amount) && amount.rounded() == amount:
-                totals["Energy (out of 5)", default: 0] += amount
+            case "Energy":
+                guard let normalized = JournalRatings.energy(amount, unit: record.unit) else { continue }
+                totals["Energy (out of 10)", default: 0] += normalized
                 energyCount += 1
             case "Sleep":
                 if record.unit == "hours" { totals["Sleep (hours)", default: 0] += amount }
@@ -125,7 +126,7 @@ enum AiSummarySource {
         }
 
         if moodCount > 0 { totals["Mood (out of 5)"] = totals["Mood (out of 5)", default: 0] / Double(moodCount) }
-        if energyCount > 0 { totals["Energy (out of 5)"] = totals["Energy (out of 5)", default: 0] / Double(energyCount) }
+        if energyCount > 0 { totals["Energy (out of 10)"] = totals["Energy (out of 10)", default: 0] / Double(energyCount) }
         var values: [String: Any] = totals.filter { $0.value.isFinite }.mapValues { $0 as Any }
         if foodCount > 0 { values["Food logs (count)"] = foodCount }
         if let socialised { values["Socialised"] = socialised }

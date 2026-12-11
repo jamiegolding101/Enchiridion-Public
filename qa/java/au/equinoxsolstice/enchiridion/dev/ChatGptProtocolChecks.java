@@ -90,6 +90,11 @@ final class ChatGptProtocolChecks {
                 .put(new JSONObject().put("type", "output_text").put("text", "Synthetic result 🌿"))))));
         String partial = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\r\n\r\n";
         expect(ChatGptPlanClient.completedText(new StringReader(partial + "data: " + completed + "\r\n\r\n"), () -> false).equals("Synthetic result 🌿"), "only completed response returned");
+        String metadataOnly = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n";
+        expect(ChatGptPlanClient.completedText(new StringReader(partial + metadataOnly), () -> false).equals("partial"), "streamed text accepted only after metadata terminal event");
+        String textDone = "data: {\"type\":\"response.output_text.done\",\"text\":\"Final synthetic text\"}\n\n";
+        expect(ChatGptPlanClient.completedText(new StringReader(partial + textDone + metadataOnly), () -> false).equals("Final synthetic text"), "done text replaces deltas rather than duplicating them");
+        rejected(() -> ChatGptPlanClient.completedText(new StringReader(metadataOnly), () -> false), "invalid_response");
         rejected(() -> ChatGptPlanClient.completedText(new StringReader(partial), () -> false), "interrupted_stream");
         rejected(() -> ChatGptPlanClient.completedText(new StringReader("data: " + completed + "\n\n"), () -> true), "cancelled");
         rejected(() -> ChatGptPlanClient.completedText(new StringReader("data: {\"type\":\"response.incomplete\"}\n\n"), () -> false), "inference_failed");

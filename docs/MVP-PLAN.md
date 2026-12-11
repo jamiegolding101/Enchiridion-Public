@@ -13,9 +13,9 @@ Completion means working tester installations on both platforms, including one s
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
 | Android journal | Native 0.12 rebuilt, signature-verified, installed in place and cold-launched on 12 December | Tester distribution and a synthetic data-preservation check across versions |
-| Android device tests | 216 journal checks passed on the A069/API 37; 32 native ChatGPT protocol cases bring the passing total to 248 | Live direct-account sample request and extended reminder delivery checks |
+| Android device tests | 216 journal checks passed on the A069/API 37; the latest protocol-only run passed 35 native ChatGPT checks | Live direct-account sample request and extended reminder delivery checks |
 | iPhone | 0.13 Xcode simulator build and prompt checks pass at `24aec47`; all 48 review, goal, migration and storage checks pass | Simulator UI/device QA, signing/distribution; custom habits, targets and reminders remain Android-only |
-| Direct ChatGPT | 13 Node and 32 native Android protocol cases pass; Android browser authorization returns to the device loopback callback | Debug exchange/model step; prove live inference, iPhone route, production credential lifecycle and journal integration |
+| Direct ChatGPT | 13 Node and 35 native Android protocol cases pass; Android browser callback, verified identity and account models succeeded | Sample returned `invalid_response`; retest updated handler, prove iPhone route, production credential lifecycle and journal integration |
 | Web companion | Eight model/API tests and browser persistence checks pass on 11 December | Remains a companion; not accepted as a substitute for the mobile MVP |
 | Source hosting | 47 source files imported into private `jamiegolding101/Enchiridion` and verified against local Git blob hashes; existing license preserved | Keep tested source and QA results current |
 
@@ -33,7 +33,7 @@ An unsigned simulator build does not install on testers' iPhones. Apple's suppor
 
 ## Direct ChatGPT gate
 
-OpenAI documents an OSS/local-app route with dynamic registration, a stable host identifier, PKCE, state/nonce validation, ID-token signature verification and an HTTP loopback callback. Its native-mobile guide describes a reviewed public client with HTTPS Universal/App Links. The Android QA connection check received a real browser callback on 12 December, but the next exchange/identity/model step failed. End-to-end inference and the iPhone callback route are still unproven.
+OpenAI documents an OSS/local-app route with dynamic registration, a stable host identifier, PKCE, state/nonce validation, ID-token signature verification and an HTTP loopback callback. Its native-mobile guide describes a reviewed public client with HTTPS Universal/App Links. The Android QA connection check received a real browser callback on 12 December and subsequently completed identity validation and model lookup. Its fixed sample stopped with `invalid_response`; an updated response handler is installed for retesting. End-to-end inference and the iPhone callback route are still unproven.
 
 Before building a production connection, prove the chosen mobile callback and account route using synthetic content on Android and iPhone. If a reviewed client is required, external access and review become release dependencies. Do not use another application's OAuth client ID or assume the owner's ChatGPT subscription is an app-wide API allowance.
 

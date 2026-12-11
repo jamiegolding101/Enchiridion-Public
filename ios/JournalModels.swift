@@ -8,6 +8,17 @@ struct LogItem: Codable, Identifiable {
     var unit: String
 }
 
+enum JournalRatings {
+    static func energy(_ amount: Double, unit: String) -> Double? {
+        guard amount.isFinite, amount.rounded() == amount else { return nil }
+        switch unit.replacingOccurrences(of: " ", with: "") {
+        case "/10": return (1...10).contains(amount) ? amount : nil
+        case "/5": return (1...5).contains(amount) ? amount * 2 : nil
+        default: return nil
+        }
+    }
+}
+
 struct DailyNote: Codable {
     var body = ""
     var goals = ""

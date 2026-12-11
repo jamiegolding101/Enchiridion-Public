@@ -49,7 +49,7 @@ struct IosAiSummaryChecks {
             reflections: ["Gratitude": "private reflection"]))
         let expandedHabits = try create([expanded])
         precondition(expandedHabits.prompt.contains("\"Sleep (hours)\":8"))
-        precondition(expandedHabits.prompt.contains("\"Energy (out of 5)\":3"))
+        precondition(expandedHabits.prompt.contains("\"Energy (out of 10)\":6"))
         precondition(expandedHabits.prompt.contains("\"Socialised\":false"))
         precondition(!expandedHabits.prompt.contains("private"))
         let expandedWriting = try create([expanded], habits: false, writing: true)

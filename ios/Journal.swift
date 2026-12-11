@@ -1,5 +1,17 @@
 import SwiftUI
 import Foundation
+import UIKit
+
+struct JournalKeyboardToolbar: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Done typing") {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }.accessibilityIdentifier("dismiss-journal-keyboard")
+        }
+    }
+}
 
 final class JournalStore: ObservableObject {
     @Published var day = Date()
@@ -194,7 +206,7 @@ struct DailyScreen: View {
                                 }
                             }
                             Button("Add " + category.lowercased()) {
-                                let unit = category == "Water" ? "L" : ["Mood", "Energy"].contains(category) ? "/ 5"
+                                let unit = category == "Water" ? "L" : category == "Mood" ? "/ 5" : category == "Energy" ? "/ 10"
                                     : category == "Sleep" ? "hours" : category == "Food" ? "Meal" : category == "Socialising" ? "" : "min"
                                 editing = LogItem(category: category, value: "", unit: unit)
                             }
@@ -210,6 +222,7 @@ struct DailyScreen: View {
                 Text("Equinox and Solstice Health and Wellness").font(.footnote)
             }.scrollDismissesKeyboard(.interactively).navigationTitle("Enchiridion")
             .toolbar {
+                JournalKeyboardToolbar()
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu("Menu") {
                         Button("Calendar") { if journal.prepareToLeave() { showingCalendar = true } }
@@ -403,7 +416,9 @@ struct RecordEditor: View {
         if record.category == "Socialising" { return ["Yes", "No"].contains(record.value) }
         guard let value = JournalMetric.number(record.value) else { return false }
         if record.category == "Water" || record.category == "Sleep" { return true }
-        return value.rounded() == value && (!["Mood", "Energy"].contains(record.category) || (1...5).contains(value))
+        if record.category == "Mood" { return value.rounded() == value && (1...5).contains(value) }
+        if record.category == "Energy" { return value.rounded() == value && (1...10).contains(value) }
+        return value.rounded() == value
     }
     var body: some View {
         NavigationStack {
@@ -415,8 +430,8 @@ struct RecordEditor: View {
                         Text("No").tag("No")
                     }
                 } else {
-                    TextField(record.category == "Food" ? "Food or meal" : ["Mood", "Energy"].contains(record.category)
-                              ? "Rating from 1 to 5" : record.category == "Water" ? "Amount"
+                    TextField(record.category == "Food" ? "Food or meal" : record.category == "Mood" ? "Mood from 1 to 5"
+                              : record.category == "Energy" ? "Energy from 1 to 10" : record.category == "Water" ? "Amount"
                               : record.category == "Sleep" ? "Hours" : "Minutes", text: $record.value)
                         .keyboardType(record.category == "Food" ? .default : .decimalPad)
                         .accessibilityIdentifier("log-value")
@@ -447,6 +462,11 @@ struct RecordEditor: View {
             if record.category == "Sleep", record.unit == "min", let minutes = JournalMetric.number(record.value) {
                 record.value = String(minutes / 60)
                 record.unit = "hours"
+            }
+            if record.category == "Energy", record.unit.replacingOccurrences(of: " ", with: "") == "/5",
+               let old = JournalMetric.number(record.value), let normalized = JournalRatings.energy(old, unit: record.unit) {
+                record.value = String(Int(normalized))
+                record.unit = "/ 10"
             }
         }
         .overlay {

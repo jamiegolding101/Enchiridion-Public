@@ -211,6 +211,7 @@ struct ReviewsScreen: View {
             .navigationTitle(review.period.label + " review")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                JournalKeyboardToolbar()
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { if review.prepareToLeave() { dismiss() } }
                 }

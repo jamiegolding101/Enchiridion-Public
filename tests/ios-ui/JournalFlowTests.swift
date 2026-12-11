@@ -6,15 +6,25 @@ final class JournalFlowTests: XCTestCase {
 
     private func reveal(_ element: XCUIElement, name: String, up: Bool = true,
                         file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<12 {
-            // A lazy Form row can report hittable while sitting beneath the
-            // navigation bar. Keep inputs clear of that covered area.
-            if element.exists && element.isHittable && element.frame.minY > 100
-                && element.frame.maxY < app.frame.maxY - 40 { return }
-            if element.exists && element.frame.minY <= 100 { app.swipeDown(); continue }
-            if element.exists && element.frame.maxY >= app.frame.maxY - 40 { app.swipeUp(); continue }
-            if up { app.swipeUp() } else { app.swipeDown() }
+        for _ in 0..<24 {
+            let bounds = app.frame
+            let keyboard = app.keyboards.firstMatch
+            let bottom = keyboard.exists ? keyboard.frame.minY - 8 : bounds.maxY - 40
+            let top = bounds.minY + 110
+            let visible = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
+            if element.exists && element.isHittable
+                && element.frame.intersection(visible).height >= min(44, element.frame.height) { return }
+            let scrollUp = element.exists ? element.frame.midY > visible.midY : up
+            // Short drags in the Form margin avoid scrolling inside a text
+            // editor and avoid overshooting a row in alternating directions.
+            let fromY = top + visible.height * (scrollUp ? 0.72 : 0.28)
+            let toY = top + visible.height * (scrollUp ? 0.28 : 0.72)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let from = origin.withOffset(CGVector(dx: bounds.width * 0.96, dy: fromY - bounds.minY))
+            let to = origin.withOffset(CGVector(dx: bounds.width * 0.96, dy: toY - bounds.minY))
+            from.press(forDuration: 0.05, thenDragTo: to)
         }
+        print("Unreachable synthetic test element: \(name)\n\(app.debugDescription)")
         XCTFail("Could not reach " + name, file: file, line: line)
     }
 
@@ -25,6 +35,8 @@ final class JournalFlowTests: XCTestCase {
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
         element.tap()
         element.typeText(text)
+        let dismiss = app.buttons["dismiss-journal-keyboard"]
+        if dismiss.exists && dismiss.isHittable { dismiss.tap() }
     }
 
     private func menu(_ item: String) {
@@ -54,6 +66,12 @@ final class JournalFlowTests: XCTestCase {
         let amount = app.textFields["log-value"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         type("0.25", in: amount, name: "water amount")
+        app.buttons["Save"].tap()
+
+        let energy = app.buttons["Add energy"]
+        reveal(energy, name: "energy log")
+        energy.tap()
+        type("9", in: app.textFields["log-value"], name: "ten-point energy rating")
         app.buttons["Save"].tap()
 
         let next = app.buttons["next-day"]
@@ -88,6 +106,9 @@ final class JournalFlowTests: XCTestCase {
         let waterTotal = app.staticTexts["0.25 L"]
         reveal(waterTotal, name: "weekly water total")
         XCTAssertTrue(waterTotal.exists)
+        let energyAverage = app.staticTexts["9 out of 10"]
+        reveal(energyAverage, name: "weekly ten-point energy average")
+        XCTAssertTrue(energyAverage.exists)
         app.buttons["Done"].tap()
         menu("Weekly")
         reveal(completedGoal, name: "saved weekly goal")

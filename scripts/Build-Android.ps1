@@ -34,6 +34,7 @@ if ($QA) {
     $manifest = $manifest.Replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/><application ')
     $manifest = $manifest.Replace('</application>', '<activity android:name=".ChatGptConnectionCheck" android:label="ChatGPT connection check" android:launchMode="singleTask" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="enchiridion-check" android:host="return"/></intent-filter></activity></application>')
     $manifest = $manifest.Replace('</manifest>', '<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.LiveChecks" android:targetPackage="au.equinoxsolstice.enchiridion.qacheck"/></manifest>')
+    $manifest = $manifest.Replace('</manifest>', '<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.ConnectionProtocolChecks" android:targetPackage="au.equinoxsolstice.enchiridion.qacheck"/></manifest>')
 }
 [IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
 Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resources.zip")

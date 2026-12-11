@@ -34,6 +34,8 @@ public final class ChatGptConnectionCheck extends Activity {
     private volatile ServerSocket listener;
     private volatile ChatGptPlanClient client;
     private volatile ChatGptPlanClient.Credentials credentials;
+    private final Object foregroundLock = new Object();
+    private volatile boolean foreground;
     private SharedPreferences registration;
     private SharedPreferences result;
     private TextView status;
@@ -67,6 +69,7 @@ public final class ChatGptConnectionCheck extends Activity {
         cancel = button(content, "Cancel and clear connection", () -> clear(true));
         GradientDrawable secondary = new GradientDrawable(); secondary.setColor(0xffedf6ee); secondary.setCornerRadius(padding);
         secondary.setStroke(2, 0xff19634f); cancel.setBackground(secondary); cancel.setBackgroundTintList(null); cancel.setTextColor(0xff19634f);
+        preflight();
     }
     private TextView text(LinearLayout parent, String value, int size) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(0xff20352f);
@@ -85,6 +88,27 @@ public final class ChatGptConnectionCheck extends Activity {
     private void update(int version, Runnable action) {
         runOnUiThread(() -> { if (generation == version && !isFinishing() && !isDestroyed()) action.run(); });
     }
+    private void preflight() {
+        int version = generation;
+        connect.setEnabled(false);
+        status.setText("Checking the sign-in service before opening your account…");
+        result.edit().clear().putString("state", "checking_connectivity").commit();
+        worker.execute(() -> {
+            try {
+                new ChatGptPlanClient().checkService();
+                update(version, () -> {
+                    result.edit().clear().putString("state", "ready").putBoolean("service_reachable", true).commit();
+                    connect.setEnabled(true); status.setText("Sign-in service reached. Tap Continue with ChatGPT when you’re ready.");
+                });
+            } catch (Exception error) {
+                String diagnostic = error.getClass().getSimpleName();
+                update(version, () -> {
+                    result.edit().clear().putString("state", "connectivity_failed").putString("diagnostic", diagnostic).commit();
+                    status.setText("The sign-in service could not be reached from this app. No account connection was attempted. Tap Cancel and clear connection, then reopen this check to retry.");
+                });
+            }
+        });
+    }
     private void connect() {
         clear(false);
         int version = ++generation;
@@ -99,7 +123,7 @@ public final class ChatGptConnectionCheck extends Activity {
             try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
                 ownedListener = server;
                 listener = server; server.setSoTimeout(1000);
-                String selected = registration.getString("client", null);
+                String selected = registration.getString("client", registration.getString("pending_client", null));
                 Attempt attempt = new Attempt(registration.getString("host", ""), server.getLocalPort(), selected, System.currentTimeMillis());
                 String address = attempt.authorizationUrl();
                 update(version, () -> {
@@ -107,7 +131,17 @@ public final class ChatGptConnectionCheck extends Activity {
                     catch (Exception error) { clear(true); status.setText("No browser is available for sign-in."); }
                 });
                 Callback callback = receive(server, attempt, version);
+                registration.edit().putString("pending_client", callback.clientId).commit();
                 if (listener == server) listener = null;
+                update(version, () -> {
+                    result.edit().clear().putString("state", "waiting_for_app_return").commit();
+                    status.setText("Sign-in returned. Finish connecting here after returning from the browser.");
+                });
+                synchronized (foregroundLock) {
+                    while (!foreground && generation == version && System.currentTimeMillis() < attempt.expiresAt) foregroundLock.wait(1000);
+                }
+                if (generation != version) throw new Failure("cancelled");
+                if (!foreground) throw new Failure("expired_attempt");
                 phase = "code_exchange_and_identity";
                 received = transport.exchange(attempt, callback);
                 String expected = registration.getString("subject", null);
@@ -123,7 +157,7 @@ public final class ChatGptConnectionCheck extends Activity {
                     }
                 }
                 if (ids.isEmpty()) throw new Failure("no_models");
-                registration.edit().putString("client", received.clientId).putString("subject", received.subject).commit();
+                registration.edit().putString("client", received.clientId).putString("subject", received.subject).remove("pending_client").commit();
                 synchronized (this) {
                     if (generation != version) throw new Failure("cancelled");
                     credentials = received;
@@ -138,7 +172,7 @@ public final class ChatGptConnectionCheck extends Activity {
                 });
             } catch (Exception error) {
                 String code = error instanceof Failure ? ((Failure) error).code : "connection_failed";
-                String step = phase, diagnostic = error.getClass().getSimpleName();
+                String step = phase.equals("browser_callback") ? phase : transport.step(), diagnostic = error.getClass().getSimpleName();
                 update(version, () -> {
                     result.edit().clear().putString("state", "stopped").putString("code", code)
                         .putString("step", step).putString("diagnostic", diagnostic).commit();
@@ -200,28 +234,42 @@ public final class ChatGptConnectionCheck extends Activity {
         int version = generation;
         String model = modelIds.get(models.getSelectedItemPosition());
         send.setEnabled(false); models.setEnabled(false); status.setText("Sending the fixed sample message…");
+        send.setText("Send connection check");
         result.edit().clear().putString("state", "sending_sample").commit();
         ChatGptPlanClient transport = client;
         worker.execute(() -> {
             String outcome;
             boolean passed = false;
+            String failureCode = "", failureDetail = "";
             try { outcome = "Direct connection succeeded using " + model + ":\n\n" + transport.generate(account, model, SAMPLE); passed = true; }
-            catch (Exception error) { outcome = "Connection check stopped: " + (error instanceof Failure ? ((Failure) error).code : "request_failed") + ". No journal data was sent."; }
-            boolean revoked = new ChatGptPlanClient().revoke(account);
-            synchronized (this) {
-                if (credentials == account) credentials = null;
-                if (generation == version) result.edit().clear().putString("state", passed ? "passed" : "failed")
-                    .putString("model", model).putBoolean("remote_revocation_confirmed", revoked).commit();
+            catch (Exception error) {
+                failureCode = error instanceof Failure ? ((Failure) error).code : "request_failed";
+                failureDetail = error instanceof Failure ? ((Failure) error).detail : error.getClass().getSimpleName();
+                outcome = "Connection check stopped: " + failureCode + " (" + failureDetail + "). No journal data was sent.";
             }
-            String message = outcome + (revoked ? "\n\nRenewable session ended. Tokens cleared from this check."
+            boolean revoked = passed && new ChatGptPlanClient().revoke(account);
+            synchronized (this) {
+                if (passed && credentials == account) credentials = null;
+                if (generation == version) result.edit().clear().putString("state", passed ? "passed" : "failed")
+                    .putString("model", model).putBoolean("remote_revocation_confirmed", revoked)
+                    .putString("code", failureCode).putString("detail", failureDetail)
+                    .putString("response_shape", transport.safeDiagnostics()).putBoolean("session_retained_for_retry", !passed).commit();
+            }
+            String message = outcome + (!passed ? "\n\nThe connection remains in memory for a retry. Use Cancel and clear connection to end it."
+                : revoked ? "\n\nRenewable session ended. Tokens cleared from this check."
                 : "\n\nTokens cleared from this check. Remote revocation was not confirmed; disconnect Enchiridion in ChatGPT Settings.");
-            update(version, () -> { connect.setEnabled(true); status.setText(message); });
+            boolean success = passed;
+            update(version, () -> {
+                connect.setEnabled(success); send.setEnabled(!success); models.setEnabled(!success);
+                if (!success) send.setText("Retry connection check"); status.setText(message);
+            });
         });
     }
     private void clear(boolean show) {
         final int version;
         final ChatGptPlanClient.Credentials account;
         synchronized (this) { version = ++generation; account = credentials; credentials = null; }
+        synchronized (foregroundLock) { foregroundLock.notifyAll(); }
         ServerSocket server = listener; listener = null;
         try { if (server != null) server.close(); } catch (Exception ignored) {}
         if (client != null) client.cancel();
@@ -238,4 +286,9 @@ public final class ChatGptConnectionCheck extends Activity {
     }
     @Override protected void onDestroy() { clear(false); worker.shutdown(); super.onDestroy(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); }
+    @Override protected void onResume() {
+        super.onResume();
+        synchronized (foregroundLock) { foreground = true; foregroundLock.notifyAll(); }
+    }
+    @Override protected void onPause() { foreground = false; super.onPause(); }
 }

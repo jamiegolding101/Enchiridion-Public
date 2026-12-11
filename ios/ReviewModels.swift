@@ -96,7 +96,8 @@ enum JournalMetric: String, CaseIterable, Identifiable {
         case .water: return "L"
         case .food: return "logs"
         case .sleep: return "hours"
-        case .mood, .energy: return "out of 5"
+        case .mood: return "out of 5"
+        case .energy: return "out of 10"
         case .socialising: return "days"
         default: return "minutes"
         }
@@ -131,7 +132,8 @@ enum JournalMetric: String, CaseIterable, Identifiable {
                 if record.value == "No" { return 0 }
             }
             guard let amount = Self.number(record.value) else { return nil }
-            if isAverage { return (1...5).contains(amount) && amount.rounded() == amount ? amount : nil }
+            if self == .mood { return (1...5).contains(amount) && amount.rounded() == amount ? amount : nil }
+            if self == .energy { return JournalRatings.energy(amount, unit: record.unit) }
             if self == .water { return Self.litres(amount, unit: record.unit) }
             if self == .socialising { return amount.rounded() == amount ? (amount > 0 ? 1 : 0) : nil }
             if self == .sleep { return record.unit == "hours" ? amount : record.unit == "min" ? amount / 60 : nil }
