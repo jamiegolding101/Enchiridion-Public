@@ -10,7 +10,7 @@ The default is 30 days of enabled habit totals and counts. Daily writing is off 
 
 The app marks the copied prompt sensitive and opens ChatGPT without putting any journal text into the URL. Withdrawing consent clears saved replies and the app’s prompt from the current clipboard if it is still there. The original journal and trackers remain on the device. Use ChatGPT’s own controls to manage any copy sent there. Temporary Chat keeps the conversation out of history and may retain a copy for a limited time. [ChatGPT Free tier](https://help.openai.com/en/articles/9275245-using-chatgpts-free-tier-faq) · [Temporary Chat](https://help.openai.com/en/articles/8914046-temporary-chat-faq)
 
-iOS limits clipboard sharing to the current device and sets a five-minute expiration. Clipboard cleanup on withdrawal applies to the prompt copied during the current app session. Each platform uses the trackers it already supports. For example, iOS counts food logs together because its journal does not distinguish meals and snacks.
+iOS limits clipboard sharing to the current device and sets a five-minute expiration. Clipboard cleanup on withdrawal applies to the prompt copied during the current app session. Each platform uses the trackers it already supports. The iOS prompt currently combines food logs into one count. The 0.13 iOS source adds Sleep/Energy values and includes intentions, daily goals and guided answers only when daily writing is selected.
 
 ## Owner decisions
 

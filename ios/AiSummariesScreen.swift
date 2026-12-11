@@ -309,7 +309,7 @@ private struct AiReplyEditor: View {
         guard !text.isEmpty else { error = "Paste a ChatGPT reply first."; return }
         guard text.utf16.count <= 24_000 else { error = "Choose a shorter reply to save."; return }
         do { try save(text); dismiss() }
-        catch { error = "Could not save the summary. Check that AI summaries are enabled and try again." }
+        catch { self.error = "Could not save the summary. Check that AI summaries are enabled and try again." }
     }
 }
 

@@ -39,6 +39,23 @@ struct IosAiSummaryChecks {
         precondition(full.dayCount == 3 && full.start == day(-40) && full.prompt.contains("older reflection"))
         precondition(!full.prompt.contains("future reflection"))
 
+        let expanded = DatedDailyNote(day: end, note: DailyNote(records: [
+            LogItem(category: "Sleep", value: "7.5", unit: "hours"),
+            LogItem(category: "Sleep", value: "30", unit: "min"),
+            LogItem(category: "Energy", value: "2", unit: "/ 5"),
+            LogItem(category: "Energy", value: "4", unit: "/ 5"),
+            LogItem(category: "Socialising", value: "No", unit: "")
+        ], intention: "private intention", tasks: [JournalTask(title: "private goal")],
+            reflections: ["Gratitude": "private reflection"]))
+        let expandedHabits = try create([expanded])
+        precondition(expandedHabits.prompt.contains("\"Sleep (hours)\":8"))
+        precondition(expandedHabits.prompt.contains("\"Energy (out of 5)\":3"))
+        precondition(expandedHabits.prompt.contains("\"Socialised\":false"))
+        precondition(!expandedHabits.prompt.contains("private"))
+        let expandedWriting = try create([expanded], habits: false, writing: true)
+        precondition(["private intention", "private goal", "private reflection"].allSatisfy { expandedWriting.prompt.contains($0) })
+        precondition(!expandedWriting.prompt.contains("Sleep (hours)"))
+
         do { _ = try create(notes, habits: false); preconditionFailure("Empty categories must fail") }
         catch AiSummarySource.SelectionError.noCategories {}
         do { _ = try create([]); preconditionFailure("Empty history must fail") }
