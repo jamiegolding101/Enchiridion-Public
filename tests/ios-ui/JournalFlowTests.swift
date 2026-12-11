@@ -7,10 +7,24 @@ final class JournalFlowTests: XCTestCase {
     private func reveal(_ element: XCUIElement, name: String, up: Bool = true,
                         file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<12 {
-            if element.exists && element.isHittable { return }
+            // A lazy Form row can report hittable while sitting beneath the
+            // navigation bar. Keep inputs clear of that covered area.
+            if element.exists && element.isHittable && element.frame.minY > 100
+                && element.frame.maxY < app.frame.maxY - 40 { return }
+            if element.exists && element.frame.minY <= 100 { app.swipeDown(); continue }
+            if element.exists && element.frame.maxY >= app.frame.maxY - 40 { app.swipeUp(); continue }
             if up { app.swipeUp() } else { app.swipeDown() }
         }
         XCTFail("Could not reach " + name, file: file, line: line)
+    }
+
+    private func type(_ text: String, in element: XCUIElement, name: String) {
+        reveal(element, name: name)
+        element.tap()
+        // Allow focus and the keyboard to settle after scroll dismissal.
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+        element.tap()
+        element.typeText(text)
     }
 
     private func menu(_ item: String) {
@@ -26,14 +40,10 @@ final class JournalFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 10))
         let writing = app.textViews["daily-writing"]
-        reveal(writing, name: "daily writing")
-        writing.tap()
-        writing.typeText("Synthetic private daily writing")
+        type("Synthetic private daily writing", in: writing, name: "daily writing")
 
         let goalInput = app.textFields["new-daily-goal"]
-        reveal(goalInput, name: "daily goal input")
-        goalInput.tap()
-        goalInput.typeText("Synthetic daily goal")
+        type("Synthetic daily goal", in: goalInput, name: "daily goal input")
         let addGoal = app.buttons["add-daily-goal"]
         reveal(addGoal, name: "add daily goal")
         addGoal.tap()
@@ -43,8 +53,7 @@ final class JournalFlowTests: XCTestCase {
         water.tap()
         let amount = app.textFields["log-value"]
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
-        amount.tap()
-        amount.typeText("0.25")
+        type("0.25", in: amount, name: "water amount")
         app.buttons["Save"].tap()
 
         let next = app.buttons["next-day"]
@@ -69,9 +78,7 @@ final class JournalFlowTests: XCTestCase {
         menu("Weekly")
         XCTAssertTrue(app.navigationBars["Weekly review"].waitForExistence(timeout: 5))
         let weeklyGoal = app.textFields["period-goal-input"]
-        reveal(weeklyGoal, name: "weekly goal input")
-        weeklyGoal.tap()
-        weeklyGoal.typeText("Synthetic weekly goal")
+        type("Synthetic weekly goal", in: weeklyGoal, name: "weekly goal input")
         let addPeriodGoal = app.buttons["add-period-goal"]
         reveal(addPeriodGoal, name: "add weekly goal")
         addPeriodGoal.tap()
@@ -108,8 +115,7 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Add ChatGPT reply"].tap()
         let reply = app.textViews["ChatGPT reply"]
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
-        reply.tap()
-        reply.typeText("Synthetic saved insight")
+        type("Synthetic saved insight", in: reply, name: "saved reply")
         app.buttons["Save"].tap()
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-ai-summary-")).count, 1)
         let withdraw = app.buttons["Withdraw AI consent"]
