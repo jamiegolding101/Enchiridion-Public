@@ -31,6 +31,8 @@ $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinox
 $label = if ($QA) { 'Enchiridion (QA)' } else { 'Enchiridion (Test)' }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
 if ($QA) {
+    $manifest = $manifest.Replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/><application ')
+    $manifest = $manifest.Replace('</application>', '<activity android:name=".ChatGptConnectionCheck" android:label="ChatGPT connection check" android:launchMode="singleTask" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="enchiridion-check" android:host="return"/></intent-filter></activity></application>')
     $manifest = $manifest.Replace('</manifest>', '<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.LiveChecks" android:targetPackage="au.equinoxsolstice.enchiridion.qacheck"/></manifest>')
 }
 [IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)

@@ -362,6 +362,7 @@ public final class LiveChecks extends Instrumentation {
             data=new JournalData(c);
             if (!data.notes.getAll().isEmpty()) throw new AssertionError("test package is not fresh");
             checkRules();
+            steps += ChatGptProtocolChecks.run();
             data.settings.edit().putBoolean("tourSeen",true).commit();
             LocalDate today=LocalDate.now(), first=today.withDayOfMonth(1), saved=first.withDayOfMonth(12), empty=first.withDayOfMonth(15);
             LocalDate week=Period.WEEK.start(first.plusDays(8));
