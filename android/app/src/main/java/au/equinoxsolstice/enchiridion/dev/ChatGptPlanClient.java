@@ -16,10 +16,14 @@ import static au.equinoxsolstice.enchiridion.dev.ChatGptPlanProtocol.*;
 /** Bounded HTTPS transport. The caller owns consent and platform credential storage. */
 final class ChatGptPlanClient {
     static final class Credentials {
-        final String clientId, subject, accessToken, refreshToken;
+        final String clientId, subject, accessToken, refreshToken, idToken, nonce;
         final long expiresAt;
         Credentials(String client, String subject, String access, String refresh, long expires) {
+            this(client, subject, access, refresh, expires, "", "");
+        }
+        Credentials(String client, String subject, String access, String refresh, long expires, String identity, String nonce) {
             clientId = client; this.subject = subject; accessToken = access; refreshToken = refresh; expiresAt = expires;
+            idToken = identity; this.nonce = nonce;
         }
     }
     private volatile boolean cancelled;
@@ -105,7 +109,7 @@ final class ChatGptPlanClient {
         String subject = validateIdentity(tokens.getString("id_token"), keys, callback.clientId, attempt.nonce, System.currentTimeMillis());
         check();
         return new Credentials(callback.clientId, subject, access, tokens.optString("refresh_token", ""),
-            System.currentTimeMillis() + (long) (expires * 1000));
+            System.currentTimeMillis() + (long) (expires * 1000), tokens.getString("id_token"), attempt.nonce);
     }
     private JSONObject discovery() throws Exception {
         JSONObject value = json(ISSUER + "/.well-known/openid-configuration", null, null);
@@ -127,23 +131,9 @@ final class ChatGptPlanClient {
         HttpsURLConnection connection = null;
         try {
             connection = open(RESOURCE + "/responses", credentials.accessToken, inferenceBody(model, prompt).toString(), "application/json");
-            String format = connection.getContentType() == null ? "" : connection.getContentType().toLowerCase(java.util.Locale.ROOT);
-            note(diagnostics, "transport", format.startsWith("text/event-stream") ? "sse" : format.startsWith("application/json") ? "json" : "other");
             try (Reader reader = new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8)) {
-                if (format.startsWith("application/json")) {
-                    StringBuilder json = new StringBuilder(); char[] chunk = new char[4096]; int count;
-                    while ((count = reader.read(chunk)) != -1) {
-                        check(); if (json.length() + count > 1_000_000) throw new Failure("invalid_response", "size_limit");
-                        json.append(chunk, 0, count);
-                    }
-                    JSONObject response = new JSONObject(json.toString());
-                    // A structured completed response is still unambiguous. Do
-                    // not accept ordinary JSON or a partial/failed response.
-                    if (!"completed".equals(response.optString("status"))) throw new Failure("invalid_response", "json_not_completed");
-                    return terminalText(response, "", () -> cancelled, diagnostics);
-                }
-                if (!format.startsWith("text/event-stream")) throw new Failure("invalid_response", "unexpected_content_type");
-                return completedText(reader, () -> cancelled || Thread.currentThread().isInterrupted(), diagnostics);
+                return responseText(connection.getContentType(), reader,
+                    () -> cancelled || Thread.currentThread().isInterrupted(), diagnostics);
             }
         } finally { if (connection != null) connection.disconnect(); active = null; }
     }
@@ -162,6 +152,28 @@ final class ChatGptPlanClient {
     }
     static String completedText(Reader input, BooleanSupplier cancelled) throws Exception {
         return completedText(input, cancelled, new JSONObject());
+    }
+    static String responseText(String contentType, Reader reader, BooleanSupplier cancelled, JSONObject diagnostics) throws Exception {
+        String format = contentType == null ? "" : contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
+        note(diagnostics, "content_type", format.isEmpty() ? "absent"
+            : format.length() <= 80 && format.matches("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+") ? format : "unrecognized");
+        note(diagnostics, "transport", format.equals("application/json") ? "json" : format.equals("text/event-stream") ? "sse" : "sse_validation");
+        if (format.equals("application/json")) {
+            StringBuilder json = new StringBuilder(); char[] chunk = new char[4096]; int count;
+            while ((count = reader.read(chunk)) != -1) {
+                if (cancelled.getAsBoolean()) throw new Failure("cancelled");
+                if (json.length() + count > 1_000_000) throw new Failure("invalid_response", "size_limit");
+                json.append(chunk, 0, count);
+            }
+            JSONObject response = new JSONObject(json.toString());
+            if (!"completed".equals(response.optString("status"))) throw new Failure("invalid_response", "json_not_completed");
+            return terminalText(response, "", cancelled, diagnostics);
+        }
+        if (format.equals("text/html")) throw new Failure("invalid_response", "unexpected_content_type");
+        // A MIME header alone does not establish the event format. Validate
+        // bounded SSE framing and require response.completed even if the
+        // server labels the stream as generic text or omits its MIME type.
+        return completedText(reader, cancelled, diagnostics);
     }
     private static String terminalText(JSONObject response, String accumulated, BooleanSupplier cancelled, JSONObject diagnostics) throws Exception {
         if (cancelled.getAsBoolean()) throw new Failure("cancelled");

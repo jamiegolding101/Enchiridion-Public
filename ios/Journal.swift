@@ -177,13 +177,6 @@ struct DailyScreen: View {
                 Section {
                     Text(journal.day.formatted(date: .complete, time: .omitted)).font(.headline)
                     Text(journal.status).font(.footnote).accessibilityIdentifier("journal-status")
-                    HStack {
-                        Button("Previous") { journal.move(-1) }.accessibilityIdentifier("previous-day")
-                        Spacer()
-                        Button("Today") { journal.open(Date()) }
-                        Spacer()
-                        Button("Next") { journal.move(1) }.accessibilityIdentifier("next-day")
-                    }.buttonStyle(.borderless)
                     if journal.status.contains("Retry") { Button("Retry save") { journal.save() } }
                 }
                 if journal.readable {
@@ -220,9 +213,16 @@ struct DailyScreen: View {
                     }
                 }
                 Text("Equinox and Solstice Health and Wellness").font(.footnote)
-            }.scrollDismissesKeyboard(.interactively).navigationTitle("Enchiridion")
+            }.id(journal.day).scrollDismissesKeyboard(.interactively).navigationTitle("Enchiridion")
             .toolbar {
                 JournalKeyboardToolbar()
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Previous") { journal.move(-1) }.accessibilityIdentifier("previous-day")
+                    Spacer()
+                    Button("Today") { journal.open(Date()) }
+                    Spacer()
+                    Button("Next") { journal.move(1) }.accessibilityIdentifier("next-day")
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu("Menu") {
                         Button("Calendar") { if journal.prepareToLeave() { showingCalendar = true } }

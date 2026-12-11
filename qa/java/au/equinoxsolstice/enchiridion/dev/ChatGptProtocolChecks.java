@@ -91,6 +91,12 @@ final class ChatGptProtocolChecks {
         String partial = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\r\n\r\n";
         expect(ChatGptPlanClient.completedText(new StringReader(partial + "data: " + completed + "\r\n\r\n"), () -> false).equals("Synthetic result 🌿"), "only completed response returned");
         String metadataOnly = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n";
+        JSONObject shape = new JSONObject();
+        expect(ChatGptPlanClient.responseText("text/plain; charset=utf-8", new StringReader(partial + metadataOnly), () -> false, shape).equals("partial"), "generic MIME still requires valid completed SSE");
+        expect(shape.getString("content_type").equals("text/plain") && shape.getString("last_event").equals("response.completed"), "safe response shape diagnostics");
+        expect(ChatGptPlanClient.responseText(null, new StringReader(partial + metadataOnly), () -> false, new JSONObject()).equals("partial"), "missing MIME still validates completed SSE");
+        rejected(() -> ChatGptPlanClient.responseText("text/plain", new StringReader(partial), () -> false, new JSONObject()), "interrupted_stream");
+        rejected(() -> ChatGptPlanClient.responseText("text/html", new StringReader("<html>not inference</html>"), () -> false, new JSONObject()), "invalid_response");
         expect(ChatGptPlanClient.completedText(new StringReader(partial + metadataOnly), () -> false).equals("partial"), "streamed text accepted only after metadata terminal event");
         String textDone = "data: {\"type\":\"response.output_text.done\",\"text\":\"Final synthetic text\"}\n\n";
         expect(ChatGptPlanClient.completedText(new StringReader(partial + textDone + metadataOnly), () -> false).equals("Final synthetic text"), "done text replaces deltas rather than duplicating them");

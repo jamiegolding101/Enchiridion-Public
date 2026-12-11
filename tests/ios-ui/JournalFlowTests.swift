@@ -20,8 +20,8 @@ final class JournalFlowTests: XCTestCase {
             let fromY = top + visible.height * (scrollUp ? 0.72 : 0.28)
             let toY = top + visible.height * (scrollUp ? 0.28 : 0.72)
             let origin = app.coordinate(withNormalizedOffset: .zero)
-            let from = origin.withOffset(CGVector(dx: bounds.width * 0.96, dy: fromY - bounds.minY))
-            let to = origin.withOffset(CGVector(dx: bounds.width * 0.96, dy: toY - bounds.minY))
+            let from = origin.withOffset(CGVector(dx: bounds.width * 0.055, dy: fromY - bounds.minY))
+            let to = origin.withOffset(CGVector(dx: bounds.width * 0.055, dy: toY - bounds.minY))
             from.press(forDuration: 0.05, thenDragTo: to)
         }
         print("Unreachable synthetic test element: \(name)\n\(app.debugDescription)")
