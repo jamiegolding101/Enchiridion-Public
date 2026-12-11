@@ -12,8 +12,14 @@ final class JournalFlowTests: XCTestCase {
             let bottom = keyboard.exists ? keyboard.frame.minY - 8 : bounds.maxY - 40
             let top = bounds.minY + 110
             let visible = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
-            if element.exists && element.isHittable
-                && element.frame.intersection(visible).height >= min(44, element.frame.height) { return }
+            if element.exists && element.isHittable {
+                let frame = element.frame
+                // A bottom toolbar button can cross the conservative content
+                // boundary while its center remains fully tappable. Long text
+                // previews need only an exposed portion for reading.
+                if visible.contains(CGPoint(x: frame.midX, y: frame.midY))
+                    || (frame.height > visible.height && frame.intersection(visible).height >= 44) { return }
+            }
             let scrollUp = element.exists ? element.frame.midY > visible.midY : up
             // Short drags in the Form margin avoid scrolling inside a text
             // editor and avoid overshooting a row in alternating directions.
