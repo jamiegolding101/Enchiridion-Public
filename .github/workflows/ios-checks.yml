@@ -31,4 +31,4 @@ jobs:
       - name: Install project generator
         run: brew install xcodegen
       - name: Compile and check iPhone source
-        run: bash scripts/Check-iOS.sh
+        run: bash scripts/Check-iOS.sh --ui

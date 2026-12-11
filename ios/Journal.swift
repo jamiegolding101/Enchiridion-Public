@@ -164,18 +164,21 @@ struct DailyScreen: View {
             Form {
                 Section {
                     Text(journal.day.formatted(date: .complete, time: .omitted)).font(.headline)
-                    Text(journal.status).font(.footnote)
+                    Text(journal.status).font(.footnote).accessibilityIdentifier("journal-status")
                     HStack {
-                        Button("Previous") { journal.move(-1) }
+                        Button("Previous") { journal.move(-1) }.accessibilityIdentifier("previous-day")
                         Spacer()
                         Button("Today") { journal.open(Date()) }
                         Spacer()
-                        Button("Next") { journal.move(1) }
+                        Button("Next") { journal.move(1) }.accessibilityIdentifier("next-day")
                     }.buttonStyle(.borderless)
                     if journal.status.contains("Retry") { Button("Retry save") { journal.save() } }
                 }
                 if journal.readable {
-                    Section("Free writing") { TextEditor(text: journal.text(\.body)).frame(minHeight: 120) }
+                    Section("Free writing") {
+                        TextEditor(text: journal.text(\.body)).frame(minHeight: 120)
+                            .accessibilityLabel("Daily free writing").accessibilityIdentifier("daily-writing")
+                    }
                     DailyPlanSection(journal: journal)
                     Section("My small step towards this week’s goals") { TextEditor(text: journal.text(\.step)).frame(minHeight: 60) }
                     ForEach(categories, id: \.self) { category in
@@ -205,7 +208,7 @@ struct DailyScreen: View {
                     }
                 }
                 Text("Equinox and Solstice Health and Wellness").font(.footnote)
-            }.navigationTitle("Enchiridion")
+            }.scrollDismissesKeyboard(.interactively).navigationTitle("Enchiridion")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu("Menu") {
@@ -261,7 +264,8 @@ struct DailyPlanSection: View {
             Button("Add daily goal") {
                 journal.addTask(newGoal)
                 newGoal = ""
-            }.disabled(newGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || journal.taskError != nil)
+            }.accessibilityIdentifier("add-daily-goal")
+                .disabled(newGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || journal.taskError != nil)
             Text("Unfinished goals carry into later days. Completed goals stay on the day you finish them.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
@@ -415,6 +419,7 @@ struct RecordEditor: View {
                               ? "Rating from 1 to 5" : record.category == "Water" ? "Amount"
                               : record.category == "Sleep" ? "Hours" : "Minutes", text: $record.value)
                         .keyboardType(record.category == "Food" ? .default : .decimalPad)
+                        .accessibilityIdentifier("log-value")
                 }
                 if record.category == "Water" {
                     Picker("Unit", selection: $record.unit) {

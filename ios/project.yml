@@ -28,3 +28,25 @@ targets:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: au.equinoxsolstice.enchiridion.nativetest
           INFOPLIST_KEY_CFBundleDisplayName: Enchiridion (Test)
+
+  EnchiridionUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - ../tests/ios-ui
+    dependencies:
+      - target: Enchiridion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: au.equinoxsolstice.enchiridion.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+
+schemes:
+  Enchiridion:
+    build:
+      targets:
+        Enchiridion: all
+    test:
+      targets:
+        - EnchiridionUITests

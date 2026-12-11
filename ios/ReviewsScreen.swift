@@ -235,8 +235,9 @@ struct ReviewsScreen: View {
             ForEach(review.note.goals) { goal in
                 Toggle(goal.title, isOn: review.goal(goal.id))
             }
-            TextField("New goal for this period", text: $newGoal)
+            TextField("New goal for this period", text: $newGoal).accessibilityIdentifier("period-goal-input")
             Button("Add goal") { review.addGoal(newGoal); newGoal = "" }
+                .accessibilityIdentifier("add-period-goal")
                 .disabled(newGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if review.period == .week {
                 Button("Plan next week") { review.move(1); newGoal = "" }

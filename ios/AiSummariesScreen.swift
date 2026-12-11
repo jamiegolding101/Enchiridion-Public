@@ -126,6 +126,7 @@ struct AISummariesScreen: View {
                                     Text(summary.date, style: .date).font(.caption)
                                 }
                             }
+                            .accessibilityIdentifier("saved-ai-summary-\(summary.id)")
                             .swipeActions {
                                 Button("Delete", role: .destructive) { confirm(.delete(summary.id)) }
                             }
@@ -252,7 +253,9 @@ private struct AiPromptReview: View {
                     Button("Open ChatGPT", action: open)
                     if let message { Text(message).font(.footnote) }
                 }
-                Section("Prompt preview") { Text(verbatim: preview.prompt).font(.footnote) }
+                Section("Prompt preview") {
+                    Text(verbatim: preview.prompt).font(.footnote).accessibilityIdentifier("ai-prompt-preview")
+                }
             }
             .navigationTitle("Review what you’ll share")
             .navigationBarTitleDisplayMode(.inline)

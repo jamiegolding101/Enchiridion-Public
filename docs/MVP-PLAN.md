@@ -14,10 +14,10 @@ Completion means working tester installations on both platforms, including one s
 | --- | --- | --- |
 | Android journal | Native 0.12 source; fresh QA APK builds and verifies on 11 December | Fresh device regression, signed tester build, update-preservation check |
 | Android device tests | Previous chat recorded 216 passing checks on 10 December | No device connected on 11 December; not rerun today |
-| iPhone | 0.13 source adds daily goal rollover, intention/reflection fields, all four review periods, local charts, Sleep/Energy logs and yes/no socialising | Xcode compilation, simulator/device QA, signing/distribution; custom habits, targets and reminders remain Android-only |
+| iPhone | 0.13 Xcode simulator build and prompt checks pass at `24aec47`; all 48 review, goal, migration and storage checks pass | Simulator UI/device QA, signing/distribution; custom habits, targets and reminders remain Android-only |
 | Direct ChatGPT | 13 synthetic protocol tests pass on 11 December | Confirm mobile account route; native integration, secure credential lifecycle, live account test |
 | Web companion | Eight model/API tests and browser persistence checks pass on 11 December | Remains a companion; not accepted as a substitute for the mobile MVP |
-| Source hosting | Owner created private `jamiegolding101/Enchiridion`; connector has source-write access | Upload reviewed source checkpoint and verify remote tree |
+| Source hosting | 47 source files imported into private `jamiegolding101/Enchiridion` and verified against local Git blob hashes; existing license preserved | Keep tested source and QA results current |
 
 ## Budget and build route
 
