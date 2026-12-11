@@ -1,0 +1,59 @@
+param(
+    [switch] $QA,
+    [string] $Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:USERPROFILE\AppData\Local\Android\Sdk" }),
+    [string] $Jdk = 'C:\Program Files\Android\Android Studio\jbr',
+    [string] $KeyStore = "$env:USERPROFILE\.android\debug.keystore"
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$tools = Join-Path $Sdk 'build-tools\35.0.0'
+$api = Join-Path $Sdk 'platforms\android-35\android.jar'
+$variant = if ($QA) { 'qa' } else { 'debug' }
+$out = Join-Path $root "build\android-$variant"
+$apk = Join-Path $out "enchiridion-$variant.apk"
+$main = Join-Path $root 'android\app\src\main'
+$config = Get-Content (Join-Path $root 'android\app\build.gradle') -Raw
+$versionCode = [regex]::Match($config, 'versionCode\s+(\d+)').Groups[1].Value
+$versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Value
+$package = if ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
+
+function Invoke-Tool($exe, [string[]] $arguments) {
+    & $exe @arguments
+    if ($LASTEXITCODE) { throw "$exe failed with code $LASTEXITCODE" }
+}
+foreach ($required in @("$tools\aapt2.exe", $api, "$Jdk\bin\javac.exe", $KeyStore)) {
+    if (!(Test-Path -LiteralPath $required)) { throw "Required build input missing: $required" }
+}
+New-Item -ItemType Directory -Force -Path $out,"$out\generated","$out\classes","$out\dex" | Out-Null
+$manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
+$manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
+$label = if ($QA) { 'Enchiridion (QA)' } else { 'Enchiridion (Test)' }
+$manifest = $manifest.Replace('@string/launcher_label', $label)
+if ($QA) {
+    $manifest = $manifest.Replace('</manifest>', '<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.LiveChecks" android:targetPackage="au.equinoxsolstice.enchiridion.qacheck"/></manifest>')
+}
+[IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
+Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resources.zip")
+Invoke-Tool "$tools\aapt2.exe" @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
+    $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26',
+    '--target-sdk-version','35','--debug-mode','--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip")
+$sourceDirs = @("$main\java","$out\generated")
+if ($QA) { $sourceDirs += Join-Path $root 'qa\java' }
+$sources = @(Get-ChildItem $sourceDirs -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName)
+Invoke-Tool "$Jdk\bin\javac.exe" (@('--release','17','-encoding','UTF-8','-classpath',$api,'-d',"$out\classes") + $sources)
+Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.')
+Invoke-Tool "$Jdk\bin\java.exe" @('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
+    '--output',"$out\dex","$out\classes.jar")
+Copy-Item -LiteralPath "$out\resources.apk" -Destination "$out\combined.apk" -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::Open("$out\combined.apk", [IO.Compression.ZipArchiveMode]::Update)
+try {
+    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, "$out\dex\classes.dex", 'classes.dex',
+        [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+} finally { $archive.Dispose() }
+Invoke-Tool "$tools\zipalign.exe" @('-f','4',"$out\combined.apk","$out\aligned.apk")
+Invoke-Tool "$Jdk\bin\java.exe" @('-jar',"$tools\lib\apksigner.jar",'sign','--ks',$KeyStore,
+    '--ks-key-alias','androiddebugkey','--ks-pass','pass:android','--key-pass','pass:android','--out',$apk,"$out\aligned.apk")
+Invoke-Tool "$Jdk\bin\java.exe" @('-jar',"$tools\lib\apksigner.jar",'verify','--verbose',$apk)
+Write-Output "Built $package $versionName ($versionCode): $apk"

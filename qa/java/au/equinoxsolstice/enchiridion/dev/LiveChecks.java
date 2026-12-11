@@ -1,0 +1,414 @@
+package au.equinoxsolstice.enchiridion.dev;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inspector.WindowInspector;
+import android.widget.*;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.function.Predicate;
+import org.json.*;
+import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
+
+public final class LiveChecks extends Instrumentation {
+    private JournalActivity app;
+    private JournalData data;
+    private int steps;
+    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    private void expect(boolean ok, String name) {
+        if (!ok) throw new AssertionError(name);
+        steps++;
+    }
+    private void ui(Runnable fn) {
+        final Throwable[] failure = {null};
+        waitForIdleSync();
+        runOnMainSync(() -> {try { fn.run(); } catch(Throwable t) {failure[0]=t;}});
+        if (failure[0]!=null) throw new RuntimeException(failure[0]);
+        waitForIdleSync();
+    }
+    private View find(View v, Predicate<View> match) {
+        if(v.getVisibility()!=View.VISIBLE) return null;
+        if(match.test(v)) return v;
+        if(v instanceof ViewGroup) {
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++) {
+                View result=find(g.getChildAt(i),match);
+                if(result!=null) return result;
+            }
+        }
+        return null;
+    }
+    private View lookup(Predicate<View> match) {
+        List<View> windows=WindowInspector.getGlobalWindowViews();
+        for(int i=windows.size()-1;i>=0;i--) {
+            View v=find(windows.get(i),match);
+            if(v!=null) return v;
+        }
+        return null;
+    }
+    private View named(String value) {
+        return lookup(v -> (v instanceof TextView && ((TextView)v).getText().toString().equals(value))
+            || value.contentEquals(v.getContentDescription()==null?"":v.getContentDescription()));
+    }
+    private void tap(String value) {
+        ui(() -> {
+            View v=named(value);
+            expect(v!=null && v.isEnabled(),"find enabled control "+value);
+            v.performClick();
+        });
+    }
+    private void checkHeader() {
+        boolean[] laidOut = {false};
+        for (int attempt = 0; attempt < 30 && !laidOut[0]; attempt++) {
+            ui(() -> {
+                TextView title = (TextView) named("Enchiridion");
+                laidOut[0] = title != null && title.getLayout() != null && title.getWidth() > 0;
+            });
+            if (!laidOut[0]) SystemClock.sleep(100);
+        }
+        expect(laidOut[0], "journal header lays out on the unlocked test device");
+        ui(() -> {
+            TextView title = (TextView) named("Enchiridion");
+            expect(title != null && title.getLayout() != null && title.getLayout().getLineCount() == 1
+                && title.getPaint().measureText(title.getText().toString()) <= title.getWidth()
+                    - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight(), "full title fits on one line");
+            expect(named("Calendar") == null, "calendar is absent from journal header");
+        });
+    }
+    private void launch() {
+        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(getTargetContext().getPackageName(),JournalActivity.class.getName())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        app=(JournalActivity) startActivitySync(intent);
+        // Only this synthetic QA activity can be displayed over the device lock screen.
+        ui(() -> {
+            app.setShowWhenLocked(true);
+            app.setTurnScreenOn(true);
+            app.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+        waitForIdleSync();
+    }
+    private EditText edit(String description) {
+        return (EditText) lookup(v -> v instanceof EditText && description.contentEquals(v.getContentDescription()));
+    }
+    private void type(String description, String value) {
+        ui(() -> {
+            EditText input = edit(description);
+            expect(input != null, "find input " + description);
+            input.setText(value);
+        });
+    }
+    private void checkRules() throws Exception {
+        LocalDate leap = LocalDate.of(2024, 2, 29);
+        expect(Period.MONTH.shift(leap, 1).equals(LocalDate.of(2024, 3, 1)), "month shift from leap day");
+        expect(Period.WEEK.start(LocalDate.of(2027, 1, 3)).equals(LocalDate.of(2026, 12, 28)), "Sunday belongs to Monday week");
+        expect(Period.WEEK.title(LocalDate.of(2027, 1, 1)).equals("Week 1 · 2027"), "new-year week numbering");
+        expect(Period.WEEK.key(LocalDate.of(2026, 12, 7)).equals("week/2026-12-06"), "legacy weekly storage key retained");
+        expect(Period.QUARTER.shift(leap, 1).equals(LocalDate.of(2024, 4, 1)), "quarter shift");
+        expect(Period.YEAR.shift(leap, 1).equals(LocalDate.of(2025, 1, 1)), "year shift");
+        ZoneId zone = ZoneId.of("Australia/Sydney");
+        ZonedDateTime now = ZonedDateTime.of(2026, 12, 10, 20, 0, 0, 0, zone);
+        LocalTime time = LocalTime.of(19, 0);
+        expect(JournalReminders.next(Period.DAY, now, time).toLocalDate().equals(LocalDate.of(2026,12,11)), "passed daily reminder moves to tomorrow");
+        expect(JournalReminders.next(Period.WEEK, now, time).toLocalDate().equals(LocalDate.of(2026,12,13)), "weekly reminder on Sunday");
+        expect(JournalReminders.next(Period.MONTH, now, time).toLocalDate().equals(LocalDate.of(2026,12,31)), "month-end reminder");
+        expect(JournalReminders.next(Period.QUARTER, now, time).toLocalDate().equals(LocalDate.of(2026,12,31)), "quarter-end reminder");
+        expect(JournalReminders.next(Period.YEAR, now, time).toLocalDate().equals(LocalDate.of(2026,12,31)), "year-end reminder");
+        ZonedDateTime dst = ZonedDateTime.of(2026, 10, 3, 20, 0, 0, 0, zone);
+        expect(JournalReminders.next(Period.DAY, dst, time).getHour() == 19, "reminder preserves local hour across daylight savings");
+        expect(Math.abs(litres(1000,"mL") - 1) < 1e-9, "mL conversion");
+        expect(Math.abs(litres(1,"US fl oz") - .0295735295625) < 1e-12, "US volume conversion");
+        expect(Math.abs(litres(1,"Imperial fl oz") - .0284130625) < 1e-12, "Imperial volume conversion");
+        JSONObject sample = new JSONObject();
+        expect(Double.isNaN(value(sample,"Water","")), "missing water is unknown");
+        put(sample,"Water",new JSONArray().put(parse("{\"value\":\"250\",\"unit\":\"mL\"}")).put(parse("{\"value\":\"0.75\",\"unit\":\"L\"}")));
+        expect(value(sample,"Water","") == 1, "mixed water units sum correctly");
+        put(sample,"Mood",new JSONArray().put(parse("{\"value\":\"2\"}")).put(parse("{\"value\":\"4\"}")));
+        expect(value(sample,"Mood","") == 3, "mood uses average");
+        put(sample,"Exercise",new JSONArray().put(parse("{\"value\":\"0\"}")));
+        expect(value(sample,"Exercise","") == 0, "explicit zero is a recorded value");
+        expect(number("1,5") == 1.5 && Double.isNaN(number("invalid")), "numeric input handles comma and invalid text");
+    }
+    private void checkDailyFlow() throws Exception {
+        tap("Menu"); tap("Daily");
+        LocalDate today = LocalDate.now();
+        type("What’s on my mind?", "QA persisted reflection");
+        tap("Add daily goal"); type("Daily goal", "QA daily action"); tap("Save");
+        tap("Next"); tap("QA daily action"); tap("Next");
+        ui(() -> expect(named("QA daily action") == null, "completed daily goal stops carrying forward"));
+        tap("Previous");
+        ui(() -> expect(((CheckBox) named("QA daily action")).isChecked(), "completion retained on its day"));
+        tap("Today");
+        data.settings.edit().putString("waterUnit","mL").commit(); tap("Today");
+        tap("Log Water"); type("Amount (mL)", "0"); tap("Save");
+        ui(() -> expect(edit("Amount (mL)").getError() != null, "zero water rejected without dismissing editor"));
+        type("Amount (mL)", "250"); tap("Save");
+        expect(value(data.read(Period.DAY,today),"Water","") == .25, "water saved in selected unit");
+        tap("Log Meal"); type("What did you have?", "QA meal"); tap("Save");
+        tap("Log Snack, 0 logged"); type("What did you have?", "QA snack"); tap("Save");
+        expect(value(data.read(Period.DAY,today),"Food","Meal") == 1 && value(data.read(Period.DAY,today),"Food","Snack") == 1, "food types counted separately");
+        tap("Log Mood"); type("Amount (/ 5)", "6"); tap("Save");
+        ui(() -> expect(edit("Amount (/ 5)").getError() != null, "out of range mood rejected"));
+        type("Amount (/ 5)", "5"); tap("Save");
+        tap("Menu"); tap("Add a custom habit"); type("Habit name", "QA habit");
+        type("Unit, such as drinks or cigarettes", "sessions"); tap("Save");
+        tap("Log QA habit"); type("Amount (sessions)", "2"); tap("Save");
+        ui(() -> app.finish()); launch();
+        expect(data.read(Period.DAY,today).optString("body").equals("QA persisted reflection"), "reflection survives activity close and reopen");
+        ui(() -> expect(named("Log QA habit, 2 sessions") != null, "custom habit survives reopening"));
+        tap("Menu"); tap("Weekly");
+        ui(() -> expect(named("QA meal") == null && named("QA snack") == null, "reviews exclude food descriptions"));
+        tap("Menu"); tap("Quarterly"); tap("Menu"); tap("Yearly");
+        ui(() -> expect(named("Quarterly reviews") != null, "yearly review opens"));
+    }
+    private void checkPrivateDialog() {
+        tap("Menu"); tap("Daily"); tap("Add daily goal");
+        ui(() -> {
+            EditText input = (EditText) lookup(v -> v instanceof EditText && "Daily goal".contentEquals(v.getContentDescription()));
+            expect(input != null, "goal input exists");
+            input.setText("QA unsaved goal");
+            app.getSharedPreferences("privacy", Context.MODE_PRIVATE).edit().putBoolean("locked", true).commit();
+            callActivityOnStop(app);
+            expect(named("Unlock Enchiridion") != null, "backgrounding activates app lock");
+            expect(named("QA unsaved goal") == null, "private editor is hidden while locked");
+            app.onActivityResult(2, Activity.RESULT_CANCELED, null);
+            expect(named("Unlock Enchiridion") != null && named("QA unsaved goal") == null, "cancelled authentication keeps editor hidden");
+            app.onActivityResult(2, Activity.RESULT_OK, null);
+            expect(named("QA unsaved goal") != null, "unsaved editor survives unlock");
+            for (View root : WindowInspector.getGlobalWindowViews()) {
+                if (!root.isShown()) continue;
+                WindowManager.LayoutParams params = (WindowManager.LayoutParams) root.getLayoutParams();
+                expect((params.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0, "each journal window blocks screen capture");
+            }
+            app.getSharedPreferences("privacy", Context.MODE_PRIVATE).edit().putBoolean("locked", false).commit();
+        });
+        tap("Cancel");
+    }
+    private boolean enabled(String label) {
+        View view = named(label);
+        return view != null && view.isEnabled();
+    }
+    private boolean checked(String label) {
+        View view = named(label);
+        expect(view instanceof CompoundButton, "find checkbox " + label);
+        return ((CompoundButton) view).isChecked();
+    }
+    private String aiPrompt() {
+        View preview = lookup(v -> "ai-prompt-preview".equals(v.getTag()));
+        expect(preview instanceof TextView, "show the exact text that can be shared with ChatGPT");
+        return ((TextView) preview).getText().toString();
+    }
+    private void openAiSummaries() {
+        tap("Menu");
+        tap("AI summaries");
+    }
+    private void launchAiSummaries() {
+        ui(() -> app.finish());
+        launch();
+        openAiSummaries();
+    }
+    private void checkAiSummariesFlow() throws JSONException {
+        LocalDate today = LocalDate.now();
+        LocalDate earlier = today.minusDays(40);
+        LocalDate boundary = today.minusDays(29);
+        LocalDate future = today.plusDays(1);
+        String earlierWriting = "QA reflection outside recent range";
+        String boundaryWriting = "QA reflection at recent range start";
+        String futureWriting = "QA reflection dated tomorrow";
+        String recentWriting = "QA reflection kept in original journal";
+        String privateContact = "QA Person Must Stay Private";
+        String reply = "QA ChatGPT observation linking recent habits and reflections.";
+        JSONObject todayNote = data.read(Period.DAY, today);
+        put(todayNote, "body", recentWriting);
+        put(todayNote, "social", parse("{\"yes\":true,\"who\":\"" + privateContact + "\"}"));
+        expect(data.save(Period.DAY, today, todayNote), "seed recent synthetic reflection and social log");
+        Map<LocalDate, String> extraWriting = new LinkedHashMap<>();
+        extraWriting.put(earlier, earlierWriting);
+        extraWriting.put(boundary, boundaryWriting);
+        extraWriting.put(future, futureWriting);
+        extraWriting.forEach((day, writing) -> {
+            JSONObject entry = data.read(Period.DAY, day);
+            put(entry, "body", writing);
+            expect(data.save(Period.DAY, day, entry), "seed synthetic reflection on " + day);
+        });
+        Map<String, ?> sourceJournal = new HashMap<>(data.notes.getAll());
+        SharedPreferences ai = getTargetContext().getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+
+        launchAiSummaries();
+        ui(() -> {
+            expect(!enabled("Generate insights"), "insights cannot be generated without consent");
+            expect(!enabled("Add ChatGPT reply"), "replies cannot be saved without consent");
+        });
+        tap("Enable AI summaries");
+        tap("Enable");
+        expect(ai.getBoolean("enabled", false), "accepting consent is recorded on the phone");
+        ui(() -> {
+            expect(checked("Include habit logs"), "habit logs are selected by default");
+            expect(!checked("Include daily writing"), "daily writing starts excluded");
+            expect(!checked("Use full history"), "full history starts excluded");
+        });
+        tap("Generate insights");
+        ui(() -> {
+            expect(named("Review what you’ll share") != null, "generation first opens a prompt review");
+            String prompt = aiPrompt();
+            expect(prompt.contains("QA habit"), "habit-only prompt includes a selected custom habit");
+            expect(!prompt.contains(recentWriting), "habit-only prompt excludes journal writing");
+            expect(!prompt.contains(privateContact), "habit-only prompt excludes social contact names");
+            expect(!prompt.contains("QA meal") && !prompt.contains("QA snack"),
+                "habit-only prompt excludes meal and snack descriptions");
+            expect(enabled("Copy prompt") && enabled("Open ChatGPT"), "handoff controls are available after review");
+            ClipData clip = JournalActivity.createAiPromptClip(prompt);
+            expect(clip.getItemCount() == 1 && prompt.contentEquals(clip.getItemAt(0).getText()),
+                "the prepared clipboard item contains exactly the reviewed text");
+            expect(clip.getDescription().getExtras() != null
+                    && clip.getDescription().getExtras().getBoolean(ClipDescription.EXTRA_IS_SENSITIVE),
+                "the prepared clipboard item marks journal data as sensitive");
+        });
+        tap("Close");
+
+        tap("Include habit logs");
+        tap("Include daily writing");
+        tap("Generate insights");
+        ui(() -> {
+            String prompt = aiPrompt();
+            expect(prompt.contains(recentWriting), "selected writing appears in the preview");
+            expect(prompt.contains(boundaryWriting), "recent range includes its first day");
+            expect(!prompt.contains(earlierWriting), "recent range excludes older reflections");
+            expect(!prompt.contains(futureWriting), "recent range excludes future entries");
+            expect(!prompt.contains("QA habit"), "deselecting habit logs excludes custom habit data");
+        });
+        tap("Close");
+        tap("Use full history");
+        ui(() -> expect(enabled("Allow full history"), "full history requires separate confirmation"));
+        tap("Cancel");
+        ui(() -> expect(!checked("Use full history"), "cancelling full-history consent keeps it turned off"));
+        tap("Generate insights");
+        ui(() -> expect(!aiPrompt().contains(earlierWriting), "cancelled full-history consent never includes older entries"));
+        tap("Close");
+        tap("Use full history");
+        tap("Allow full history");
+        tap("Generate insights");
+        ui(() -> {
+            String prompt = aiPrompt();
+            expect(prompt.contains(earlierWriting), "confirmed full history includes older writing");
+            expect(!prompt.contains(futureWriting), "full history excludes future entries");
+        });
+        tap("Close");
+
+        tap("Add ChatGPT reply");
+        type("ChatGPT reply", reply);
+        tap("Save");
+        JSONArray saved = new JSONArray(ai.getString("summaries", "[]"));
+        expect(saved.length() == 1 && reply.equals(saved.getJSONObject(0).optString("text")),
+            "the copied reply is stored in private AI summary preferences");
+        tap("View summary");
+        ui(() -> expect(named("Saved summary") != null && named(reply) != null, "saved reply is readable in the app"));
+        tap("Close");
+
+        launchAiSummaries();
+        ui(() -> {
+            expect(!checked("Use full history"), "full history resets when summaries reopen");
+            expect(!checked("Include daily writing"), "daily writing resets when summaries reopen");
+        });
+        tap("View summary");
+        ui(() -> expect(named(reply) != null, "saved reply survives relaunch"));
+        tap("Close");
+        tap("Withdraw AI consent");
+        tap("Cancel");
+        ui(() -> expect(enabled("View summary"), "cancelling withdrawal keeps the summary"));
+        expect(ai.getBoolean("enabled", false) && ai.contains("summaries"), "cancelling withdrawal keeps stored consent and reply");
+        tap("Withdraw AI consent");
+        tap("Delete summaries and turn off");
+        ui(() -> {
+            expect(enabled("Enable AI summaries"), "withdrawal returns to the consent screen");
+            expect(!enabled("Generate insights") && !enabled("View summary"),
+                "withdrawal disables generation and hides the deleted summary");
+        });
+        expect(ai.getAll().isEmpty(), "withdrawal deletes saved replies and consent from app storage");
+        expect(sourceJournal.equals(data.notes.getAll()), "withdrawal leaves all original journal data intact");
+
+        launchAiSummaries();
+        ui(() -> expect(enabled("Enable AI summaries"), "withdrawal survives relaunch"));
+        tap("Enable AI summaries");
+        tap("Enable");
+        ui(() -> {
+            expect(!enabled("View summary") && named(reply) == null, "new consent starts with no saved replies");
+            expect(!checked("Use full history"), "new consent requires a new full-history choice");
+        });
+        expect(!ai.contains("summaries"), "renewing consent leaves no stored summaries");
+        expect(sourceJournal.equals(data.notes.getAll()), "new consent does not change journal entries");
+    }
+    private String calendarLabel(LocalDate day, boolean saved) {
+        return day.format(DateTimeFormatter.ofPattern("EEEE d MMMM uuuu"))+(saved?", entry saved":", empty");
+    }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        try {
+            Context c=getTargetContext();
+            if (!c.getPackageName().equals("au.equinoxsolstice.enchiridion.qacheck")) throw new AssertionError("unexpected test package");
+            data=new JournalData(c);
+            if (!data.notes.getAll().isEmpty()) throw new AssertionError("test package is not fresh");
+            checkRules();
+            data.settings.edit().putBoolean("tourSeen",true).commit();
+            LocalDate today=LocalDate.now(), first=today.withDayOfMonth(1), saved=first.withDayOfMonth(12), empty=first.withDayOfMonth(15);
+            LocalDate week=Period.WEEK.start(first.plusDays(8));
+            JSONObject g=item("QA walk",""), next=item("QA read","");
+            JSONObject w=new JSONObject();
+            put(w,"currentGoals",new JSONArray().put(g));
+            put(w,"goals",new JSONArray().put(next));
+            data.save(Period.WEEK,week,w);
+            JSONObject soc=new JSONObject(),day=new JSONObject();
+            put(soc,"yes",true);put(soc,"who","QA contact");put(day,"social",soc);
+            data.save(Period.DAY,saved,day);
+            LocalDate legacy=first.plusMonths(1);
+            JSONObject old=new JSONObject(),raw=new JSONObject();put(raw,"value","15");put(raw,"unit","min");
+            put(old,"Socialising",new JSONArray().put(raw));data.save(Period.DAY,legacy,old);
+            launch();
+            checkHeader();
+            ui(()->expect(named("Daily")==null && named("Weekly")==null,"main page has no period choices"));
+            tap("Menu");
+            ui(()->expect(named("Weekly")!=null && named("Quarterly")!=null && named("Yearly")!=null,"drawer contains reviews"));
+            tap("Monthly");
+            ui(()->expect(named("Weekly reviews")!=null && named("Weekly goal achievements")!=null,"monthly sections coexist"));
+            tap("QA walk, Achieved");tap("QA read, Not achieved");
+            JSONObject flags=data.read(Period.MONTH,today).getJSONObject("weeklyAchievements");
+            expect(flags.getBoolean(g.getString("id")) && !flags.getBoolean(next.getString("id")),"saved both monthly choices");
+            LocalDate future=first.plusMonths(1).plusWeeks(1);
+            expect(data.goals(Period.WEEK,future).stream().noneMatch(item->item.optString("id").equals(g.optString("id"))),"monthly achievement ends future rollover");
+            expect(data.goals(Period.WEEK,future).stream().anyMatch(item->item.optString("id").equals(next.optString("id"))),"unachieved goal rolls forward");
+            tap("Menu");tap("Calendar");tap("Previous month");tap("Next month");
+            ui(()->expect(named(calendarLabel(saved,true))!=null && named(calendarLabel(empty,false))!=null,"calendar distinguishes saved and empty"));
+            tap(calendarLabel(empty,false));
+            expect(!data.notes.contains(Period.DAY.key(empty)),"opening empty day does not save");
+            tap("Menu");tap("Calendar");tap(calendarLabel(saved,true));tap("Log Socialising, Yes");
+            tap("Remove");tap("Cancel");
+            expect(data.read(Period.DAY,saved).has("social"),"cancel keeps social check-in");
+            tap("Log Socialising, Yes");tap("Remove");tap("Remove");
+            expect(Double.isNaN(socialResult(data.read(Period.DAY,saved))),"deletion means no log");
+            tap("Menu");tap("Calendar");
+            ui(()->expect(named(calendarLabel(saved,false))!=null,"deleting last record clears marker"));
+            tap("Next month");tap(calendarLabel(legacy,true));tap("Log Socialising, Yes");tap("Remove");tap("Remove");
+            expect(Double.isNaN(socialResult(data.read(Period.DAY,legacy))),"legacy deletion clears result");
+            ui(()->app.finish()); launch();tap("Menu");tap("Monthly");
+            ui(()->expect(((RadioButton)named("QA walk, Achieved")).isChecked()
+                    && ((RadioButton)named("QA read, Not achieved")).isChecked(),"monthly choices survive reopening"));
+            checkDailyFlow();
+            checkPrivateDialog();
+            checkAiSummariesFlow();
+            result.putString("checks","Passed "+steps+" checks and UI actions"); finish(Activity.RESULT_OK,result);
+        } catch(Throwable t) {result.putString("failure",android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,result);}
+    }
+}

@@ -1,0 +1,11 @@
+<resources>
+    <style name="JournalTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#19634F</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#B5CBBD</item>
+        <item name="android:statusBarColor">#B5CBBD</item>
+        <item name="android:navigationBarColor">#B5CBBD</item>
+    </style>
+</resources>

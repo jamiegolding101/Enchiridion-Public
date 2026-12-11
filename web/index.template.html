@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Enchiridion</title><style>/* STYLES */</style></head><body>
+<div class="app-shell">
+<aside id="periodSidebar" class="period-sidebar" aria-label="Journal periods">
+<div class="sidebar-brand">Enchiridion</div><h2>Journal periods</h2>
+<nav id="periodNav" aria-label="Choose a journal period">
+<button class="period-link" data-period="daily" aria-current="true">☀️ Daily</button>
+<button class="period-link" data-period="weekly">🗓️ Weekly</button>
+<button class="period-link" data-period="monthly">🌿 Monthly</button>
+<button class="period-link" data-period="quarterly">🧭 Quarterly</button>
+<button class="period-link" data-period="yearly">✨ Yearly</button>
+</nav></aside>
+<div id="sidebarScrim" class="sidebar-scrim" hidden></div>
+<div class="app-content">
+<header><button id="periodMenu" class="period-menu" aria-label="Open journal periods" aria-controls="periodSidebar" aria-expanded="false">☰</button><div class="brand">Enchiridion</div><span>Equinox and Solstice Health and Wellness</span></header>
+<main><nav aria-label="Journal tools"><button id="today">Today</button><button id="calToggle">Calendar</button><button id="insToggle">Insights</button></nav>
+<section id="calendar" hidden><div class="line"><button id="back" aria-label="Previous month">←</button><h2 id="calTitle"></h2><button id="forward" aria-label="Next month">→</button></div><div id="grid"></div><small>● Date with an entry</small></section>
+<section id="journal"><div class="landscape" aria-hidden="true"><i></i></div>
+<div class="line"><span id="status" role="status"></span></div>
+<h1 id="title"></h1><small id="numericDate"></small><nav id="links" aria-label="Related entries"></nav>
+<label class="section" for="body">Reflection</label><textarea id="body" placeholder="Begin writing here…" autocomplete="off" spellcheck="false"></textarea>
+<div id="guided"></div><div id="tracking"></div><p><button id="md">Export this note as Markdown</button> <button id="retry" hidden>Retry save</button></p>
+<div id="recover"></div></section>
+<section id="insights" hidden><h1>Reflection across days</h1><div class="line"><label>From <input type="date" id="start"></label><label>Through <input type="date" id="end"></label></div><fieldset><legend>Daily records to include</legend><label><input type="checkbox" value="body" checked> Reflection</label> <label><input type="checkbox" value="food"> Food</label> <label><input type="checkbox" value="water"> Water</label></fieldset><button id="preview">Preview selected records</button><div id="review" hidden><details open><summary>Exact records selected</summary><pre id="payload"></pre></details><h2>Practitioner summary</h2><pre id="summary"></pre><p id="aiInfo"></p><button id="analyse" hidden>Send preview to OpenAI</button> <button id="exportSummary">Export reviewed summary</button></div><p id="insStatus" role="status"></p></section>
+<footer><button id="lockChoice" hidden>App lock settings</button><details><summary>Where your journal is stored</summary><p id="boundary"></p><p>Exporting creates a readable copy wherever you save it. You control who receives that copy.</p></details></footer></main></div></div>
+<script>/* MODEL */</script><script>/* APP */</script></body></html>

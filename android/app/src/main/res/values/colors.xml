@@ -1,0 +1,12 @@
+<resources>
+    <color name="paper">#E2EADF</color>
+    <color name="surface">#FFFCF6</color>
+    <color name="forest">#30483A</color>
+    <color name="leaf">#71836A</color>
+    <color name="wattle">#C89A42</color>
+    <color name="terracotta">#A45D43</color>
+    <color name="ink">#27342E</color>
+    <color name="muted">#70786F</color>
+    <color name="line">#D9D1C0</color>
+    <color name="ripple">#226B7D66</color>
+</resources>

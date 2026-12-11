@@ -1,0 +1,28 @@
+# Keep runtime data, credentials and signing material out of source control.
+.env*
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.apk
+*.ipa
+*.aab
+*.log
+*.sqlite*
+*.bundle
+local.properties
+.gradle/
+build/
+/dist/
+DerivedData/
+*.xcodeproj/
+xcuserdata/
+node_modules/
+private/
+exports/
+backups/
+.idea/
+*.iml
+*.idsig
+# A separate historical checkout may exist inside the Desktop project.
+/Enchiridion/

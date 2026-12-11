@@ -1,0 +1,34 @@
+name: iPhone source checks
+
+# Manual only. For a private repository, verify available included compute and
+# an existing account-wide $0 hard Actions budget before setting included_only.
+on:
+  workflow_dispatch:
+    inputs:
+      included_only:
+        description: 'Private repo: included compute available and $0 hard Actions budget verified'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    if: github.event.repository.private == false || inputs.included_only
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the exact source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Compile and check iPhone source
+        run: bash scripts/Check-iOS.sh
