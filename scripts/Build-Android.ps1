@@ -35,6 +35,10 @@ $manifest = $manifest.Replace('@string/launcher_label', $label)
 if ($JournalQA) {
     $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
     $manifest = $manifest.Replace('android:scheme="enchiridion-journal"', 'android:scheme="enchiridion-sandbox"')
+    # Only instrumentation needs to start the synthetic activity. Leave the
+    # normal launcher free of look-alike test journals.
+    $manifest = $manifest.Replace('<category android:name="android.intent.category.LAUNCHER"/>','')
+    $manifest = $manifest.Replace('android:exported="true"', 'android:exported="false"')
     if ($manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
     $manifest = $manifest.Replace('</manifest>', '<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.LiveChecks" android:targetPackage="au.equinoxsolstice.enchiridion.journalqa"/></manifest>')
 }

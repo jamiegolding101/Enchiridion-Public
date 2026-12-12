@@ -43,6 +43,8 @@ On a Mac with Xcode and XcodeGen, generate the project using `xcodegen generate 
 
 ### Local Android QA
 
+The offline sandbox has no launcher icon. After a successful sandbox run, install a rebuilt sandbox in place with `adb install -r build/android-journalqa/enchiridion-journalqa.apk` and run `adb shell am instrument -w -e phase verify-update au.equinoxsolstice.enchiridion.journalqa/au.equinoxsolstice.enchiridion.dev.LiveChecks` to verify the existing synthetic entries without reseeding them.
+
 On Windows, `./scripts/Build-Android.ps1` builds and verifies the debug APK directly with Android SDK Build Tools 35.0.0 and Android Studio's JDK. This fallback requires no Gradle download and reads the version from `android/app/build.gradle`. Override `-Sdk`, `-Jdk` or `-KeyStore` for other installations. It uses the existing Android debug key; do not commit the key or use a debug APK for store distribution.
 
 `./scripts/Build-Android.ps1 -JournalQA` builds `au.equinoxsolstice.enchiridion.journalqa` without internet permission. Install the APK into a fresh test profile and run `adb shell am instrument -w au.equinoxsolstice.enchiridion.journalqa/au.equinoxsolstice.enchiridion.dev.LiveChecks`. The suite requires empty sandbox storage. Look for `INSTRUMENTATION_CODE: -1` and a passing count. This suite passed 305 checks and UI actions on Android API 37, including a synthetic plan client and a real Keystore.

@@ -30,7 +30,12 @@ public final class LiveChecks extends Instrumentation {
     private JournalActivity app;
     private JournalData data;
     private int steps;
-    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    private boolean verifyUpdate;
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        verifyUpdate = args != null && "verify-update".equals(args.getString("phase"));
+        start();
+    }
     private void expect(boolean ok, String name) {
         if (!ok) throw new AssertionError(name);
         steps++;
@@ -468,6 +473,31 @@ public final class LiveChecks extends Instrumentation {
     private String calendarLabel(LocalDate day, boolean saved) {
         return day.format(DateTimeFormatter.ofPattern("EEEE d MMMM uuuu"))+(saved?", entry saved":", empty");
     }
+    // Run after reinstalling a newly built sandbox over the completed suite.
+    // Locate the synthetic day by its fixture so the check works after midnight.
+    private void checkUpdate(Context c) throws Exception {
+        LocalDate day = data.dates(Period.DAY).stream()
+            .filter(date -> "QA reflection kept in original journal".equals(data.read(Period.DAY, date).optString("body")))
+            .findFirst().orElseThrow(() -> new AssertionError("expected completed synthetic journal fixture"));
+        JSONObject note = data.read(Period.DAY, day);
+        expect(value(note, "Water", "") == .25, "water survives update");
+        expect(value(note, "Food", "Meal") == 1 && value(note, "Food", "Snack") == 1, "food counts survive update");
+        expect(value(note, "Mood", "") == 5, "rating survives update");
+        expect("mL".equals(data.settings.getString("waterUnit", "")), "unit setting survives update");
+        expect(data.goals(Period.DAY, day).stream().anyMatch(g -> "QA daily action".equals(g.optString("text"))),
+            "daily goal survives update");
+        expect(data.goals(Period.DAY, day.plusDays(2)).stream().noneMatch(g -> "QA daily action".equals(g.optString("text"))),
+            "goal completion survives update");
+        expect(data.read(Period.MONTH, day).getJSONObject("weeklyAchievements").length() == 2, "monthly decisions survive update");
+        expect(AiSummarySource.create(data, day, false, true, false).prompt.contains("QA habit"), "custom habit survives update");
+        expect(c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE).getAll().isEmpty(), "consent remains withdrawn");
+        ChatGptAccountStore store = new ChatGptAccountStore(c);
+        JSONArray registrations = store.registrations();
+        expect(registrations.length() == 1 && "Synthetic account".equals(registrations.getJSONObject(0).getString("label")),
+            "synthetic client mapping survives update");
+        expect(store.activeId().isEmpty() && !store.connected(registrations.getJSONObject(0).getString("id")),
+            "no restored access after update");
+    }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
@@ -477,6 +507,13 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (verifyUpdate) {
+                if (!sandbox) throw new AssertionError("update test requires offline sandbox");
+                checkUpdate(c);
+                result.putString("checks","Passed "+steps+" sandbox update checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (!data.notes.getAll().isEmpty()) throw new AssertionError("test package is not fresh");
             checkRules();
             steps += ChatGptProtocolChecks.run();

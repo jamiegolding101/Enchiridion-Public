@@ -56,8 +56,12 @@ struct PlanAccounts: Codable {
 #if os(iOS)
 private enum PlanVault {
     static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Enchiridion") + ".chatgpt",
+        var service = (Bundle.main.bundleIdentifier ?? "Enchiridion") + ".chatgpt"
+#if targetEnvironment(simulator)
+        if ChatPlanClient.testing { service += ".offline-fixture" }
+#endif
+        return [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
          kSecAttrAccount as String: "local-profiles-v1",
          kSecAttrSynchronizable as String: false]
     }
@@ -159,6 +163,17 @@ final class ChatPlanSession: ObservableObject {
 
     func connect(_ account: PlanAccount?) {
         start("Waiting for sign-in…") { [self] version in
+#if targetEnvironment(simulator)
+            if ChatPlanClient.testing {
+                let tokens = try PlanTokens(["access_token": "synthetic-access", "refresh_token": "synthetic-refresh",
+                    "token_type": "Bearer", "scope": ChatPlan.direct + " resource.invoke", "expires_in": 3600,
+                    "id_token": "synthetic-identity"])
+                var changed = vault
+                try changed.save(client: "oaiapp_simulated", subject: "simulated-user", tokens: tokens, expected: account)
+                try commit(changed)
+                return
+            }
+#endif
             guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                     .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: { $0.isKeyWindow })
             else { throw PlanError.invalid }

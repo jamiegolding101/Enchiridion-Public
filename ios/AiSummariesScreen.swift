@@ -111,7 +111,7 @@ struct AISummariesScreen: View {
                     accountControls
                     Section {
                         Toggle("Include habit logs", isOn: $habits)
-                        Toggle("Include daily writing", isOn: $writing)
+                        Toggle("Include daily writing", isOn: $writing).accessibilityIdentifier("include-daily-writing")
                         Toggle("Use full history", isOn: Binding(get: { fullHistory }, set: { selected in
                             if selected { confirm(.history) } else { fullHistory = false }
                         }))
@@ -340,6 +340,7 @@ private struct AiPromptReview: View {
                                 Text("Select a model").tag("")
                                 ForEach(plan.models) { item in Text(item.name).tag(item.id) }
                             }
+                            .accessibilityIdentifier("model-selection")
                             Text("This uses your ChatGPT plan and saves the reply here. Your credit settings apply.").font(.footnote)
                             Button("Send to ChatGPT") { plan.send(preview, model: model, save: save) }
                                 .buttonStyle(.borderedProminent).disabled(model.isEmpty || scenePhase != .active)

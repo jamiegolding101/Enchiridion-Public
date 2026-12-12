@@ -85,12 +85,10 @@ final class ReviewStore: ObservableObject {
         })
     }
 
-    func goal(_ id: UUID) -> Binding<Bool> {
-        Binding(get: { self.note.goals.first(where: { $0.id == id })?.completed ?? false }, set: { completed in
-            guard let index = self.note.goals.firstIndex(where: { $0.id == id }) else { return }
-            self.note.goals[index].completed = completed
-            self.save()
-        })
+    func toggleGoal(_ id: UUID) {
+        guard readable, let index = note.goals.firstIndex(where: { $0.id == id }) else { return }
+        note.goals[index].completed.toggle()
+        save()
     }
 
     func addGoal(_ title: String) {
@@ -234,7 +232,8 @@ struct ReviewsScreen: View {
         Section("Goals and intentions") {
             JournalWritingField(title: "My intention for this period", text: review.text(\.intention))
             ForEach(review.note.goals) { goal in
-                Toggle(goal.title, isOn: review.goal(goal.id))
+                GoalButton(title: goal.title, completed: goal.completed) { review.toggleGoal(goal.id) }
+                    .accessibilityIdentifier("period-task-\(goal.id.uuidString)")
             }
             TextField("New goal for this period", text: $newGoal).accessibilityIdentifier("period-goal-input")
             Button("Add goal") { review.addGoal(newGoal); newGoal = "" }

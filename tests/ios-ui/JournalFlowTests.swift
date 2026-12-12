@@ -52,6 +52,62 @@ final class JournalFlowTests: XCTestCase {
         button.tap()
     }
 
+    func testSyntheticPlanAndSavedReply() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU", "-OfflinePlanFixture"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 10))
+        app.buttons["previous-day"].tap()
+        type("Synthetic selected writing", in: app.textViews["daily-writing"], name: "selected writing")
+        menu("AI summaries")
+        if app.buttons["Enable AI summaries"].waitForExistence(timeout: 2) {
+            app.buttons["Enable AI summaries"].tap()
+            app.alerts.buttons["Enable"].tap()
+        }
+        let connect = app.buttons["Continue with ChatGPT"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "Account storage must be available")
+        connect.tap()
+        XCTAssertTrue(app.buttons["Manage ChatGPT accounts"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 10))
+        menu("AI summaries")
+        XCTAssertTrue(app.buttons["Manage ChatGPT accounts"].waitForExistence(timeout: 5), "Reopen the Keychain profile")
+        let writing = app.switches["include-daily-writing"].firstMatch
+        reveal(writing, name: "writing choice")
+        XCTAssertEqual(writing.value as? String, "0")
+        writing.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(writing.value as? String, "1")
+        app.buttons["Generate insights"].tap()
+        let prompt = app.staticTexts["ai-prompt-preview"]
+        reveal(prompt, name: "direct preview")
+        XCTAssertTrue(prompt.label.contains("Synthetic selected writing"))
+        let load = app.buttons["Load ChatGPT models"]
+        reveal(load, name: "load models")
+        load.tap()
+        let picker = app.buttons["model-selection"].firstMatch
+        reveal(picker, name: "choose a model")
+        picker.tap()
+        app.buttons["Synthetic model"].tap()
+        let send = app.buttons["Send to ChatGPT"]
+        reveal(send, name: "send direct preview")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic direct reply"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["fixture-model"].exists)
+        app.buttons["Close"].tap()
+        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-ai-summary-")).firstMatch
+        reveal(saved, name: "reopen generated insight")
+        saved.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic direct reply"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+        let withdraw = app.buttons["Withdraw AI consent"]
+        reveal(withdraw, name: "withdraw connected account consent")
+        withdraw.tap()
+        app.alerts.buttons["Delete summaries and turn off"].tap()
+        XCTAssertTrue(app.buttons["Enable AI summaries"].waitForExistence(timeout: 5))
+    }
+
     func testJournalGoalsReviewsAndConsent() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU"]
@@ -111,9 +167,13 @@ final class JournalFlowTests: XCTestCase {
         let addPeriodGoal = app.buttons["add-period-goal"]
         reveal(addPeriodGoal, name: "add weekly goal")
         addPeriodGoal.tap()
-        let completedGoal = app.switches["Synthetic weekly goal"]
+        let periodTasks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "period-task-"))
+        XCTAssertTrue(periodTasks.firstMatch.waitForExistence(timeout: 5))
+        let completedGoal = app.buttons[periodTasks.firstMatch.identifier]
         reveal(completedGoal, name: "weekly goal")
+        XCTAssertEqual(completedGoal.label, "Synthetic weekly goal, unfinished")
         completedGoal.tap()
+        XCTAssertEqual(completedGoal.label, "Synthetic weekly goal, completed")
         let waterTotal = app.staticTexts["0.25 L"]
         reveal(waterTotal, name: "weekly water total")
         XCTAssertTrue(waterTotal.exists)
@@ -123,7 +183,7 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Done"].tap()
         menu("Weekly")
         reveal(completedGoal, name: "saved weekly goal")
-        XCTAssertEqual(completedGoal.value as? String, "1")
+        XCTAssertEqual(completedGoal.label, "Synthetic weekly goal, completed")
         app.buttons["Period"].tap()
         app.buttons["Monthly"].tap()
         XCTAssertTrue(app.navigationBars["Monthly review"].waitForExistence(timeout: 5))

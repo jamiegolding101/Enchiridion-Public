@@ -104,6 +104,14 @@ private final class NoPlanRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 struct ChatPlanClient {
+#if targetEnvironment(simulator)
+    // Enabled only by the disposable simulator UI test. The fixture has a
+    // separate Keychain service and fails closed at the transport boundary.
+    static var testing: Bool {
+        Bundle.main.bundleIdentifier == "au.equinoxsolstice.enchiridion.nativetest"
+            && ProcessInfo.processInfo.arguments.contains("-OfflinePlanFixture")
+    }
+#endif
     private static let session: URLSession = {
         let options = URLSessionConfiguration.ephemeral
         options.urlCache = nil
@@ -136,6 +144,9 @@ struct ChatPlanClient {
     }
 
     private func read(_ request: URLRequest, stream: Bool = false, revoking: Bool = false) async throws -> Data {
+#if targetEnvironment(simulator)
+        if Self.testing { throw PlanError.invalid }
+#endif
         try Task.checkCancellation()
         let (bytes, response) = try await Self.session.bytes(for: request)
         defer { bytes.task.cancel() }
@@ -199,6 +210,9 @@ struct ChatPlanClient {
     }
 
     func revoke(_ tokens: PlanTokens, client: String) async -> Bool {
+#if targetEnvironment(simulator)
+        if Self.testing { return client == "oaiapp_simulated" }
+#endif
         guard let refresh = tokens.refresh, ChatPlan.validClient(client) else { return false }
         for attempt in 0...1 {
             do {
@@ -213,6 +227,12 @@ struct ChatPlanClient {
     }
 
     func models(_ tokens: PlanTokens) async throws -> [PlanModel] {
+#if targetEnvironment(simulator)
+        if Self.testing {
+            guard tokens.access == "synthetic-access" else { throw PlanError.invalid }
+            return [PlanModel(id: "fixture-model", name: "Synthetic model")]
+        }
+#endif
         let data = try await read(request(ChatPlan.resource + "/models", access: tokens.access))
         return try PlanModel.available(ChatPlan.json(data))
     }
@@ -225,6 +245,13 @@ struct ChatPlanClient {
     }
 
     func generate(_ tokens: PlanTokens, model: String, prompt: String) async throws -> String {
+#if targetEnvironment(simulator)
+        if Self.testing {
+            guard model == "fixture-model", prompt.contains("Synthetic selected writing"),
+                  tokens.access == "synthetic-access" else { throw PlanError.invalid }
+            return "Synthetic direct reply"
+        }
+#endif
         guard tokens.expires > Date() else { throw PlanError.signIn }
         let body = try Self.inference(model: model, prompt: prompt)
         let data = try await read(request(ChatPlan.resource + "/responses", access: tokens.access, body: body), stream: true)

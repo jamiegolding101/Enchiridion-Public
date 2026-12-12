@@ -256,6 +256,21 @@ struct DailyScreen: View {
     }
 }
 
+struct GoalButton: View {
+    let title: String
+    let completed: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: completed ? "checkmark.circle.fill" : "circle")
+                .strikethrough(completed)
+        }
+        .accessibilityLabel(title + (completed ? ", completed" : ", unfinished"))
+        .accessibilityHint(completed ? "Mark unfinished" : "Mark completed")
+    }
+}
+
 struct DailyPlanSection: View {
     @ObservedObject var journal: JournalStore
     @State private var newGoal = ""
@@ -267,15 +282,10 @@ struct DailyPlanSection: View {
                 JournalWritingField(title: "Earlier goals for today", text: journal.text(\.goals))
             }
             ForEach(journal.activeTasks) { task in
-                Button {
+                GoalButton(title: task.task.title, completed: task.completed) {
                     journal.setTask(task, completed: !task.completed)
-                } label: {
-                    Label(task.task.title, systemImage: task.completed ? "checkmark.circle.fill" : "circle")
-                        .strikethrough(task.completed)
                 }
                 .accessibilityIdentifier("daily-task-\(task.id.uuidString)")
-                .accessibilityLabel(task.task.title + (task.completed ? ", completed" : ", unfinished"))
-                .accessibilityHint(task.completed ? "Mark unfinished" : "Mark completed")
             }
             if let error = journal.taskError { Text(error).foregroundStyle(.red) }
             TextField("New daily goal", text: $newGoal)
