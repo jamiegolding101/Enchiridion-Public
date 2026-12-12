@@ -55,6 +55,12 @@ struct PlanAccounts: Codable {
 
 #if os(iOS)
 private enum PlanVault {
+    private static func unavailable(_ status: OSStatus) -> PlanError {
+#if targetEnvironment(simulator)
+        print("Simulator connection storage failed, OSStatus \(status)")
+#endif
+        return .storage
+    }
     static var query: [String: Any] {
         var service = (Bundle.main.bundleIdentifier ?? "Enchiridion") + ".chatgpt"
 #if targetEnvironment(simulator)
@@ -76,7 +82,8 @@ private enum PlanVault {
             try save(fresh)
             return fresh
         }
-        guard status == errSecSuccess, let data = item as? Data,
+        guard status == errSecSuccess else { throw unavailable(status) }
+        guard let data = item as? Data,
               let value = try? JSONDecoder().decode(PlanAccounts.self, from: data) else { throw PlanError.storage }
         return value
     }
@@ -87,8 +94,9 @@ private enum PlanVault {
         let status = SecItemUpdate(query as CFDictionary, record as CFDictionary)
         if status == errSecItemNotFound {
             let insert = query.merging(record) { _, new in new }
-            guard SecItemAdd(insert as CFDictionary, nil) == errSecSuccess else { throw PlanError.storage }
-        } else if status != errSecSuccess { throw PlanError.storage }
+            let added = SecItemAdd(insert as CFDictionary, nil)
+            guard added == errSecSuccess else { throw unavailable(added) }
+        } else if status != errSecSuccess { throw unavailable(status) }
     }
 }
 
@@ -163,17 +171,6 @@ final class ChatPlanSession: ObservableObject {
 
     func connect(_ account: PlanAccount?) {
         start("Waiting for sign-in…") { [self] version in
-#if targetEnvironment(simulator)
-            if ChatPlanClient.testing {
-                let tokens = try PlanTokens(["access_token": "synthetic-access", "refresh_token": "synthetic-refresh",
-                    "token_type": "Bearer", "scope": ChatPlan.direct + " resource.invoke", "expires_in": 3600,
-                    "id_token": "synthetic-identity"])
-                var changed = vault
-                try changed.save(client: "oaiapp_simulated", subject: "simulated-user", tokens: tokens, expected: account)
-                try commit(changed)
-                return
-            }
-#endif
             guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                     .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: { $0.isKeyWindow })
             else { throw PlanError.invalid }
@@ -182,6 +179,18 @@ final class ChatPlanSession: ObservableObject {
             let auth = try await browser.signIn(host: vault.host, client: account?.client ?? vault.pending,
                                                 hint: account?.tokens?.identity)
             try check(version)
+#if targetEnvironment(simulator)
+            if ChatPlanClient.testing {
+                guard auth.client == "oaiapp_simulated", auth.code == "synthetic" else { throw PlanError.invalid }
+                let tokens = try PlanTokens(["access_token": "synthetic-access", "refresh_token": "synthetic-refresh",
+                    "token_type": "Bearer", "scope": ChatPlan.direct + " resource.invoke", "expires_in": 3600,
+                    "id_token": "synthetic-identity"])
+                var changed = vault
+                try changed.save(client: auth.client, subject: "simulated-user", tokens: tokens, expected: account)
+                try commit(changed)
+                return
+            }
+#endif
             if account == nil {
                 var updated = vault
                 updated.pending = auth.client

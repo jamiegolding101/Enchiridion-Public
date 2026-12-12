@@ -52,6 +52,7 @@ struct AISummariesScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var summaries: [SavedAiSummary]?
     @State private var archiveUnavailable = false
+    @State private var consentFailure: String?
     @State private var habits = true
     @State private var writing = false
     @State private var fullHistory = false
@@ -144,6 +145,9 @@ struct AISummariesScreen: View {
                     Text("Use ChatGPT to look for patterns in your habits and reflections. Choose what to include and review the exact text before sharing.")
                     if let status = plan.status { Text(status).font(.footnote) }
                     Button("Enable AI summaries") { confirm(.enable) }
+                    if let consentFailure {
+                        Text(consentFailure).foregroundStyle(.red).accessibilityIdentifier("consent-failure")
+                    }
                 }
             }
             .navigationTitle("AI summaries")
@@ -245,6 +249,7 @@ struct AISummariesScreen: View {
     }
 
     private func enable() {
+        consentFailure = nil
         do {
             let existing = try AiSummaryArchive.load()
             let current = existing ?? []
@@ -256,7 +261,9 @@ struct AISummariesScreen: View {
             try AiSummaryArchive.save(current)
             summaries = current
             plan.load { (try? AiSummaryArchive.load()) != nil }
-        } catch { confirm(.error("Could not save consent. Please try again.")) }
+        } catch {
+            consentFailure = (error as? PlanError)?.localizedDescription ?? "Could not save consent. Please try again."
+        }
     }
 
     private func generate() {

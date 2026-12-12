@@ -1,6 +1,8 @@
 param(
     [switch] $QA,
     [switch] $JournalQA,
+    [switch] $UpgradeQA,
+    [switch] $Previous,
     [string] $Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:USERPROFILE\AppData\Local\Android\Sdk" }),
     [string] $Jdk = 'C:\Program Files\Android\Android Studio\jbr',
     [string] $KeyStore = "$env:USERPROFILE\.android\debug.keystore"
@@ -10,15 +12,18 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $api = Join-Path $Sdk 'platforms\android-35\android.jar'
-if ($QA -and $JournalQA) { throw 'Choose one QA variant.' }
-$variant = if ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
+if (($QA -and $JournalQA) -or ($UpgradeQA -and ($QA -or $JournalQA))) { throw 'Choose one QA variant.' }
+if ($Previous -and !$UpgradeQA) { throw 'The previous source tree is for upgrade tests only.' }
+$variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade013' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
-$main = Join-Path $root 'android\app\src\main'
-$config = Get-Content (Join-Path $root 'android\app\build.gradle') -Raw
+$sourceRoot = if ($Previous) { Join-Path $root 'build\upgrade-012' } else { $root }
+$main = Join-Path $sourceRoot 'android\app\src\main'
+$config = Get-Content (Join-Path $sourceRoot 'android\app\build.gradle') -Raw
 $versionCode = [regex]::Match($config, 'versionCode\s+(\d+)').Groups[1].Value
 $versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Value
 $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
+if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 
 function Invoke-Tool($exe, [string[]] $arguments) {
     & $exe @arguments
@@ -32,7 +37,7 @@ $manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
 $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
 $label = if ($JournalQA) { 'Enchiridion (Sandbox)' } elseif ($QA) { 'Enchiridion (QA)' } else { 'Enchiridion (Test)' }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
-if ($JournalQA) {
+if ($JournalQA -or $UpgradeQA) {
     $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
     $manifest = $manifest.Replace('android:scheme="enchiridion-journal"', 'android:scheme="enchiridion-sandbox"')
     # Only instrumentation needs to start the synthetic activity. Leave the
@@ -40,7 +45,8 @@ if ($JournalQA) {
     $manifest = $manifest.Replace('<category android:name="android.intent.category.LAUNCHER"/>','')
     $manifest = $manifest.Replace('android:exported="true"', 'android:exported="false"')
     if ($manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
-    $manifest = $manifest.Replace('</manifest>', '<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.LiveChecks" android:targetPackage="au.equinoxsolstice.enchiridion.journalqa"/></manifest>')
+    $runner = if ($UpgradeQA) { 'UpgradeChecks' } else { 'LiveChecks' }
+    $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.' + $runner + '" android:targetPackage="' + $package + '"/></manifest>'))
 }
 if ($QA) {
     $manifest = $manifest.Replace('android:scheme="enchiridion-journal"', 'android:scheme="enchiridion-qa-journal"')
@@ -56,6 +62,7 @@ Invoke-Tool "$tools\aapt2.exe" @('link','-I',$api,'--manifest',"$out\AndroidMani
     '--target-sdk-version','35','--debug-mode','--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip")
 $sourceDirs = @("$main\java","$out\generated")
 if ($QA -or $JournalQA) { $sourceDirs += Join-Path $root 'qa\java' }
+if ($UpgradeQA) { $sourceDirs += Join-Path $root 'qa\upgrade' }
 $sources = @(Get-ChildItem $sourceDirs -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName)
 Invoke-Tool "$Jdk\bin\javac.exe" (@('--release','17','-encoding','UTF-8','-classpath',$api,'-d',"$out\classes") + $sources)
 Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.')

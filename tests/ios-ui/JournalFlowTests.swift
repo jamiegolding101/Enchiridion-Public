@@ -52,6 +52,15 @@ final class JournalFlowTests: XCTestCase {
         button.tap()
     }
 
+    private func enableSummaries() {
+        app.buttons["Enable AI summaries"].tap()
+        app.alerts.buttons["Enable"].tap()
+        if !app.buttons["Generate insights"].waitForExistence(timeout: 5) {
+            let failure = app.staticTexts["consent-failure"]
+            XCTFail(failure.exists ? failure.label : "Consent was not recorded")
+        }
+    }
+
     func testSyntheticPlanAndSavedReply() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU", "-OfflinePlanFixture"]
@@ -61,13 +70,12 @@ final class JournalFlowTests: XCTestCase {
         type("Synthetic selected writing", in: app.textViews["daily-writing"], name: "selected writing")
         menu("AI summaries")
         if app.buttons["Enable AI summaries"].waitForExistence(timeout: 2) {
-            app.buttons["Enable AI summaries"].tap()
-            app.alerts.buttons["Enable"].tap()
+            enableSummaries()
         }
         let connect = app.buttons["Continue with ChatGPT"]
         XCTAssertTrue(connect.waitForExistence(timeout: 5), "Account storage must be available")
         connect.tap()
-        XCTAssertTrue(app.buttons["Manage ChatGPT accounts"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Manage ChatGPT accounts"].waitForExistence(timeout: 12), "Local callback and account save")
         app.terminate()
         app.launch()
         XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 10))
@@ -85,7 +93,7 @@ final class JournalFlowTests: XCTestCase {
         let load = app.buttons["Load ChatGPT models"]
         reveal(load, name: "load models")
         load.tap()
-        let picker = app.buttons["model-selection"].firstMatch
+        let picker = app.descendants(matching: .any)["model-selection"].firstMatch
         reveal(picker, name: "choose a model")
         picker.tap()
         app.buttons["Synthetic model"].tap()
@@ -196,8 +204,7 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Done"].tap()
 
         menu("AI summaries")
-        app.buttons["Enable AI summaries"].tap()
-        app.alerts.buttons["Enable"].tap()
+        enableSummaries()
         app.buttons["Generate insights"].tap()
         let prompt = app.staticTexts["ai-prompt-preview"]
         reveal(prompt, name: "prompt preview")
@@ -215,8 +222,7 @@ final class JournalFlowTests: XCTestCase {
         withdraw.tap()
         app.alerts.buttons["Delete summaries and turn off"].tap()
         XCTAssertTrue(app.buttons["Enable AI summaries"].waitForExistence(timeout: 5))
-        app.buttons["Enable AI summaries"].tap()
-        app.alerts.buttons["Enable"].tap()
+        enableSummaries()
         XCTAssertTrue(app.staticTexts["No summaries saved yet."].exists)
         app.buttons["Close"].tap()
         reveal(writing, name: "preserved daily writing", up: false)

@@ -28,9 +28,11 @@ if [[ "${1:-}" == --ui ]]; then
   task_simulator="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; phones=[d["udid"] for group in devices.values() for d in group if d.get("isAvailable") and d["name"].startswith("iPhone")]; print(phones[0] if phones else "")')"
   [[ -n "$task_simulator" ]] || { echo 'No available iPhone simulator.' >&2; exit 1; }
   task_result="build/ios-checks/JournalFlow-$(date -u +%Y%m%dT%H%M%SZ)-$$.xcresult"
+  # Let the simulator attach its normal local application identity for
+  # Keychain access. No provisioning profile or distribution key is used.
   xcodebuild -project ios/Enchiridion.xcodeproj -scheme Enchiridion \
     -configuration Debug -destination "platform=iOS Simulator,id=$task_simulator" \
     -derivedDataPath build/ios-checks/DerivedData -resultBundlePath "$task_result" \
-    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
   echo 'PASS: Synthetic iPhone simulator journal flow. Physical-device and TestFlight checks remain separate.'
 fi

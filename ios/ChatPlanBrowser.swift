@@ -13,6 +13,9 @@ final class ChatPlanBrowser: NSObject, ASWebAuthenticationPresentationContextPro
     private var pending: CheckedContinuation<ChatPlan.Authorization, Error>?
     private var connections = [ObjectIdentifier: NWConnection]()
     private let window: UIWindow
+#if targetEnvironment(simulator)
+    private var simulatedBrowser: NWConnection?
+#endif
 
     init(window: UIWindow) { self.window = window }
 
@@ -48,7 +51,7 @@ final class ChatPlanBrowser: NSObject, ASWebAuthenticationPresentationContextPro
                     Task { @MainActor in
                         guard let self, self.pending != nil, self.connections.count < 5,
                               case .hostPort(let peer, _) = connection.endpoint,
-                              case .ipv4(let ip) = peer, ip == IPv4Address.loopback else {
+                              case .ipv4(let ip) = peer, ip.rawValue == IPv4Address.loopback.rawValue else {
                             connection.cancel()
                             return
                         }
@@ -70,6 +73,20 @@ final class ChatPlanBrowser: NSObject, ASWebAuthenticationPresentationContextPro
     }
 
     private func open(_ attempt: ChatPlan.Attempt) {
+#if targetEnvironment(simulator)
+        if ChatPlanClient.testing {
+            guard let port = listener?.port else { finish(.failure(PlanError.invalid)); return }
+            let simulation = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+            simulatedBrowser = simulation
+            simulation.start(queue: .main)
+            let path = "/auth/callback?state=\(attempt.state)&code=synthetic&client_id=oaiapp_simulated"
+            let request = "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port.rawValue)\r\n\r\n"
+            simulation.send(content: Data(request.utf8), completion: .contentProcessed { [weak self] error in
+                if error != nil { Task { @MainActor in self?.finish(.failure(PlanError.invalid)) } }
+            })
+            return
+        }
+#endif
         let session = ASWebAuthenticationSession(url: attempt.url, callbackURLScheme: nil) { [weak self] _, _ in
             Task { @MainActor in self?.finish(.failure(PlanError.declined)) }
         }
@@ -128,6 +145,10 @@ final class ChatPlanBrowser: NSObject, ASWebAuthenticationPresentationContextPro
         connections.removeAll()
         browser?.cancel()
         browser = nil
+#if targetEnvironment(simulator)
+        simulatedBrowser?.cancel()
+        simulatedBrowser = nil
+#endif
         attempt = nil
         continuation.resume(with: result)
     }
