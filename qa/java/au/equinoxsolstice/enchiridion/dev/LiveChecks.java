@@ -31,9 +31,11 @@ public final class LiveChecks extends Instrumentation {
     private JournalData data;
     private int steps;
     private boolean verifyUpdate;
+    private boolean verifySharing;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         verifyUpdate = args != null && "verify-update".equals(args.getString("phase"));
+        verifySharing = args != null && "verify-sharing".equals(args.getString("phase"));
         start();
     }
     private void expect(boolean ok, String name) {
@@ -227,6 +229,44 @@ public final class LiveChecks extends Instrumentation {
         launch();
         openAiSummaries();
     }
+    private void checkSummarySharing(String reply, boolean direct) {
+        tap("Share summary");
+        ui(() -> {
+            EditText copy = edit("Summary to share");
+            expect(copy != null && !copy.isSaveEnabled(), "share copy stays out of saved view state");
+            String text = copy.getText().toString();
+            expect(text.endsWith("\n\n" + reply) && text.contains("Period covered") == direct, "share selected reply and known dates");
+            expect(!text.contains("synthetic-2") && !text.contains("QA reflection") && !text.contains("QA Person")
+                && !text.contains("QA habit") && !text.contains("Synthetic account"), "no extra journal, account or model data");
+        });
+        type("Summary to share", "Discarded draft");
+        tap("Cancel");
+        tap("Share summary");
+        ui(() -> expect(edit("Summary to share").getText().toString().endsWith(reply), "cancel discards share edits"));
+        ActivityMonitor monitor = new ActivityMonitor() {
+            @Override public ActivityResult onStartActivity(Intent intent) {
+                if (!Intent.ACTION_CHOOSER.equals(intent.getAction())) return null;
+                Intent payload = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                expect(payload != null && Intent.ACTION_SEND.equals(payload.getAction()) && "text/plain".equals(payload.getType()),
+                    "share as plain text using system chooser");
+                expect(payload.getExtras().size() == 1 && "Edited excerpt only".equals(payload.getStringExtra(Intent.EXTRA_TEXT))
+                    && payload.getData() == null && payload.getPackage() == null && payload.getComponent() == null,
+                    "only reviewed text leaves the editor and no recipient is preselected");
+                return new ActivityResult(Activity.RESULT_CANCELED, null);
+            }
+        };
+        addMonitor(monitor);
+        try {
+            type("Summary to share", " \n");
+            tap("Choose app");
+            ui(() -> expect(edit("Summary to share").getError() != null, "empty share rejected"));
+            type("Summary to share", "Edited excerpt only");
+            tap("Choose app");
+            expect(monitor.getHits() == 1, "system chooser intercepted once without sharing externally");
+        } finally { removeMonitor(monitor); }
+        ui(() -> expect(named(reply) != null, "sharing leaves saved reply unchanged"));
+    }
+
     private void checkAiSummariesFlow() throws JSONException {
         LocalDate today = LocalDate.now();
         LocalDate earlier = today.minusDays(40);
@@ -323,6 +363,7 @@ public final class LiveChecks extends Instrumentation {
             "the copied reply is stored in private AI summary preferences");
         tap("View summary");
         ui(() -> expect(named("Saved summary") != null && named(reply) != null, "saved reply is readable in the app"));
+        checkSummarySharing(reply, false);
         tap("Close");
 
         launchAiSummaries();
@@ -441,6 +482,7 @@ public final class LiveChecks extends Instrumentation {
         tap("Send to ChatGPT");
         awaitControl("Saved summary");
         ui(() -> expect(named(TestPlan.REPLY) != null, "show direct reply immediately"));
+        checkSummarySharing(TestPlan.REPLY, true);
         JSONArray archive = new JSONArray(ai.getString("summaries", "[]"));
         JSONObject entry = archive.getJSONObject(0);
         expect(archive.length() == 1 && entry.getString("text").equals(TestPlan.REPLY)
@@ -507,6 +549,34 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (verifySharing) {
+                if (!sandbox) throw new AssertionError("sharing test requires offline sandbox");
+                checkUpdate(c);
+                SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+                Map<String, ?> original = new HashMap<>(data.notes.getAll());
+                for (boolean direct : new boolean[] {false, true}) {
+                    JSONObject value = new JSONObject().put("date", "2026-12-10").put("text", "Synthetic reply only");
+                    if (direct) value.put("model", "synthetic-2").put("start", "2026-12-01").put("end", "2026-12-10");
+                    String saved = new JSONArray().put(value).toString();
+                    expect(ai.edit().putBoolean("enabled", true).putString("summaries", saved).commit(), "create fixture");
+                    try {
+                        launch();
+                        ui(() -> app.chatFactory = TestPlan::new);
+                        openAiSummaries();
+                        tap("View summary");
+                        checkSummarySharing("Synthetic reply only", direct);
+                        expect(saved.equals(ai.getString("summaries", "")), "saved original is identical");
+                    } finally {
+                        if (app != null) ui(() -> app.finish());
+                        if (saved.equals(ai.getString("summaries", "")))
+                            ai.edit().remove("summaries").remove("enabled").commit();
+                    }
+                }
+                expect(original.equals(data.notes.getAll()), "sharing preserves journal");
+                result.putString("checks", "Passed "+steps+" update and sharing checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (verifyUpdate) {
                 if (!sandbox) throw new AssertionError("update test requires offline sandbox");
                 checkUpdate(c);

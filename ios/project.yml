@@ -23,8 +23,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Enchiridion
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        CURRENT_PROJECT_VERSION: 13
-        MARKETING_VERSION: "0.13"
+        CURRENT_PROJECT_VERSION: 14
+        MARKETING_VERSION: "0.14"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
 

@@ -8,6 +8,27 @@ struct AiSummaryPreview: Identifiable {
     let dayCount: Int
 }
 
+// The editable copy starts from a single saved reply. It cannot read journal
+// entries, the original request, model details or account information.
+enum SummaryShare {
+    static func draft(reply: String, saved: Date, start: Date?, end: Date?, zone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = zone
+        formatter.dateFormat = "yyyy-MM-dd"
+        var text = "Enchiridion · AI-assisted summary"
+        if let start, let end, start <= end {
+            text += "\nPeriod covered \(formatter.string(from: start)) to \(formatter.string(from: end))"
+        }
+        return text + "\nSaved \(formatter.string(from: saved))\n\n" + reply
+    }
+
+    static func valid(_ text: String) -> Bool {
+        text.utf16.count <= 25000 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 enum AiSummarySource {
     enum SelectionError: LocalizedError {
         case noCategories

@@ -7,6 +7,14 @@ struct IosAiSummaryChecks {
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let end = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10))!
         func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: end)! }
+        let manual = SummaryShare.draft(reply: "Reply 🌿", saved: end, start: nil, end: nil, zone: calendar.timeZone)
+        precondition(manual == "Enchiridion · AI-assisted summary\nSaved 2026-12-10\n\nReply 🌿")
+        let direct = SummaryShare.draft(reply: "Selected only", saved: end, start: day(-1), end: end, zone: calendar.timeZone)
+        precondition(direct == "Enchiridion · AI-assisted summary\nPeriod covered 2026-12-09 to 2026-12-10\nSaved 2026-12-10\n\nSelected only")
+        precondition(SummaryShare.valid(direct) && !SummaryShare.valid(" \n\t"))
+        precondition(SummaryShare.valid(String(repeating: "x", count: 25000)))
+        precondition(!SummaryShare.valid(String(repeating: "x", count: 25001)))
+        print("PASS 5 shared summary checks")
         func create(_ entries: [DatedDailyNote], full: Bool = false, habits: Bool = true,
                     writing: Bool = false) throws -> AiSummaryPreview {
             try AiSummarySource.create(entries: entries, ending: end, fullHistory: full,

@@ -423,6 +423,7 @@ private struct AiReplyEditor: View {
 
 private struct AiSavedReply: View {
     let summary: SavedAiSummary
+    @State private var reviewingShare = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -439,8 +440,78 @@ private struct AiSavedReply: View {
             }
                 .navigationTitle("Saved summary")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { reviewingShare = true } label: {
+                            Label("Share summary", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share summary")
+                        .disabled(scenePhase != .active)
+                    }
+                }
         }
+        .sheet(isPresented: $reviewingShare) { SummaryShareReview(summary: summary) }
+        .overlay { AiSummaryPrivacyCover(phase: scenePhase) }
+    }
+}
+
+private struct SummaryShareReview: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var draft: String
+    @State private var available = false
+    @FocusState private var editing: Bool
+    let id: UUID
+
+    init(summary: SavedAiSummary) {
+        id = summary.id
+        _draft = State(initialValue: SummaryShare.draft(reply: summary.text, saved: summary.date,
+                                                      start: summary.start, end: summary.end))
+    }
+
+    private func validate() {
+        available = (try? AiSummaryArchive.load()?.contains(where: { $0.id == id })) == true
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Share with your care team") {
+                    Text("Check for errors and remove anything private. Edits affect this copy only. Choose a channel agreed with your healthcare professional and check the recipient before sending.")
+                    TextEditor(text: $draft)
+                        .frame(minHeight: 180).focused($editing)
+                        .autocorrectionDisabled().accessibilityIdentifier("summary-share-draft")
+                        .accessibilityLabel("Summary to share")
+                    if !available {
+                        Text("Reopen the saved summary to share it.").foregroundStyle(.red)
+                    } else if !SummaryShare.valid(draft) {
+                        Text("Enter 1 to 25,000 characters.").foregroundStyle(.red)
+                    }
+                }
+                Section {
+                    ShareLink(item: draft) {
+                        Label("Choose app", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!available || scenePhase != .active || !SummaryShare.valid(draft))
+                } footer: {
+                    Text("Only the text above will be shared. Deleting the original cannot recall shared copies.")
+                }
+            }
+            .navigationTitle("Review shared copy")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { editing = false }
+                }
+            }
+        }
+        .onAppear(perform: validate)
+        .onChange(of: scenePhase) { phase in if phase == .active { validate() } }
         .overlay { AiSummaryPrivacyCover(phase: scenePhase) }
     }
 }

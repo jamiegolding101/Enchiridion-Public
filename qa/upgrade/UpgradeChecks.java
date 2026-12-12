@@ -27,7 +27,7 @@ public final class UpgradeChecks extends Instrumentation {
             require(pkg.equals("au.equinoxsolstice.enchiridion.upgradeqa"), "upgrade sandbox only");
             require(c.checkSelfPermission("android.permission.INTERNET") == PackageManager.PERMISSION_DENIED, "offline only");
             int code = c.getPackageManager().getPackageInfo(pkg, 0).versionCode;
-            require(code == 12 || code == 13, "known versions");
+            require(code == 12 || code == 13 || code == 14, "known versions");
             JournalData data = new JournalData(c);
             SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
             LocalDate dec = LocalDate.of(2026,12,31), jan = dec.plusDays(1);

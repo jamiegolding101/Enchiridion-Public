@@ -3,6 +3,7 @@ param(
     [switch] $JournalQA,
     [switch] $UpgradeQA,
     [switch] $Previous,
+    [switch] $Tester,
     [string] $Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:USERPROFILE\AppData\Local\Android\Sdk" }),
     [string] $Jdk = 'C:\Program Files\Android\Android Studio\jbr',
     [string] $KeyStore = "$env:USERPROFILE\.android\debug.keystore"
@@ -14,7 +15,9 @@ $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $api = Join-Path $Sdk 'platforms\android-35\android.jar'
 if (($QA -and $JournalQA) -or ($UpgradeQA -and ($QA -or $JournalQA))) { throw 'Choose one QA variant.' }
 if ($Previous -and !$UpgradeQA) { throw 'The previous source tree is for upgrade tests only.' }
-$variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade013' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
+if ($Tester -and ($QA -or $JournalQA -or $UpgradeQA)) { throw 'Tester builds cannot contain QA instrumentation.' }
+$variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-current' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
+if ($Tester) { $variant = 'tester' }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
 $sourceRoot = if ($Previous) { Join-Path $root 'build\upgrade-012' } else { $root }
@@ -57,9 +60,10 @@ if ($QA) {
 }
 [IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
 Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resources.zip")
-Invoke-Tool "$tools\aapt2.exe" @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
-    $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26',
-    '--target-sdk-version','35','--debug-mode','--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip")
+$linkOptions = @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
+    $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26','--target-sdk-version','35')
+if (!$Tester) { $linkOptions += '--debug-mode' }
+Invoke-Tool "$tools\aapt2.exe" ($linkOptions + @('--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip"))
 $sourceDirs = @("$main\java","$out\generated")
 if ($QA -or $JournalQA) { $sourceDirs += Join-Path $root 'qa\java' }
 if ($UpgradeQA) { $sourceDirs += Join-Path $root 'qa\upgrade' }
@@ -79,4 +83,13 @@ Invoke-Tool "$tools\zipalign.exe" @('-f','4',"$out\combined.apk","$out\aligned.a
 Invoke-Tool "$Jdk\bin\java.exe" @('-jar',"$tools\lib\apksigner.jar",'sign','--ks',$KeyStore,
     '--ks-key-alias','androiddebugkey','--ks-pass','pass:android','--key-pass','pass:android','--out',$apk,"$out\aligned.apk")
 Invoke-Tool "$Jdk\bin\java.exe" @('-jar',"$tools\lib\apksigner.jar",'verify','--verbose',$apk)
+if ($Tester) {
+    $badging = & "$tools\aapt2.exe" dump badging $apk
+    if ($LASTEXITCODE -or ($badging -match 'application-debuggable') -or !($badging -match "name='au.equinoxsolstice.enchiridion.privatebeta'")) {
+        throw 'Unexpected tester package or debug flag.'
+    }
+    $tree = & "$tools\aapt2.exe" dump xmltree --file AndroidManifest.xml $apk
+    if ($LASTEXITCODE -or ($tree -match 'instrumentation|ConnectionCheck|android:debuggable')) { throw 'Unexpected QA content.' }
+    Write-Output "Private tester APK signed with the local development key. SHA-256 $((Get-FileHash -LiteralPath $apk).Hash)"
+}
 Write-Output "Built $package $versionName ($versionCode): $apk"

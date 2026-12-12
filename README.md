@@ -8,7 +8,13 @@ The target for **1 January 2027** is a working Android and iPhone beta for invit
 
 `node --test tests/chatgpt-plan.test.mjs` checks the direct-account protocol spike using synthetic identities and streams, without sign-in or live inference. It is not connected to the apps. On macOS, `bash scripts/Check-iOS.sh` runs Foundation checks and an unsigned simulator build with Xcode/XcodeGen. The manual `.github/workflows/ios-checks.yml` can use included compute in the private repository only after verifying an account-wide $0 hard Actions budget and available allowance. A simulator build does not provide iPhone tester distribution.
 
-## Android 0.13 private test
+## Share a summary with a healthcare professional
+
+In version 0.14, open **Menu → AI summaries → View summary → Share summary**. On iPhone, use the share icon at the top of the saved summary. Review the copy and edit out anything you want to keep private. **Cancel** discards your edits and leaves the original intact. **Choose app** opens the phone’s share sheet. Select an app agreed with your healthcare professional, check the recipient, and review the message before sending.
+
+The draft contains the selected reply, the saved date and the period covered when known. It omits the original prompt, separate journal entries, model and account details. The reply itself may repeat personal information or contain errors. Deleting the summary or withdrawing consent in Enchiridion cannot recall an external copy. The app does not automatically send anything to a clinician or maintain a contact list.
+
+## Android 0.14 private test
 
 The native Android app opens to today. The test application ID is `au.equinoxsolstice.enchiridion.privatebeta`. A fresh install starts with an empty journal. To preserve an existing test journal, update the same package using the same signing key. Never uninstall or clear the app to fix an update failure. Use Android 8.0 or later and synthetic entries during testing.
 
@@ -31,7 +37,7 @@ Open the `android` folder in Android Studio. Use Android SDK Platform 35, Androi
 
 On a test phone, enter a daily goal, close and reopen the app offline, then visit the next day and check the goal. Confirm it disappears from subsequent days. Log a meal, a snack and a custom water amount. Check the weekly and monthly values and verify that food descriptions are visible only in the daily log. Set a test reminder a few minutes ahead and open the entry from the notification. Repeat with Android notification permission disabled and re-enabled.
 
-## iOS 0.13 source checkpoint
+## iOS 0.14 source checkpoint
 
 The iPhone source now includes **Menu → Weekly, Monthly, Quarterly and Yearly**. Reviews have saved intentions, checkable goals, separate reflection answers, chart values with missing-day coverage and links to the entries being reviewed. Unfinished daily goals carry forward; completing one records the result on that day and stops later rollover. Earlier free-text daily goals remain available. Sleep and Energy join the built-in trackers, Water supports mL, and Socialising offers Yes/No. Custom habits, targets and journal reminders remain Android-only.
 
@@ -42,6 +48,10 @@ Version 0.13 includes an experimental local ChatGPT connection, account selectio
 On a Mac with Xcode and XcodeGen, generate the project using `xcodegen generate --spec ios/project.yml`. Build the Enchiridion scheme for an iOS 16 or later simulator. No physical iPhone is needed for that check. Run the Foundation tests with `swiftc ios/JournalModels.swift ios/AiSummarySource.swift tests/ios-ai-summaries.swift -o /tmp/enchiridion-ios-checks` followed by `/tmp/enchiridion-ios-checks`. In the simulator, verify consent, preview, copy, save, and withdrawal with synthetic entries.
 
 ### Local Android QA
+
+Use `./scripts/Build-Android.ps1 -Tester` for a non-debuggable private tester build. It uses the same application ID and local development signing key as the owner's beta. Keep that key private and back it up securely for future updates. This package is for private testing only. The script checks its signature, package identity, debug flag and absence of test instrumentation.
+
+For the sharing checks on a previously seeded offline sandbox, install the updated `-JournalQA` APK in place and run `adb shell am instrument -w -e phase verify-sharing au.equinoxsolstice.enchiridion.journalqa/au.equinoxsolstice.enchiridion.dev.LiveChecks`. The test intercepts the Android chooser and inspects a synthetic outgoing text value locally. It does not select a recipient.
 
 The offline sandbox has no launcher icon. After a successful sandbox run, install a rebuilt sandbox in place with `adb install -r build/android-journalqa/enchiridion-journalqa.apk` and run `adb shell am instrument -w -e phase verify-update au.equinoxsolstice.enchiridion.journalqa/au.equinoxsolstice.enchiridion.dev.LiveChecks` to verify the existing synthetic entries without reseeding them.
 

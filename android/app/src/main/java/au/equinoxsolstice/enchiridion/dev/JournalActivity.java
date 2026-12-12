@@ -1433,6 +1433,10 @@ public final class JournalActivity extends Activity {
     private void viewAiSummary(AlertDialog overview, JSONObject summary, int position) {
         LinearLayout content = form();
         label(content, summaryDetails(summary), 14, true);
+        Button share = button(content, "Share summary", () -> reviewSummaryCopy(summary, position));
+        share.setTextColor(ColorStateList.valueOf(0xffffffff));
+        share.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+            surface(GREEN, GREEN, 1, 13), null));
         label(content, summary.optString("text"), 16, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -1448,6 +1452,48 @@ public final class JournalActivity extends Activity {
                             else message("Could not delete the summary. Please try again.");
                         } catch (IllegalArgumentException error) { message("Could not read saved summaries."); }
                     }).create())).create());
+    }
+
+    private boolean canShare(JSONObject summary, int position) {
+        if (!resumed || locked || !aiSettings().getBoolean("enabled", false)) return false;
+        try {
+            JSONObject stored = savedAiSummaries().optJSONObject(position);
+            return stored != null && summary.toString().equals(stored.toString()) && !summary.optString("text").trim().isEmpty();
+        } catch (IllegalArgumentException error) { return false; }
+    }
+
+    private void reviewSummaryCopy(JSONObject summary, int position) {
+        if (!canShare(summary, position)) { message("Reopen the saved summary to share it."); return; }
+        LinearLayout content = form();
+        label(content, "Share with your care team", 18, true);
+        label(content, "Check for errors and remove anything private. Edits affect this copy only. Choose a channel agreed with your healthcare professional and check the recipient before sending.", 15, false);
+        EditText copy = input(content, "Summary to share", false);
+        copy.setMinLines(5);
+        copy.setMaxLines(10);
+        copy.setSaveEnabled(false);
+        copy.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        copy.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        copy.setText(SummaryShare.draft(summary.optString("text"), summary.optString("date"),
+            summary.optString("start"), summary.optString("end")));
+        copy.setSelection(0);
+        label(content, "Only the text above will be shared. Deleting the original cannot recall shared copies.", 14, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog editor = new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
+            .setNegativeButton("Cancel", null).setPositiveButton("Choose app", null).create();
+        showDialog(editor);
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!canShare(summary, position)) { editor.dismiss(); message("Reopen the saved summary to share it."); return; }
+            String text = copy.getText().toString();
+            if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+            try {
+                startActivity(Intent.createChooser(send, "Share summary"));
+                editor.dismiss();
+            } catch (ActivityNotFoundException | SecurityException error) {
+                message("Couldn’t open sharing. Try another app or cancel.");
+            }
+        });
     }
 
     private void withdrawAiConsent(AlertDialog overview) {
