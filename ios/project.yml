@@ -17,9 +17,12 @@ targets:
       - ChatPlanBrowser.swift
       - ChatPlanClient.swift
       - ChatPlanSession.swift
+      - path: ../build/ios-assets/Assets.xcassets
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.equinoxsolstice.enchiridion
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Enchiridion
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

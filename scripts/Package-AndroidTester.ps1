@@ -1,0 +1,48 @@
+# Package only the verified APK and instructions. No credentials, source, or journal files.
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string] $ExpectedSha256,
+    [string] $Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:USERPROFILE\AppData\Local\Android\Sdk" }),
+    [string] $Jdk = 'C:\Program Files\Android\Android Studio\jbr'
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$tools = Join-Path $Sdk 'build-tools\35.0.0'
+$apk = Join-Path $root 'build\android-tester\enchiridion-tester.apk'
+$guide = Join-Path $root 'docs\TESTER-GUIDE.md'
+$hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash
+if ($hash -ne $ExpectedSha256) { throw 'This is not the tested APK.' }
+& "$Jdk\bin\java.exe" -jar "$tools\lib\apksigner.jar" verify $apk
+if ($LASTEXITCODE) { throw 'APK signature verification failed.' }
+$description = & "$tools\aapt2.exe" dump badging $apk
+if ($LASTEXITCODE -or ($description -match 'application-debuggable') -or
+        !($description -match "^package: name='au\.equinoxsolstice\.enchiridion\.privatebeta' ")) {
+    throw 'Expected a non-debuggable private tester APK.'
+}
+$version = [regex]::Match(($description -join ' '), "versionName='([0-9.]+)'").Groups[1].Value
+if (!$version -or !(Get-Content -LiteralPath $guide -First 1).Contains("Enchiridion $version |")) {
+    throw 'Update the tester guide to match the APK.'
+}
+$dir = Join-Path $root "build\private-tester\$version-$($hash.Substring(0,8))"
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+$copy = Join-Path $dir "Enchiridion-$version.apk"
+$info = Join-Path $dir 'TESTER-GUIDE.txt'
+$sums = Join-Path $dir 'SHA256.txt'
+Copy-Item -LiteralPath $apk -Destination $copy -Force
+Copy-Item -LiteralPath $guide -Destination $info -Force
+[IO.File]::WriteAllText($sums, "$hash  Enchiridion-$version.apk" + [Environment]::NewLine)
+$zip = Join-Path $dir "Enchiridion-$version-Android.zip"
+Compress-Archive -LiteralPath @($copy,$info,$sums) -DestinationPath $zip -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    if ($archive.Entries.Count -ne 3) { throw 'Unexpected package contents.' }
+    foreach ($file in @($copy,$info,$sums)) {
+        $entry = $archive.GetEntry((Split-Path $file -Leaf))
+        $stream = $entry.Open()
+        try { $entryHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+        finally { $stream.Dispose() }
+        if ($entryHash -ne (Get-FileHash -LiteralPath $file).Hash) { throw 'Package verification failed.' }
+        if ($file -eq $copy -and $entryHash -ne $ExpectedSha256) { throw 'APK changed during packaging.' }
+    }
+} finally { $archive.Dispose() }
+Write-Output "Verified private Android tester kit $zip"

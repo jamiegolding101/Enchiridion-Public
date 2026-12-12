@@ -18,7 +18,16 @@ build/ios-checks/ai-summary-checks
 xcrun swiftc ios/JournalModels.swift ios/ReviewModels.swift tests/ios-reviews.swift \
   -o build/ios-checks/review-checks
 build/ios-checks/review-checks
-xcodegen generate --spec ios/project.yml
+bash scripts/Generate-iOS.sh
+xcodebuild -project ios/Enchiridion.xcodeproj -scheme Enchiridion \
+  -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+  -derivedDataPath build/ios-checks/Device CODE_SIGNING_ALLOWED=NO build
+device_app="build/ios-checks/Device/Build/Products/Release-iphoneos/Enchiridion.app"
+test -s "$device_app/Assets.car"
+test -s "$device_app/Enchiridion"
+test "$(plutil -extract CFBundleIdentifier raw "$device_app/Info.plist")" = au.equinoxsolstice.enchiridion
+test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$device_app/Info.plist")" = AppIcon
+echo 'PASS unsigned iPhone device compilation and icon packaging'
 xcodebuild -project ios/Enchiridion.xcodeproj -scheme Enchiridion \
   -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath build/ios-checks/DerivedData CODE_SIGNING_ALLOWED=NO build

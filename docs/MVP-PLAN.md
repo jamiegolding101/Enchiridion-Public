@@ -12,9 +12,9 @@ Completion means working tester installations on both platforms, including one s
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
-| Android journal | 0.13 built, signature-verified, installed fresh and cold-launched on the A069 | Confirm integrated live journal result, preservation across updates and tester installation |
-| Android device tests | [305 offline checks and UI actions](QA-2026-12-13.md) passed in a sandbox with no internet permission | Extended reminder delivery and update-preservation checks |
-| iPhone | Earlier simulator builds and 51 review checks passed. New source includes a local ChatGPT connection and protected profiles | Finish simulator, live device and signing checks. Custom habits, targets and reminders remain Android-only |
+| Android journal | Non-debuggable 0.14 build installed in place on the A069. A private [tester guide](TESTER-GUIDE.md) and locally verified APK kit are ready | Verify another tester can install it and obtain a live reply from the journal |
+| Android device tests | [305 offline checks and UI actions](QA-2026-12-13.md), 0.12 to 0.13 synthetic migration, 56 update and sharing checks on 0.14 | Extended reminder delivery and invited-device checks |
+| iPhone | 35 offline plan, five sharing and 51 review checks plus both simulator UI tests passed on 0.14. [TestFlight preparation](IPHONE-BETA.md) is drafted | Verify device compilation, signing, live browser sign-in and tester installation |
 | Direct ChatGPT | Android checker successfully received a live reply. Android journal passed a simulated direct send, usage failure, cancellation and withdrawal | Verify the integrated live journal flow on both platforms and eligibility for tester distribution |
 | Android account storage | Keystore vault and restart checks passed. The main journal uses the vault for sign-in, rotating refresh tokens and local sign-out | Check real reauthorization and revocation across restarts |
 | Web companion | Eight model/API tests and browser persistence checks pass on 11 December | Remains a companion; not accepted as a substitute for the mobile MVP |
@@ -26,7 +26,7 @@ No paid Mac, hosted service, subscription, API fallback or developer enrollment 
 
 The current zero-spend compile route is standard hosted macOS Actions in the private GitHub repository. On 11 December the account UI showed GitHub Free, no current-month usage, and an existing account-wide Actions budget of $0 with usage blocked. GitHub documents that budgets control paid use, separately from included compute. No billing settings were changed. Recheck this limit and available allowance before each private build; leave it at $0.
 
-`.github/workflows/ios-checks.yml` is manual-only. Private builds require explicitly setting `included_only` after that check. The job uses a standard Mac runner with a 30-minute timeout and uploads no artifacts or caches. It checks out the exact revision and runs `scripts/Check-iOS.sh`, which compiles synthetic Foundation checks and the unsigned simulator app. It does not sign, upload or distribute an app. GitHub Free currently includes $12 USD of monthly compute; standard Mac time deducts $0.062 USD per minute from that allowance. These are allowance deductions, not permission for paid overages.
+`.github/workflows/ios-checks.yml` runs manually after verifying included compute and the $0 budget. It uses a standard Mac runner with a 30-minute timeout, checks the exact revision and uploads no artifacts or caches. Simulator UI tests use a local signature to exercise Keychain. The workflow does not sign for device distribution or submit any build. The documented monthly compute allowance is $12 USD, with standard Mac time at $0.062 USD per minute. Keep paid overages blocked.
 
 The owner-created private repository already includes a root MIT license. Preserve it unchanged. Public publication remains undecided and is not authorized. Do not upload build directories, keys, runtime data, exports, personal journal files or credentials. This local workspace is not yet a Git checkout.
 
@@ -67,6 +67,7 @@ These are target windows, not automatic future work or scheduled reminders. Repl
 - Direct ChatGPT sign-in completes; the selected account/model is visible. The tester can preview selected data, generate and revisit a reply inside the app.
 - Declined consent, no network, expired credentials, cancellation and usage limits leave journal entries intact and show a recoverable outcome.
 - AI withdrawal deletes locally saved insights, cancels requests and rejects late results; it preserves the journal and explains how to manage provider-side copies.
+- Review one saved summary, edit a copy, cancel and verify that the original is unchanged. The care team share sheet must include only the edited text. Do not share test data with an actual clinician.
 - Upgrade the beta without uninstalling and confirm the synthetic journal survives.
 - Explain local-only storage and the absence of recovery/export before inviting testers to rely on the beta for irreplaceable writing.
 - Record build version, platform/device, check results and unresolved issues. No critical data-loss or privacy defect remains open.

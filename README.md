@@ -45,7 +45,7 @@ Version 0.13 includes an experimental local ChatGPT connection, account selectio
 
 **Menu → AI summaries** is also available in the iOS source. It uses the iPhone’s existing daily journal and trackers. The iOS clipboard prompt stays on the device and expires after five minutes. Withdrawing consent deletes all replies saved in Enchiridion and clears a copied prompt if it is still on the clipboard from the current app session.
 
-On a Mac with Xcode and XcodeGen, generate the project using `xcodegen generate --spec ios/project.yml`. Build the Enchiridion scheme for an iOS 16 or later simulator. No physical iPhone is needed for that check. Run the Foundation tests with `swiftc ios/JournalModels.swift ios/AiSummarySource.swift tests/ios-ai-summaries.swift -o /tmp/enchiridion-ios-checks` followed by `/tmp/enchiridion-ios-checks`. In the simulator, verify consent, preview, copy, save, and withdrawal with synthetic entries.
+On a Mac with Xcode and XcodeGen, run `bash scripts/Generate-iOS.sh` to create the app icon asset catalog and project. Use `bash scripts/Check-iOS.sh --ui` to run the offline protocol, review and sharing checks, compile an unsigned device build, and test the journal on an iPhone simulator. Simulator UI tests use local signing for Keychain access. Device distribution still requires separate signing and approval.
 
 ### Local Android QA
 
