@@ -40,6 +40,9 @@ public final class JournalActivity extends Activity {
     private LinearLayout fields;
     private TextView status;
     private boolean dirty, locked;
+    private boolean resumed;
+    private JournalChatGpt chat;
+    java.util.function.Supplier<ChatGptPlanClient> chatFactory = ChatGptPlanClient::new;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -62,7 +65,11 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // The browser link only brings this task forward. OAuth is validated
+        // exclusively through the one-time loopback listener.
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) return;
         if (dirty && !save()) return;
+        if (chat != null) chat.cancel();
         dismissDialogs();
         destination(intent);
         if (locked || extraLock()) { page = null; screen = null; gate(); }
@@ -100,6 +107,18 @@ public final class JournalActivity extends Activity {
         setContentView(layout);
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (chat != null) chat.foreground(!locked);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        if (chat != null) chat.foreground(false);
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         super.onStop();
         if (extraLock() && !locked) gate();
@@ -109,6 +128,7 @@ public final class JournalActivity extends Activity {
         super.onActivityResult(request, result, intent);
         if (request != 2 || result != RESULT_OK) return;
         locked = false;
+        if (chat != null) chat.foreground(resumed);
         if (page != null && screen != null) setContentView(page);
         else open(period, date);
         for (Dialog dialog : new ArrayList<>(dialogs)) dialog.show();
@@ -128,6 +148,7 @@ public final class JournalActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (chat != null) chat.cancel();
         dismissDialogs();
         super.onDestroy();
     }
@@ -1114,15 +1135,26 @@ public final class JournalActivity extends Activity {
     }
 
     private void aiSummaries() {
+        aiSummaries(null);
+    }
+
+    private void aiSummaries(JSONObject newest) {
         LinearLayout content = form();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         AlertDialog overview = new AlertDialog.Builder(this).setTitle("AI summaries")
             .setView(scroll).setNegativeButton("Close", null).create();
         if (!aiSettings().getBoolean("enabled", false)) {
-            label(content, "Use your ChatGPT account to look for patterns in your habits and reflections. You review the text before copying it and decide what to send in ChatGPT.", 16, false);
+            label(content, "Look for patterns in your habits and reflections. Choose which entries to include and review the exact text before sending it to ChatGPT.", 16, false);
             button(content, "Enable AI summaries", () -> enableAiSummaries(overview));
         } else {
+            try {
+                if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
+                chat.foreground(resumed && !locked);
+                accountControls(content, overview);
+            } catch (Exception error) {
+                label(content, "Couldn’t open the saved connection on this phone. Your journal is still available.", 15, false);
+            }
             label(content, "Choose what to review. The last 30 days are used unless you choose full history.", 16, false);
             CheckBox habits = checkbox(content, "Include habit logs", true);
             CheckBox writing = checkbox(content, "Include daily writing", false);
@@ -1135,7 +1167,7 @@ public final class JournalActivity extends Activity {
                     .setNegativeButton("Cancel", null).setPositiveButton("Allow full history", (dialog, which) -> fullHistory.setChecked(true))
                     .create());
             });
-            button(content, "Generate insights", () -> reviewAiPrompt(fullHistory.isChecked(), habits.isChecked(), writing.isChecked()));
+            button(content, "Generate insights", () -> reviewAiPrompt(overview, fullHistory.isChecked(), habits.isChecked(), writing.isChecked()));
             label(content, "Saved summaries", 18, true).setPadding(0, dp(12), 0, dp(4));
             button(content, "Add ChatGPT reply", () -> addAiReply(overview));
             try {
@@ -1145,7 +1177,7 @@ public final class JournalActivity extends Activity {
                     JSONObject summary = summaries.optJSONObject(index);
                     if (summary == null) continue;
                     int position = index;
-                    label(content, summary.optString("date"), 14, false);
+                    label(content, summaryDetails(summary), 14, false);
                     button(content, "View summary", () -> viewAiSummary(overview, summary, position));
                 }
             } catch (IllegalArgumentException error) {
@@ -1154,11 +1186,161 @@ public final class JournalActivity extends Activity {
             button(content, "Withdraw AI consent", () -> withdrawAiConsent(overview));
         }
         showDialog(overview);
+        if (newest != null && aiSettings().getBoolean("enabled", false)) {
+            viewAiSummary(overview, newest, savedAiSummaries().length() - 1);
+        }
+    }
+
+    private String summaryDetails(JSONObject summary) {
+        String date = summary.optString("date");
+        if (!summary.has("model")) return date;
+        return date + " · " + summary.optString("model") + "\n" + summary.optString("start") + " to " + summary.optString("end");
+    }
+
+    private String accountName(String id) {
+        try {
+            JSONArray list = chat.store.registrations();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.getJSONObject(i);
+                if (id.equals(item.getString("id"))) return chat.displayName(item);
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private void accountControls(LinearLayout content, AlertDialog overview) throws Exception {
+        String selected = chat.store.activeId();
+        JSONArray values = chat.store.registrations();
+        label(content, selected.isEmpty() ? "ChatGPT is disconnected" : "Connected · " + accountName(selected), 16, true);
+        if (values.length() == 0) {
+            button(content, "Connect ChatGPT", () -> connectChat(overview, null));
+        } else {
+            button(content, "Manage ChatGPT accounts", () -> {
+                LinearLayout menu = form();
+                ScrollView scroll = new ScrollView(this);
+                scroll.addView(menu);
+                AlertDialog picker = new AlertDialog.Builder(this).setTitle("ChatGPT accounts")
+                    .setView(scroll).setNegativeButton("Close", null).create();
+                for (int i = 0; i < values.length(); i++) {
+                    JSONObject entry = values.optJSONObject(i);
+                    if (entry == null) continue;
+                    String id = entry.optString("id");
+                    boolean connected = chat.store.connected(id);
+                    label(menu, chat.displayName(entry) + (selected.equals(id) ? " · Active" : connected ? "" : " · Signed out"), 16, true);
+                    if (connected) {
+                        if (!selected.equals(id)) button(menu, "Use this account", () -> {
+                            try {
+                                chat.cancel();
+                                chat.store.activate(id);
+                                picker.dismiss();
+                                reopenAiSummaries(overview);
+                            } catch (Exception failure) { message("Couldn’t switch accounts. Try signing in again."); }
+                        });
+                        button(menu, "Sign out", () -> {
+                            try {
+                                chat.disconnect(id, this::message);
+                                picker.dismiss();
+                                reopenAiSummaries(overview);
+                            } catch (Exception failure) { message("Couldn’t confirm sign-out. Please try again."); }
+                        });
+                    }
+                    button(menu, connected ? "Sign in again" : "Sign in", () -> {
+                        picker.dismiss();
+                        connectChat(overview, entry);
+                    });
+                }
+                button(menu, "Add another account", () -> { picker.dismiss(); connectChat(overview, null); });
+                showDialog(picker);
+            });
+        }
+    }
+
+    private void connectChat(AlertDialog overview, JSONObject registration) {
+        if (!aiSettings().getBoolean("enabled", false)) return;
+        AlertDialog prompt = new AlertDialog.Builder(this).setTitle("Connect ChatGPT")
+            .setMessage("Sign in through your browser and allow plan usage. Enchiridion keeps the connection encrypted on this phone. Signing in sends no journal entries. You’ll choose a model and review the text before sending. Check Settings → Usage in ChatGPT for your limits and any credit purchases.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Continue with ChatGPT", null).create();
+        showDialog(prompt);
+        prompt.setOnCancelListener(ignored -> chat.cancel());
+        prompt.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { chat.cancel(); prompt.dismiss(); });
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            v.setEnabled(false);
+            prompt.setMessage("Finish signing in through your browser, then return here. Your journal stays on this phone.");
+            chat.connect(registration, ignored -> {
+                prompt.dismiss();
+                reopenAiSummaries(overview);
+            }, error -> {
+                prompt.setMessage(error);
+                v.setEnabled(true);
+            });
+        });
+    }
+
+    private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview) {
+        String id = chat.store.activeId();
+        String account = accountName(id);
+        if (account.isEmpty()) return;
+        label(content, account, 17, true).setPadding(0, dp(16), 0, dp(4));
+        TextView notice = label(content, "Choose a model from your ChatGPT account. Loading models sends no journal data.", 15, false);
+        Button load = button(content, "Load ChatGPT models", () -> {});
+        Spinner picker = new Spinner(this);
+        picker.setContentDescription("ChatGPT model");
+        picker.setMinimumHeight(dp(52));
+        content.addView(picker, new LinearLayout.LayoutParams(-1, -2));
+        Button send = button(content, "Send to ChatGPT", () -> {});
+        Button cancel = button(content, "Cancel request", () -> { chat.cancel(); dialog.dismiss(); });
+        send.setTextColor(0xffffffff);
+        send.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+            surface(GREEN, GREEN, 1, 13), null));
+        picker.setVisibility(View.GONE); send.setVisibility(View.GONE); cancel.setVisibility(View.GONE);
+        load.setOnClickListener(v -> {
+            if (!resumed || locked) return;
+            load.setEnabled(false);
+            cancel.setVisibility(View.VISIBLE);
+            notice.setText("Loading models…");
+            chat.models(id, choices -> {
+                if (!dialog.isShowing()) return;
+                load.setVisibility(View.GONE);
+                cancel.setVisibility(View.GONE);
+                picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices.names));
+                picker.setVisibility(View.VISIBLE); send.setVisibility(View.VISIBLE);
+                notice.setText("Sending shares the preview with OpenAI using your ChatGPT plan and saves the reply here. Your ChatGPT credit settings apply.");
+                send.setOnClickListener(action -> {
+                    int index = picker.getSelectedItemPosition();
+                    if (!resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
+                    send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
+                    notice.setText("Waiting for ChatGPT…");
+                    chat.generate(choices, index, preview, reply -> {
+                        if (!dialog.isShowing() || !aiSettings().getBoolean("enabled", false)) return;
+                        cancel.setVisibility(View.GONE);
+                        try {
+                            JSONArray summaries = savedAiSummaries();
+                            JSONObject entry = new JSONObject();
+                            put(entry, "date", LocalDate.now().toString());
+                            put(entry, "start", preview.start.toString()); put(entry, "end", preview.end.toString());
+                            put(entry, "text", reply); put(entry, "model", choices.slugs.get(index));
+                            summaries.put(entry);
+                            if (!aiSettings().edit().putString("summaries", summaries.toString()).commit())
+                                throw new IllegalStateException();
+                            dialog.dismiss();
+                            overview.dismiss();
+                            aiSummaries(entry);
+                        } catch (RuntimeException error) {
+                            notice.setText("Couldn’t confirm saving. Your reply is shown below. Keep this screen open to read it.\n\n" + reply);
+                        }
+                    }, error -> {
+                        notice.setText(error); send.setEnabled(true); picker.setEnabled(true); cancel.setVisibility(View.GONE);
+                    });
+                });
+            }, error -> {
+                notice.setText(error); load.setEnabled(true); cancel.setVisibility(View.GONE);
+            });
+        });
     }
 
     private void enableAiSummaries(AlertDialog overview) {
         showDialog(new AlertDialog.Builder(this).setTitle("Enable AI summaries?")
-            .setMessage("Enchiridion prepares the text here. ChatGPT receives only what you paste and send there. Replies you save here are deleted when you withdraw consent. Manage any ChatGPT conversations separately in ChatGPT.")
+            .setMessage("Enchiridion prepares a preview on your phone. Sending shares that text with OpenAI for processing. A completed reply is saved here. You can withdraw consent to delete local summaries and disconnect. This cannot recall information already sent to OpenAI. Manage provider data and usage in ChatGPT Settings.")
             .setNegativeButton("Cancel", null).setPositiveButton("Enable", (dialog, which) -> {
                 if (!aiSettings().edit().putBoolean("enabled", true).commit()) {
                     message("Could not save consent. Please try again.");
@@ -1168,7 +1350,7 @@ public final class JournalActivity extends Activity {
             }).create());
     }
 
-    private void reviewAiPrompt(boolean fullHistory, boolean habits, boolean writing) {
+    private void reviewAiPrompt(AlertDialog overview, boolean fullHistory, boolean habits, boolean writing) {
         if (!aiSettings().getBoolean("enabled", false)) return;
         if (!habits && !writing) { message("Choose habits, daily writing, or both."); return; }
         AiSummarySource.Preview preview;
@@ -1177,15 +1359,21 @@ public final class JournalActivity extends Activity {
         LinearLayout content = form();
         label(content, preview.start + " to " + preview.end + " · " + preview.dayCount
             + (preview.dayCount == 1 ? " day with entries" : " days with entries"), 15, true);
-        label(content, "Review the text below, then copy it and open ChatGPT. Use Temporary Chat to keep the conversation out of your ChatGPT history. Paste and send when you’re ready.", 15, false)
+        label(content, "Only the text below will be shared. Check it for anything you want to leave out.", 15, false)
             .setPadding(0, dp(8), 0, dp(8));
-        button(content, "Copy prompt", () -> copyAiPrompt(preview.prompt));
-        button(content, "Open ChatGPT", this::openChatGpt);
         label(content, preview.prompt, 14, false).setTag("ai-prompt-preview");
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        showDialog(new AlertDialog.Builder(this).setTitle("Review what you’ll share")
-            .setView(scroll).setNegativeButton("Close", null).create());
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Review what you’ll share")
+            .setView(scroll).setNegativeButton("Close", null).create();
+        if (chat != null && !chat.store.activeId().isEmpty()) {
+            directControls(content, overview, dialog, preview);
+        } else label(content, "Connect ChatGPT in AI summaries to send directly.", 15, false);
+        label(content, "Share manually", 16, true);
+        button(content, "Copy prompt", () -> copyAiPrompt(preview.prompt));
+        button(content, "Open ChatGPT", this::openChatGpt);
+        showDialog(dialog);
+        dialog.setOnDismissListener(ignored -> { dialogs.remove(dialog); if (chat != null) chat.cancel(); });
     }
 
     private void copyAiPrompt(String prompt) {
@@ -1244,6 +1432,7 @@ public final class JournalActivity extends Activity {
 
     private void viewAiSummary(AlertDialog overview, JSONObject summary, int position) {
         LinearLayout content = form();
+        label(content, summaryDetails(summary), 14, true);
         label(content, summary.optString("text"), 16, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -1263,9 +1452,14 @@ public final class JournalActivity extends Activity {
 
     private void withdrawAiConsent(AlertDialog overview) {
         showDialog(new AlertDialog.Builder(this).setTitle("Withdraw AI consent?")
-            .setMessage("This deletes all AI summaries saved in Enchiridion and turns off prompt generation. Your journal and habit logs stay on this device. Manage any ChatGPT conversations separately in ChatGPT.")
+            .setMessage("This stops pending requests, signs out of all connected accounts and deletes saved summaries on this phone. Your journal and habit logs stay here. Account labels are kept for reconnection. Manage information already sent to OpenAI in ChatGPT Settings.")
             .setNegativeButton("Cancel", null).setPositiveButton("Delete summaries and turn off", (dialog, which) -> {
+                if (chat != null) chat.cancel();
                 if (!aiSettings().edit().clear().commit()) { message("Could not confirm deletion. Please try again."); return; }
+                try {
+                    if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
+                    chat.disconnect(null, this::message);
+                } catch (Exception failure) { message("Couldn’t confirm sign-out. Disconnect Enchiridion in ChatGPT Settings."); }
                 android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
                 ClipDescription clip = clipboard.getPrimaryClipDescription();
                 if (clip != null && AI_PROMPT_CLIP.equals(String.valueOf(clip.getLabel()))) {

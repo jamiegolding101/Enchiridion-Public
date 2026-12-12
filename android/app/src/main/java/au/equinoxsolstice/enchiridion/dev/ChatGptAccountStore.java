@@ -40,6 +40,14 @@ final class ChatGptAccountStore {
     String hostId() { synchronized (LOCK) { return preferences.getString("host", ""); } }
     long revision() { synchronized (LOCK) { return preferences.getLong("revision", 0); } }
     String activeId() { synchronized (LOCK) { return preferences.getString("active", ""); } }
+    boolean connected(String id) { synchronized (LOCK) { return preferences.contains("tokens/" + id); } }
+    String pendingClient() { synchronized (LOCK) { return preferences.getString("pending", null); } }
+    void rememberClient(String client, long expected) throws Failure {
+        synchronized (LOCK) {
+            current(expected);
+            if (!ChatGptPlanProtocol.validClient(client) || !preferences.edit().putString("pending", client).commit()) throw unavailable();
+        }
+    }
     JSONArray registrations() throws Failure {
         synchronized (LOCK) {
             try { return new JSONArray(preferences.getString("registrations", "[]")); }
@@ -83,7 +91,7 @@ final class ChatGptAccountStore {
     private String seal(String id, ChatGptPlanClient.Credentials account) throws Exception {
         JSONObject plaintext = new JSONObject().put("client", account.clientId).put("subject", account.subject)
             .put("access", account.accessToken).put("refresh", account.refreshToken).put("expires", account.expiresAt)
-            .put("identity", account.idToken).put("nonce", account.nonce);
+            .put("identity", account.idToken).put("nonce", account.nonce).put("scope", account.scopes);
         if (plaintext.toString().length() > 128_000 || account.accessToken.isEmpty() || account.expiresAt <= 0) throw unavailable();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key(true)); cipher.updateAAD(aad(id));
         return new JSONObject().put("version", 1).put("iv", encode(cipher.getIV()))
@@ -108,7 +116,7 @@ final class ChatGptAccountStore {
                 if (!client.equals(metadata.getString("client")) || !subject.equals(metadata.getString("subject"))
                     || !id.equals(registrationId(client, subject)) || access.isEmpty() || expires <= 0) throw unavailable();
                 return new ChatGptPlanClient.Credentials(client, subject, access, value.getString("refresh"), expires,
-                    value.optString("identity"), value.optString("nonce"));
+                    value.optString("identity"), value.optString("nonce"), value.getString("scope"));
             } catch (Exception error) { throw unavailable(); }
         }
     }
@@ -127,7 +135,9 @@ final class ChatGptAccountStore {
                     if (visible.isEmpty() || visible.length() > 80) visible = "ChatGPT account " + (values.length() + 1);
                     values.put(new JSONObject().put("id", id).put("client", account.clientId).put("subject", account.subject).put("label", visible));
                 }
-                if (!preferences.edit().putString("tokens/" + id, seal(id, account)).putString("registrations", values.toString())
+                SharedPreferences.Editor edit = preferences.edit();
+                if (account.clientId.equals(pendingClient())) edit.remove("pending");
+                if (!edit.putString("tokens/" + id, seal(id, account)).putString("registrations", values.toString())
                     .putString("active", id).putLong("revision", expectedRevision + 1).commit()) throw unavailable();
                 return id;
             } catch (Failure error) { throw error; }

@@ -1,6 +1,6 @@
 # Enchiridion MVP — 1 January 2027
 
-Updated 12 December 2026. Dates use Australia/Sydney time.
+Updated 13 December 2026. Dates use Australia/Sydney time.
 
 ## Agreed outcome
 
@@ -12,13 +12,13 @@ Completion means working tester installations on both platforms, including one s
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
-| Android journal | Native 0.12 rebuilt, signature-verified, installed in place and cold-launched on 12 December | Tester distribution and a synthetic data-preservation check across versions |
-| Android device tests | 216 journal checks passed on the A069/API 37; the latest protocol-only run passed 40 native ChatGPT checks | Extended reminder delivery and update-preservation checks |
-| iPhone | 0.13 Xcode simulator build and prompt checks pass at `366242e`; all 51 review, goal, migration and storage checks pass | Finish simulator UI/device QA and signing/distribution; custom habits, targets and reminders remain Android-only |
-| Direct ChatGPT | 13 Node and 40 native Android protocol cases pass; Android fixed live sample succeeded with `gpt-6.3-astra`, completion and remote revocation confirmed | Prove iPhone route, production credential lifecycle and journal integration |
-| Android account storage | 20 synthetic Keystore vault checks and a separate-process restart check pass; account binding, tamper rejection and stale-save rejection covered | Connect the tested foundation to refresh, account UI and consent-aware journal inference |
+| Android journal | 0.13 built, signature-verified, installed fresh and cold-launched on the A069 | Confirm integrated live journal result, preservation across updates and tester installation |
+| Android device tests | [305 offline checks and UI actions](QA-2026-12-13.md) passed in a sandbox with no internet permission | Extended reminder delivery and update-preservation checks |
+| iPhone | Earlier simulator builds and 51 review checks passed. New source includes a local ChatGPT connection and protected profiles | Finish simulator, live device and signing checks. Custom habits, targets and reminders remain Android-only |
+| Direct ChatGPT | Android checker successfully received a live reply. Android journal passed a simulated direct send, usage failure, cancellation and withdrawal | Verify the integrated live journal flow on both platforms and eligibility for tester distribution |
+| Android account storage | Keystore vault and restart checks passed. The main journal uses the vault for sign-in, rotating refresh tokens and local sign-out | Check real reauthorization and revocation across restarts |
 | Web companion | Eight model/API tests and browser persistence checks pass on 11 December | Remains a companion; not accepted as a substitute for the mobile MVP |
-| Source hosting | 47 source files imported into private `jamiegolding101/Enchiridion` and verified against local Git blob hashes; existing license preserved | Keep tested source and QA results current |
+| Source hosting | Private repository with the owner's existing license preserved | Keep tested source and QA evidence current |
 
 ## Budget and build route
 
@@ -34,13 +34,13 @@ An unsigned simulator build does not install on testers' iPhones. Apple's suppor
 
 ## Direct ChatGPT gate
 
-OpenAI documents an OSS/local-app route with dynamic registration, a stable host identifier, PKCE, state/nonce validation, ID-token signature verification and an HTTP loopback callback. Its native-mobile guide describes a reviewed public client with HTTPS Universal/App Links. On 12 December the Android QA connection check completed browser authorization, verified identity, account models and a fixed live sample using `gpt-6.3-astra`. The response stream completed, and remote revocation was confirmed. The normal journal app is not yet integrated, and the iPhone callback route remains unproven.
+The [local-app route](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses dynamic registration, an installation identifier, PKCE, a nonce, state and a loopback callback. The [native mobile guide](https://developers.openai.com/siwc/native-mobile) describes a separate route using registered HTTPS links. The Android checker completed a live fixed sample. Both journal implementations still need a live integrated test. Do not assume eligibility for distribution from one owner's successful test.
 
-Before building a production connection, prove the chosen mobile callback and account route using synthetic content on Android and iPhone. If a reviewed client is required, external access and review become release dependencies. Do not use another application's OAuth client ID or assume the owner's ChatGPT subscription is an app-wide API allowance.
+If a reviewed client is required, external access and review become release dependencies. Use only the app's issued client ID and the signed-in user's ChatGPT plan.
 
 `auth/chatgpt-plan.mjs` is an executable protocol spike for the documented OSS route. It is not wired into the apps or web companion. It keeps returned credentials in caller-owned memory; it does not implement production credential storage, refresh, account switching or sign-out. Synthetic tests verify callback binding, PKCE, ID-token checks, plan permission, account model listings, supported request parameters, terminal streaming events, errors and cancellation. They do not prove mobile eligibility or a successful live sign-in.
 
-`ChatGptPlanProtocol.java` and `ChatGptPlanClient.java` provide native Android protocol/transport code. A separate QA-only activity uses them for one fixed sample message, without reading journal storage or storing tokens. Its result file contains only sanitized status, phase, exception class, model ID and revocation outcome. It has no paid API fallback. The normal Android journal manifest retains its existing network permissions; internet access and the connection-check activity are added only to the QA build.
+`ChatGptPlanProtocol.java`, `ChatGptPlanClient.java` and `JournalChatGpt.java` support Android direct access. The separate QA-only activity uses the same protocol and transport for one fixed message. Version 0.13 adds internet permission in the journal. The offline journal sandbox explicitly removes it. The iOS counterparts use Security, Keychain, Network and the system authentication browser.
 
 Native production work must include protected platform credential storage, refresh-token rotation, sign-out/revocation, an account indicator, consent before sharing, exact selection preview, cancellation and rejection of late results after withdrawal. Use the account's available models and `store: false`, `stream: true`. Usage-limit failures stop the request; never switch silently to billable API use. Journal features stay available offline.
 
@@ -48,7 +48,7 @@ Native production work must include protected platform credential storage, refre
 
 | Dates | Outcome and gate |
 | --- | --- |
-| 11–13 December | Owner chooses publication/license route; run first actual Xcode build; settle supported direct mobile account route |
+| 11–13 December | Keep the repository private, verify Xcode compilation and test the Android account route |
 | 14–18 December | Complete iPhone journal/review core and native direct connection on both platforms; synthetic regressions |
 | 19–24 December | Test offline persistence, app restart, year boundary, failed saves, consent withdrawal, token expiry and usage limits; freeze tester scope |
 | From 25 December | If approved and funded, finish Apple membership/signing and submit the first external TestFlight build immediately |

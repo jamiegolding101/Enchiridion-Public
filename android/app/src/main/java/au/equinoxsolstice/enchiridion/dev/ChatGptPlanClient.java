@@ -14,16 +14,19 @@ import org.json.JSONObject;
 import static au.equinoxsolstice.enchiridion.dev.ChatGptPlanProtocol.*;
 
 /** Bounded HTTPS transport. The caller owns consent and platform credential storage. */
-final class ChatGptPlanClient {
+class ChatGptPlanClient {
     static final class Credentials {
-        final String clientId, subject, accessToken, refreshToken, idToken, nonce;
+        final String clientId, subject, accessToken, refreshToken, idToken, nonce, scopes;
         final long expiresAt;
         Credentials(String client, String subject, String access, String refresh, long expires) {
             this(client, subject, access, refresh, expires, "", "");
         }
         Credentials(String client, String subject, String access, String refresh, long expires, String identity, String nonce) {
+            this(client, subject, access, refresh, expires, identity, nonce, DIRECT_SCOPE + " resource.invoke");
+        }
+        Credentials(String client, String subject, String access, String refresh, long expires, String identity, String nonce, String scopes) {
             clientId = client; this.subject = subject; accessToken = access; refreshToken = refresh; expiresAt = expires;
-            idToken = identity; this.nonce = nonce;
+            idToken = identity; this.nonce = nonce; this.scopes = scopes;
         }
     }
     private volatile boolean cancelled;
@@ -48,6 +51,7 @@ final class ChatGptPlanClient {
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         active = connection;
         try {
+        check();
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(30_000); connection.setReadTimeout(60_000);
         connection.setUseCaches(false);
@@ -58,12 +62,12 @@ final class ChatGptPlanClient {
             connection.setRequestMethod("POST"); connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", contentType);
             connection.setFixedLengthStreamingMode(bytes.length);
-            try (java.io.OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+            try (java.io.OutputStream output = connection.getOutputStream()) { check(); output.write(bytes); }
         }
         check();
         int status = connection.getResponseCode();
         if (status < 200 || status >= 300) {
-            connection.disconnect(); active = null;
+            if (status == 400 && address.endsWith("/oauth/token")) throw new Failure("sign_in_required");
             throw new Failure(status == 401 ? "sign_in_required" : status == 429 ? "usage_unavailable" : "provider_error");
         }
         return connection;
@@ -109,7 +113,34 @@ final class ChatGptPlanClient {
         String subject = validateIdentity(tokens.getString("id_token"), keys, callback.clientId, attempt.nonce, System.currentTimeMillis());
         check();
         return new Credentials(callback.clientId, subject, access, tokens.optString("refresh_token", ""),
-            System.currentTimeMillis() + (long) (expires * 1000), tokens.getString("id_token"), attempt.nonce);
+            System.currentTimeMillis() + (long) (expires * 1000), tokens.getString("id_token"), attempt.nonce, tokens.getString("scope"));
+    }
+    static String refreshForm(Credentials previous) throws Exception {
+        if (previous.refreshToken.isEmpty() || !validClient(previous.clientId)) throw new Failure("sign_in_required");
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("grant_type", "refresh_token"); values.put("client_id", previous.clientId);
+        values.put("refresh_token", previous.refreshToken); values.put("resource", RESOURCE);
+        return form(values);
+    }
+    Credentials refresh(Credentials previous) throws Exception {
+        step = "refresh";
+        JSONObject tokens = json(ISSUER + "/api/accounts/oauth/token", null, refreshForm(previous));
+        return rotated(previous, tokens, System.currentTimeMillis());
+    }
+    static Credentials rotated(Credentials previous, JSONObject tokens, long now) throws Exception {
+        String scope = tokens.has("scope") ? tokens.optString("scope", "") : previous.scopes;
+        java.util.List<String> granted = Arrays.asList(scope.split("\\s+"));
+        if (!granted.contains(DIRECT_SCOPE) || !granted.contains("resource.invoke")) throw new Failure("plan_permission_required");
+        double lifetime = tokens.optDouble("expires_in", 0);
+        Object access = tokens.opt("access_token");
+        Object refresh = tokens.has("refresh_token") ? tokens.opt("refresh_token") : previous.refreshToken;
+        if (!"Bearer".equalsIgnoreCase(tokens.optString("token_type")) || !(access instanceof String)
+                || ((String) access).trim().isEmpty() || !(refresh instanceof String) || ((String) refresh).trim().isEmpty()
+                || !Double.isFinite(lifetime) || lifetime <= 0 || lifetime > 604_800) throw new Failure("invalid_response");
+        // Refresh cannot select an identity. Keep the original verified ID token
+        // as the reauthorization hint, never trust claims in a new access token.
+        return new Credentials(previous.clientId, previous.subject, (String) access, (String) refresh,
+            now + (long) (lifetime * 1000), previous.idToken, previous.nonce, scope);
     }
     private JSONObject discovery() throws Exception {
         JSONObject value = json(ISSUER + "/.well-known/openid-configuration", null, null);

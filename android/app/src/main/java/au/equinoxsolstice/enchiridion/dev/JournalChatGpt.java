@@ -1,0 +1,233 @@
+package au.equinoxsolstice.enchiridion.dev;
+
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import static au.equinoxsolstice.enchiridion.dev.ChatGptPlanProtocol.*;
+import static au.equinoxsolstice.enchiridion.dev.ChatGptPlanClient.Credentials;
+
+/** One explicit user action at a time. Never reads a journal or chooses a prompt. */
+final class JournalChatGpt {
+    // Serializing across activity recreation also protects rotating refresh tokens.
+    private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+    private static final ExecutorService REVOCATIONS = Executors.newSingleThreadExecutor();
+    private final JournalActivity activity;
+    private final SharedPreferences consent;
+    final ChatGptAccountStore store;
+    private final Supplier<ChatGptPlanClient> factory;
+    private volatile ChatGptPlanClient running;
+    private volatile ServerSocket listener;
+    private boolean foreground;
+    private volatile int generation;
+
+    JournalChatGpt(JournalActivity activity, SharedPreferences consent, Supplier<ChatGptPlanClient> factory) throws Failure {
+        this.activity = activity;
+        this.consent = consent;
+        store = new ChatGptAccountStore(activity);
+        this.factory = factory;
+    }
+
+    synchronized void foreground(boolean value) { foreground = value; notifyAll(); }
+    synchronized void cancel() {
+        ++generation;
+        if (running != null) running.cancel();
+        running = null;
+        if (listener != null) try { listener.close(); } catch (Exception ignored) {}
+        listener = null;
+        notifyAll();
+    }
+    private boolean current(int version) {
+        return generation == version && consent.getBoolean("enabled", false);
+    }
+    private void requireCurrent(int version) throws Failure {
+        if (!current(version)) throw new Failure("cancelled");
+    }
+    private void deliver(int version, Runnable action) {
+        activity.runOnUiThread(() -> {
+            if (current(version) && !activity.isFinishing() && !activity.isDestroyed()) action.run();
+        });
+    }
+    private interface Task<T> { T run(int version, ChatGptPlanClient client) throws Exception; }
+    private <T> void start(Task<T> task, Consumer<T> success, Consumer<String> failure) {
+        cancel();
+        if (!consent.getBoolean("enabled", false)) return;
+        int version = generation;
+        ChatGptPlanClient client = factory.get();
+        running = client;
+        WORK.execute(() -> {
+            try {
+                requireCurrent(version);
+                T result = task.run(version, client);
+                deliver(version, () -> success.accept(result));
+            } catch (Exception error) {
+                String code = error instanceof Failure ? ((Failure) error).code : "network";
+                deliver(version, () -> failure.accept(explain(code)));
+            }
+        });
+    }
+    static String explain(String code) {
+        switch (code) {
+            case "usage_unavailable": return "Plan usage is unavailable. Check Settings → Usage in ChatGPT before trying again.";
+            case "expired_attempt": return "Sign-in timed out. Please start again.";
+            case "authorization_declined": return "Sign-in was declined. You can keep journaling offline.";
+            case "different_account": return "That sign-in belongs to a different account. Choose the matching account or add another.";
+            case "sign_in_required":
+            case "plan_permission_required": return "Sign in again and allow ChatGPT plan usage to continue.";
+            case "credential_storage_unavailable": return "This phone couldn’t open or save the connection. Sign out and reconnect.";
+            case "no_models": return "No supported models were listed for this account.";
+            case "network": return "Couldn’t reach ChatGPT. Check your connection and try again.";
+            case "invalid_identity": return "The account could not be verified. Please sign in again.";
+            default: return "ChatGPT couldn’t finish the request. Please try again.";
+        }
+    }
+
+    void connect(JSONObject registration, Consumer<String> success, Consumer<String> failure) {
+        start((version, client) -> {
+            long revision = store.revision();
+            String selected = registration == null ? store.pendingClient() : registration.getString("client");
+            String id = registration == null ? "" : registration.getString("id");
+            String hint = store.connected(id) ? store.load(id).idToken : "";
+            Attempt attempt;
+            Callback callback;
+            try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
+                synchronized (this) { requireCurrent(version); listener = server; }
+                server.setSoTimeout(1000);
+                attempt = new Attempt(store.hostId(), server.getLocalPort(), selected, System.currentTimeMillis());
+                Uri uri = Uri.parse(attempt.authorizationUrl(hint));
+                deliver(version, () -> {
+                    try { activity.startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); }
+                    catch (Exception error) { cancel(); failure.accept("Open a browser on this phone to sign in."); }
+                });
+                callback = ChatGptBrowser.receive(server, attempt, () -> current(version), activity.getPackageName(), false);
+                if (registration == null) store.rememberClient(callback.clientId, revision);
+            } finally { synchronized (this) { if (generation == version) listener = null; } }
+            synchronized (this) {
+                while (!foreground && current(version) && System.currentTimeMillis() < attempt.expiresAt) wait(500);
+                requireCurrent(version);
+                if (!foreground || System.currentTimeMillis() >= attempt.expiresAt) throw new Failure("expired_attempt");
+            }
+            Credentials account = client.exchange(attempt, callback);
+            try {
+                if (registration != null && !registration.getString("subject").equals(account.subject))
+                    throw new Failure("different_account");
+                String label = "Account " + (store.registrations().length() + 1);
+                synchronized (this) {
+                    requireCurrent(version);
+                    return store.save(account, label, revision);
+                }
+            } catch (Exception error) {
+                REVOCATIONS.execute(() -> factory.get().revoke(account));
+                throw error;
+            }
+        }, success, failure);
+    }
+
+    // Show the verified account address only while connected. Never copy it
+    // from the encrypted credential into the persistent registration label.
+    String displayName(JSONObject entry) {
+        String label = entry.optString("label");
+        String id = entry.optString("id");
+        if (!store.connected(id)) return label;
+        try {
+            String identity = store.load(id).idToken;
+            if (identity.isEmpty()) return label;
+            JSONObject claims = new JSONObject(new String(decode(identity.split("\\.")[1]), StandardCharsets.UTF_8));
+            String email = claims.optString("email", "");
+            if (email.length() < 60 && email.matches("[^\\s@]+@[^\\s@]+")) return label + " · " + email;
+        } catch (Exception ignored) { /* The account can still be disconnected. */ }
+        return label;
+    }
+
+    private Credentials active(String id, int version) throws Exception {
+        requireCurrent(version);
+        long revision = store.revision();
+        if (id.isEmpty() || !id.equals(store.activeId())) throw new Failure("sign_in_required");
+        Credentials account = store.load(id);
+        if (account.expiresAt <= System.currentTimeMillis() + 90_000) {
+            // Finish one rotating exchange even if the preview closes. Never
+            // let the replacement recreate a signed-out account.
+            Credentials replacement = factory.get().refresh(account);
+            try { store.replace(id, replacement, revision); }
+            catch (Exception error) {
+                REVOCATIONS.execute(() -> factory.get().revoke(replacement));
+                throw error;
+            }
+            account = replacement;
+        }
+        requireCurrent(version);
+        if (!id.equals(store.activeId())) throw new Failure("cancelled");
+        return account;
+    }
+    static final class Choices {
+        final String id;
+        final List<String> names = new ArrayList<>(), slugs = new ArrayList<>();
+        Choices(String id, JSONArray values) throws Exception {
+            this.id = id;
+            for (int i = 0; i < values.length(); i++) {
+                JSONObject model = values.getJSONObject(i);
+                String slug = model.optString("slug", "");
+                if ("list".equals(model.optString("visibility")) && !slug.isEmpty() && !slugs.contains(slug)) {
+                    slugs.add(slug); names.add(model.optString("display_name", slug));
+                }
+            }
+            if (slugs.isEmpty()) throw new Failure("no_models");
+        }
+    }
+    void models(String id, Consumer<Choices> success, Consumer<String> failure) {
+        start((version, client) -> new Choices(id, client.models(active(id, version))), success, failure);
+    }
+    void generate(Choices choices, int index, AiSummarySource.Preview preview, Consumer<String> success, Consumer<String> failure) {
+        start((version, client) -> {
+            Credentials account = active(choices.id, version);
+            String response = client.generate(account, choices.slugs.get(index), preview.prompt);
+            requireCurrent(version);
+            if (!choices.id.equals(store.activeId())) throw new Failure("cancelled");
+            return response;
+        }, success, failure);
+    }
+    // Clear local access synchronously so a queued task cannot regain it on restart.
+    void disconnect(String id, Consumer<String> report) throws Failure {
+        cancel();
+        List<Credentials> revoked = new ArrayList<>();
+        boolean missing = false;
+        try {
+            JSONArray values = store.registrations();
+            for (int i = 0; i < values.length(); i++) {
+                String key = values.getJSONObject(i).getString("id");
+                if ((id == null || id.equals(key)) && store.connected(key)) {
+                    try { revoked.add(store.load(key)); } catch (Failure error) { missing = true; }
+                }
+            }
+        } catch (Exception error) { missing = true; }
+        if (id == null) store.clearAllCredentials(); else store.clear(id);
+        boolean uncertain = missing;
+        if (!uncertain && revoked.isEmpty()) return;
+        REVOCATIONS.execute(() -> {
+            boolean confirmed = !uncertain;
+            for (Credentials account : revoked) {
+                boolean ended = factory.get().revoke(account);
+                if (!ended) {
+                    try { Thread.sleep(1000); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                    ended = factory.get().revoke(account);
+                }
+                confirmed &= ended;
+            }
+            String result = confirmed ? "Signed out of ChatGPT." :
+                "Signed out locally. Remote sign-out couldn’t be confirmed. Disconnect Enchiridion in ChatGPT Settings.";
+            activity.runOnUiThread(() -> {
+                if (!activity.isDestroyed() && !activity.isFinishing()) report.accept(result);
+            });
+        });
+    }
+}

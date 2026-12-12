@@ -45,9 +45,13 @@ final class ChatGptPlanProtocol {
             expiresAt = now + 300_000;
         }
         String authorizationUrl() throws Exception {
+            return authorizationUrl("");
+        }
+        String authorizationUrl(String hint) throws Exception {
             Map<String, String> values = new LinkedHashMap<>();
             values.put("client_id", clientId == null ? "dynamic_agent_client" : clientId);
             if (clientId == null) values.put("agent_name_hint", "Enchiridion");
+            else if (hint != null && !hint.isEmpty()) values.put("id_token_hint", hint);
             values.put("ext_agent_host_id", hostId);
             values.put("response_type", "code"); values.put("redirect_uri", redirectUri);
             values.put("scope", "openid profile email offline_access resource.invoke " + DIRECT_SCOPE);

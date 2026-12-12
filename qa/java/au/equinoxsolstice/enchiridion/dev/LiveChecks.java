@@ -20,6 +20,8 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import org.json.*;
 import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
@@ -351,6 +353,118 @@ public final class LiveChecks extends Instrumentation {
         expect(!ai.contains("summaries"), "renewing consent leaves no stored summaries");
         expect(sourceJournal.equals(data.notes.getAll()), "new consent does not change journal entries");
     }
+    private static final class TestPlan extends ChatGptPlanClient {
+        static final String REPLY = "Synthetic insight returned directly.";
+        volatile int refreshes, sends;
+        volatile String prompt, model, revoked;
+        final CountDownLatch pending = new CountDownLatch(1), release = new CountDownLatch(1),
+            returned = new CountDownLatch(1), disconnected = new CountDownLatch(1);
+        @Override Credentials refresh(Credentials previous) {
+            refreshes++;
+            return new Credentials(previous.clientId, previous.subject, "fresh", "rotated", System.currentTimeMillis() + 3_600_000);
+        }
+        @Override JSONArray models(Credentials credentials) throws Exception {
+            if (!credentials.accessToken.equals("fresh")) throw new Exception("stale credentials");
+            return new JSONArray().put(new JSONObject().put("slug", "hidden").put("visibility", "hide"))
+                .put(new JSONObject().put("slug", "synthetic-1").put("display_name", "First").put("visibility", "list"))
+                .put(new JSONObject().put("slug", "synthetic-1").put("visibility", "list"))
+                .put(new JSONObject().put("slug", "synthetic-2").put("display_name", "Second").put("visibility", "list"));
+        }
+        @Override String generate(Credentials credentials, String selected, String text) throws Exception {
+            prompt = text;
+            model = selected;
+            if (++sends == 1) throw new ChatGptPlanProtocol.Failure("usage_unavailable");
+            if (sends == 2) return REPLY;
+            // Simulate a transport which ignores cancellation and finishes late.
+            pending.countDown();
+            release.await(15, TimeUnit.SECONDS);
+            returned.countDown();
+            return "Do not archive this cancelled reply";
+        }
+        @Override boolean revoke(Credentials credentials) {
+            revoked = credentials.refreshToken;
+            disconnected.countDown();
+            return true;
+        }
+    }
+    private void awaitControl(String value) {
+        boolean[] ready = {false};
+        for (int i = 0; i < 60 && !ready[0]; i++) {
+            ui(() -> ready[0] = enabled(value));
+            if (!ready[0]) SystemClock.sleep(100);
+        }
+        expect(ready[0], "wait for " + value);
+    }
+    private void launchDirect(TestPlan plan) {
+        ui(() -> app.finish());
+        launch();
+        ui(() -> app.chatFactory = () -> plan);
+        openAiSummaries();
+    }
+    private void checkDirectFlow() throws Exception {
+        Context context = getTargetContext();
+        SharedPreferences ai = context.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        Map<String, ?> journal = new HashMap<>(data.notes.getAll());
+        ChatGptAccountStore store = new ChatGptAccountStore(context);
+        expect(store.registrations().length() == 0, "no previous sandbox registrations");
+        String id = store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic", "synthetic-user", "expired", "old", 1),
+            "Synthetic account", store.revision());
+        TestPlan plan = new TestPlan();
+        launchDirect(plan);
+        awaitControl("Connected · Synthetic account");
+        tap("Generate insights");
+        String[] reviewed = {null};
+        ui(() -> {
+            reviewed[0] = aiPrompt();
+            expect(reviewed[0].contains("QA habit") && !reviewed[0].contains("QA reflection")
+                && !reviewed[0].contains("QA Person"), "direct preview excludes private text by default");
+            expect(!enabled("Send to ChatGPT"), "no send button before model list");
+        });
+        tap("Load ChatGPT models");
+        awaitControl("Send to ChatGPT");
+        expect(plan.sends == 0 && plan.refreshes == 1, "refresh and model load send no entries");
+        expect(store.load(id).refreshToken.equals("rotated"), "store replacement credential");
+        ui(() -> {
+            Spinner picker = (Spinner) named("ChatGPT model");
+            expect(picker.getCount() == 2 && picker.getItemAtPosition(1).equals("Second"), "visible unique models only");
+            picker.setSelection(1);
+        });
+        tap("Send to ChatGPT");
+        awaitControl(JournalChatGpt.explain("usage_unavailable"));
+        expect(plan.sends == 1 && !ai.contains("summaries"), "a plan limit neither retries nor saves");
+        expect(reviewed[0].equals(plan.prompt) && "synthetic-2".equals(plan.model), "send only the reviewed prompt to the selected model");
+        tap("Send to ChatGPT");
+        awaitControl("Saved summary");
+        ui(() -> expect(named(TestPlan.REPLY) != null, "show direct reply immediately"));
+        JSONArray archive = new JSONArray(ai.getString("summaries", "[]"));
+        JSONObject entry = archive.getJSONObject(0);
+        expect(archive.length() == 1 && entry.getString("text").equals(TestPlan.REPLY)
+            && entry.getString("model").equals("synthetic-2") && entry.has("date") && entry.has("start") && entry.has("end")
+            && !entry.has("prompt"), "save only response, model and dates");
+        tap("Close");
+        launchDirect(plan);
+        tap("View summary");
+        ui(() -> expect(named(TestPlan.REPLY) != null, "direct response survives relaunch"));
+        tap("Close");
+        tap("Generate insights");
+        tap("Load ChatGPT models");
+        awaitControl("Send to ChatGPT");
+        tap("Send to ChatGPT");
+        try {
+            expect(plan.pending.await(5, TimeUnit.SECONDS), "third request is pending");
+            ui(() -> expect(!enabled("Send to ChatGPT"), "prevent duplicate submission"));
+            tap("Cancel request");
+            tap("Withdraw AI consent");
+            tap("Delete summaries and turn off");
+            expect(plan.disconnected.await(5, TimeUnit.SECONDS) && "rotated".equals(plan.revoked), "revoke the rotated credential");
+            expect(store.activeId().isEmpty() && !store.connected(id), "remove local access on withdrawal");
+        } finally { plan.release.countDown(); }
+        expect(plan.returned.await(5, TimeUnit.SECONDS), "late result simulation completed");
+        awaitControl("Enable AI summaries");
+        expect(ai.getAll().isEmpty() && plan.refreshes == 1 && plan.sends == 3, "no late save, extra refresh or automatic retry");
+        expect(journal.equals(data.notes.getAll()), "direct flow preserves all journal entries");
+    }
+
     private String calendarLabel(LocalDate day, boolean saved) {
         return day.format(DateTimeFormatter.ofPattern("EEEE d MMMM uuuu"))+(saved?", entry saved":", empty");
     }
@@ -358,7 +472,10 @@ public final class LiveChecks extends Instrumentation {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
-            if (!c.getPackageName().equals("au.equinoxsolstice.enchiridion.qacheck")) throw new AssertionError("unexpected test package");
+            boolean sandbox = c.getPackageName().equals("au.equinoxsolstice.enchiridion.journalqa");
+            if (!sandbox && !c.getPackageName().equals("au.equinoxsolstice.enchiridion.qacheck")) throw new AssertionError("unexpected test package");
+            if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
             if (!data.notes.getAll().isEmpty()) throw new AssertionError("test package is not fresh");
             checkRules();
@@ -409,6 +526,7 @@ public final class LiveChecks extends Instrumentation {
             checkDailyFlow();
             checkPrivateDialog();
             checkAiSummariesFlow();
+            if (sandbox) checkDirectFlow();
             result.putString("checks","Passed "+steps+" checks and UI actions"); finish(Activity.RESULT_OK,result);
         } catch(Throwable t) {result.putString("failure",android.util.Log.getStackTraceString(t));finish(Activity.RESULT_CANCELED,result);}
     }

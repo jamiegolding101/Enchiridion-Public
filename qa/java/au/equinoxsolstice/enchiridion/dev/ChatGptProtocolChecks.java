@@ -82,6 +82,22 @@ final class ChatGptProtocolChecks {
         JSONObject multiple = new JSONObject(claims.toString()).put("aud", new JSONArray().put(client).put("other"));
         rejected(() -> validateIdentity(token(pair, multiple, "RS256"), jwks, client, first.nonce, now), "invalid_identity");
 
+        ChatGptPlanClient.Credentials previous = new ChatGptPlanClient.Credentials(client, "subject", "old", "first", now, valid, first.nonce);
+        String form = ChatGptPlanClient.refreshForm(previous);
+        expect(form.contains("grant_type=refresh_token") && form.contains("refresh_token=first")
+            && form.contains("client_id=" + client) && form.contains("resource=") && !form.contains("scope="), "refresh uses issued client and original grant");
+        rejected(() -> ChatGptPlanClient.refreshForm(new ChatGptPlanClient.Credentials(client, "subject", "old", "", now)), "sign_in_required");
+        JSONObject rotation = new JSONObject().put("token_type", "Bearer").put("expires_in", 600).put("access_token", "new");
+        ChatGptPlanClient.Credentials kept = ChatGptPlanClient.rotated(previous, rotation, now);
+        expect(kept.refreshToken.equals("first") && kept.expiresAt == now + 600_000 && kept.idToken.equals(valid), "retain refresh when omitted");
+        rotation.put("refresh_token", "next").put("id_token", "unverified");
+        ChatGptPlanClient.Credentials replaced = ChatGptPlanClient.rotated(previous, rotation, now);
+        expect(replaced.refreshToken.equals("next") && replaced.accessToken.equals("new") && replaced.idToken.equals(valid)
+            && replaced.subject.equals(previous.subject), "rotation retains verified identity");
+        rejected(() -> ChatGptPlanClient.rotated(previous, rotation.put("expires_in", -1), now), "invalid_response");
+        rejected(() -> ChatGptPlanClient.rotated(previous, rotation.put("expires_in", 600).put("refresh_token", ""), now), "invalid_response");
+        rejected(() -> ChatGptPlanClient.rotated(previous, rotation.put("refresh_token", "next").put("scope", "resource.invoke"), now), "plan_permission_required");
+
         JSONObject request = inferenceBody("synthetic-model", "Synthetic sample only");
         expect(request.length() == 4 && !request.getBoolean("store") && request.getBoolean("stream"), "only supported inference fields");
         expect(request.getJSONArray("input").getJSONObject(0).getString("content").equals("Synthetic sample only"), "explicit selected input");
