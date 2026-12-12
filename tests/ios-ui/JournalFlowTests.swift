@@ -65,6 +65,11 @@ final class JournalFlowTests: XCTestCase {
         let addGoal = app.buttons["add-daily-goal"]
         reveal(addGoal, name: "add daily goal")
         addGoal.tap()
+        let tasks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "daily-task-"))
+        let created = tasks.firstMatch
+        XCTAssertTrue(created.waitForExistence(timeout: 5), "The new goal should appear beside its input")
+        XCTAssertEqual(created.label, "Synthetic daily goal, unfinished")
+        let taskID = created.identifier
 
         let water = app.buttons["Add water"]
         reveal(water, name: "water log")
@@ -83,16 +88,16 @@ final class JournalFlowTests: XCTestCase {
         let next = app.buttons["next-day"]
         reveal(next, name: "next day", up: false)
         next.tap()
-        let carried = app.buttons["Synthetic daily goal, unfinished"]
+        let carried = app.buttons[taskID]
         reveal(carried, name: "carried daily goal")
+        XCTAssertEqual(carried.label, "Synthetic daily goal, unfinished")
         carried.tap()
-        XCTAssertTrue(app.buttons["Synthetic daily goal, completed"].exists)
+        XCTAssertEqual(carried.label, "Synthetic daily goal, completed")
         reveal(next, name: "next day after completion", up: false)
         next.tap()
         XCTAssertEqual(app.staticTexts["journal-status"].label, "Empty entry")
         reveal(addGoal, name: "daily goals after completion")
-        XCTAssertFalse(app.buttons["Synthetic daily goal, unfinished"].exists)
-        XCTAssertFalse(app.buttons["Synthetic daily goal, completed"].exists)
+        XCTAssertEqual(tasks.count, 0)
 
         app.terminate()
         app.launch()

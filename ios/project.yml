@@ -13,6 +13,10 @@ targets:
       - ReviewsScreen.swift
       - AiSummarySource.swift
       - AiSummariesScreen.swift
+      - ChatPlan.swift
+      - ChatPlanBrowser.swift
+      - ChatPlanClient.swift
+      - ChatPlanSession.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.equinoxsolstice.enchiridion

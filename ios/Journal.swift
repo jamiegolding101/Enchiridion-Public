@@ -267,9 +267,15 @@ struct DailyPlanSection: View {
                 JournalWritingField(title: "Earlier goals for today", text: journal.text(\.goals))
             }
             ForEach(journal.activeTasks) { task in
-                Toggle(task.task.title, isOn: Binding(get: { task.completed }, set: { journal.setTask(task, completed: $0) }))
-                    .toggleStyle(.button)
-                    .accessibilityLabel(task.task.title + (task.completed ? ", completed" : ", unfinished"))
+                Button {
+                    journal.setTask(task, completed: !task.completed)
+                } label: {
+                    Label(task.task.title, systemImage: task.completed ? "checkmark.circle.fill" : "circle")
+                        .strikethrough(task.completed)
+                }
+                .accessibilityIdentifier("daily-task-\(task.id.uuidString)")
+                .accessibilityLabel(task.task.title + (task.completed ? ", completed" : ", unfinished"))
+                .accessibilityHint(task.completed ? "Mark unfinished" : "Mark completed")
             }
             if let error = journal.taskError { Text(error).foregroundStyle(.red) }
             TextField("New daily goal", text: $newGoal)
