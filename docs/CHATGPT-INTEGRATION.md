@@ -45,6 +45,14 @@ Sources checked on 10 December 2026:
 - [Plan-usage preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 - [Separate ChatGPT and API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
 
+## Distribution question for OpenAI
+
+**Unsent draft for the owner.** The [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/) asks for a work email, first and last name, company, website, capability and product description. The needed capability is sign-in with permission for AI requests on the user's ChatGPT plan. Confirm the organisation and web address before submitting anything. No app keys, personal journal text or tester identities are needed in this description.
+
+> Enchiridion is a native Android and iPhone journal for a small, free, invitation-only pilot. Daily writing and habit records stay on the phone. When a user explicitly chooses to send a review, the app submits the previewed journal records to OpenAI using that user's ChatGPT plan. Users can reopen a saved reflection and separately share an edited copy. We currently use local dynamic registration, browser sign-in and a loopback callback. Is this supported for private Android and TestFlight distribution, or do we need a reviewed public native client with verified HTTPS callbacks? We need to support testers outside our organisation.
+
+The [public client process](https://developers.openai.com/siwc/request-client-id) restricts pre-publication tests to accounts in the registering OpenAI Platform organisation. This is separate from the local registration used by the owner. No reviewer approval, public client or external tester eligibility has been confirmed.
+
 ## Design for direct account integration
 
 Keep journaling and existing charts available offline without an AI subscription. Put AI behind a separate opt-in and a manual action. Show the date range and data categories before each request, offer exclusions, and make it clear that external processing is required. Full-history opt-in is permission to select that history, not permission for continuous background uploads.

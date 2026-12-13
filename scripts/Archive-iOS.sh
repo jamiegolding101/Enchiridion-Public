@@ -1,6 +1,7 @@
 #!/bin/bash
 # Produce and inspect a local Xcode archive. No provisioning changes or uploads.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
 if [[ $(uname -s) != Darwin ]]; then
   echo "Archiving requires a Mac with Xcode." >&2
@@ -12,8 +13,11 @@ if [[ $# == 1 && $1 == --unsigned ]]; then
 elif [[ $# == 2 && $1 == --team && $2 =~ ^[A-Z0-9]{10}$ ]]; then
   mode=signed
   options=(CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$2")
+elif [[ $# == 3 && $1 == --distribution && $2 =~ ^[A-Z0-9]{10}$ && $3 =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ ]]; then
+  mode=signed
+  options=(CODE_SIGN_STYLE=Manual "DEVELOPMENT_TEAM=$2" "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=$3")
 else
-  echo 'Use --unsigned or --team TEAMID with an already configured signing team.' >&2
+  echo 'Use --unsigned, --team TEAMID or --distribution TEAMID PROFILE_UUID with existing signing assets.' >&2
   exit 2
 fi
 
@@ -33,7 +37,10 @@ python3 scripts/Inspect-iOS-Archive.py "$archive" "$mode"
 if [[ $mode == signed ]]; then
   codesign --verify --strict --deep "$app"
   codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$2"
-  echo 'PASS local signature and team. Validate distribution in Xcode Organizer before uploading.'
+  echo 'PASS local signature and team.'
+  if [[ $1 == --distribution ]]; then
+    python3 scripts/Export-iOS.py "$archive" "$2" "$3"
+  fi
 else
   echo 'PASS unsigned device archive. It cannot be installed on a phone.'
 fi

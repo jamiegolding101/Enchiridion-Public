@@ -6,7 +6,7 @@ Use made-up entries while testing. Your journal is stored on this device. There 
 
 **Android 8 or later.** Confirm the package came from the person who invited you. Open the supplied APK and follow Android’s installation prompts if you trust the source. The icon says **Enchiridion (Test)**. For updates, keep the existing app installed. If Android blocks installation or reports a conflict, stop and tell the organiser the exact message. Keep Play Protect on. [Android guidance on app sources](https://support.google.com/android/answer/9457058?hl=en)
 
-**iPhone, once invited.** The Android package cannot install on iPhone. Use the separate [TestFlight invitation](https://testflight.apple.com/) provided by the organiser when an iPhone build is available.
+**iPhone running iOS 16 or later, once invited.** The Android package cannot install on iPhone. Use the separate [TestFlight invitation](https://testflight.apple.com/) provided by the organiser when an iPhone build is available.
 
 ## Try the journal offline
 
@@ -33,7 +33,6 @@ Use only an account you control. Check plan limits and credit settings in ChatGP
 2. If **Entire journal** opens, choose **Saved summaries & options**. Leave daily writing and full history off. Select **Generate insights**. Check the preview for the made-up water log. Private writing should be excluded.
 3. If the preview contains only test data, tap **Load ChatGPT models**, select a model and choose **Send to ChatGPT** once. This shares the preview with OpenAI and uses your account’s allowance.
 4. Reopen the saved reply and check its dates. Confirm **Share summary** gives you an editable copy. Cancel without sending.
-5. If this is a test-only journal, try **Withdraw AI consent**. This disconnects accounts and deletes all saved summaries in Enchiridion. Confirm the original journal still opens. Use ChatGPT Settings to manage data already sent to OpenAI.
 
 ## Check the whole journal
 
@@ -46,3 +45,19 @@ Use **Insights → View latest summary** to read the saved result without sendin
 ## Report a problem
 
 Tell the organiser the app version, phone model, operating system version, step, expected result and what happened. Include only non-sensitive error text. Avoid including personal entries or account information.
+
+## Finish the test
+
+Only in a test-only journal, choose **Menu → AI summaries → Withdraw AI consent**. This disconnects accounts and deletes all saved summaries in Enchiridion. Check that saved summaries are gone and the made-up journal entry still opens. Use ChatGPT Settings to manage information already sent to OpenAI.
+
+Use **passed**, **failed** or **skipped** for each item below. Never include a journal entry, generated reply, sign-in link, email address or patient information.
+
+- App version, phone model and operating system
+- New installation or update with existing entries preserved
+- Offline writing, water log and restart
+- Goal carryover, calendar and weekly review
+- ChatGPT sign-in, visible account and model
+- Direct reply saved and reopened after restart
+- Older entry and weekly review visible in the whole-journal preview
+- Edited share copy cancelled with original reply unchanged
+- Consent withdrawn with original journal intact

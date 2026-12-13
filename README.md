@@ -35,7 +35,7 @@ Version 0.13 adds a direct ChatGPT option in **Menu → AI summaries**. Enable A
 - Socialising is a daily yes/no check-in with an optional description of who you spent time with. Separate contacts or groups with commas so reviews can show repeated contacts. To delete a check-in, tap it under **Logged entries**, tap **Remove** and confirm. This clears the answer and contacts for that day.
 - **Menu → Journal reminders** shows the day for each period and previews the next reminder. Choose one local time for the selected reminders. Android can deliver reminders later than the selected time. Tap a reminder to open the corresponding entry. **Menu → App tour** reopens the guided tour. The final step offers to change the water unit or add a custom habit.
 
-Journal entries stay in the app’s private storage. There is no account, cloud recovery, or export. Clearing app data or uninstalling removes entries.
+Journal entries stay in the app’s private storage. ChatGPT is optional. Sending a review shares the selected records with OpenAI. Sharing a saved reply exports the edited copy only. There is no full journal backup or cloud recovery. Clearing app data or uninstalling removes entries.
 
 ## Build and test
 
