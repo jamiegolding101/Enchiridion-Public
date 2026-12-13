@@ -169,8 +169,11 @@ struct DailyScreen: View {
     @State private var editing: LogItem?
     @State private var removing: UUID?
     @State private var showingCalendar = false
-    @State private var showingAiSummaries = false
-    @State private var quickInsights = false
+    private enum SummaryDestination: String, Identifiable {
+        case overview, insights
+        var id: String { rawValue }
+    }
+    @State private var summaryDestination: SummaryDestination?
     @State private var reviewPeriod: JournalPeriod?
     let categories = JournalMetric.allCases.map(\.rawValue)
     var body: some View {
@@ -227,7 +230,7 @@ struct DailyScreen: View {
                 }
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
-                        if journal.prepareToLeave() { quickInsights = true; showingAiSummaries = true }
+                        if journal.prepareToLeave() { summaryDestination = .insights }
                     } label: { Label("Insights", systemImage: "sparkles").labelStyle(.titleAndIcon) }
                     .accessibilityIdentifier("journal-insights")
                 }
@@ -237,7 +240,7 @@ struct DailyScreen: View {
                         ForEach(JournalPeriod.allCases) { period in
                             Button(period.label) { if journal.prepareToLeave() { reviewPeriod = period } }
                         }
-                        Button("AI summaries") { if journal.prepareToLeave() { quickInsights = false; showingAiSummaries = true } }
+                        Button("AI summaries") { if journal.prepareToLeave() { summaryDestination = .overview } }
                     }
                 }
             }
@@ -251,8 +254,8 @@ struct DailyScreen: View {
             .sheet(isPresented: $showingCalendar) {
                 CalendarPicker(journal: journal)
             }
-            .sheet(isPresented: $showingAiSummaries) {
-                AISummariesScreen(journal: journal, quick: quickInsights)
+            .sheet(item: $summaryDestination) { destination in
+                AISummariesScreen(journal: journal, quick: destination == .insights)
             }
             .sheet(item: $reviewPeriod) { period in
                 ReviewsScreen(journal: journal, period: period, date: journal.day)

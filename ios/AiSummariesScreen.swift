@@ -63,6 +63,7 @@ struct AISummariesScreen: View {
 
     let quick: Bool
     @State private var started = false
+    @State private var shortcut: AiSummaryPreview?
     init(journal: JournalStore, quick: Bool = false) { self.journal = journal; self.quick = quick }
 
     private enum Detail: Identifiable {
@@ -104,7 +105,7 @@ struct AISummariesScreen: View {
         }
     }
 
-    var body: some View {
+    private var overview: some View {
         NavigationStack {
             Form {
                 if archiveUnavailable {
@@ -160,28 +161,33 @@ struct AISummariesScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
+    }
+
+    var body: some View {
+        // Present the shortcut in the first sheet. A second modal during the
+        // initial transition could leave a fresh launch on the overview.
+        ZStack {
+            if let shortcut {
+                review(shortcut)
+            } else if quick && !started {
+                ProgressView("Preparing insights…")
+            } else {
+                overview
+            }
+        }
         .overlay { AiSummaryPrivacyCover(phase: scenePhase) }
         .onAppear {
             load()
-            if quick && !started && summaries != nil && plan.loaded && plan.vault.selected != nil {
-                started = true
-                generate(whole: true)
+            guard !started else { return }
+            started = true
+            if quick && summaries != nil && plan.loaded && plan.vault.selected != nil {
+                generate(whole: true, inline: true)
             }
         }
         .onDisappear { if sheet == nil { plan.cancel() } }
         .sheet(item: $sheet) { detail in
             switch detail {
-            case .preview(let preview):
-                AiPromptReview(preview: preview, journal: journal, plan: plan, latest: summaries?.last,
-                               openLatest: { sheet = .saved($0) }) { text, model in
-                    guard var current = try AiSummaryArchive.load() else { throw CocoaError(.fileWriteNoPermission) }
-                    let reply = SavedAiSummary(text: text, model: model, start: preview.start, end: preview.end,
-                                               coverage: (preview.quick ? "Entire journal · " : "") + preview.coverage)
-                    current.append(reply)
-                    try AiSummaryArchive.save(current)
-                    summaries = current
-                    sheet = .saved(reply)
-                }
+            case .preview(let preview): review(preview)
             case .add: AiReplyEditor(save: saveReply)
             case .saved(let summary): AiSavedReply(summary: summary)
             }
@@ -280,13 +286,28 @@ struct AISummariesScreen: View {
         }
     }
 
-    private func generate(whole: Bool = false) {
+    private func review(_ preview: AiSummaryPreview) -> some View {
+        AiPromptReview(preview: preview, journal: journal, plan: plan, latest: summaries?.last,
+                       openLatest: { shortcut = nil; sheet = .saved($0) },
+                       showOptions: { shortcut = nil; sheet = nil }) { text, model in
+            guard var current = try AiSummaryArchive.load() else { throw CocoaError(.fileWriteNoPermission) }
+            let reply = SavedAiSummary(text: text, model: model, start: preview.start, end: preview.end,
+                                       coverage: (preview.quick ? "Entire journal · " : "") + preview.coverage)
+            current.append(reply)
+            try AiSummaryArchive.save(current)
+            summaries = current
+            shortcut = nil
+            sheet = .saved(reply)
+        }
+    }
+
+    private func generate(whole: Bool = false, inline: Bool = false) {
         do {
             guard try AiSummaryArchive.load() != nil else { load(); return }
             plan.cancel()
             var preview = try journal.aiSummary(fullHistory: whole || fullHistory, includeHabits: whole || habits, includeWriting: whole || writing)
             preview.quick = whole
-            sheet = .preview(preview)
+            if inline { shortcut = preview } else { sheet = .preview(preview) }
         } catch let error as AiSummarySource.SelectionError {
             confirm(.error(error.localizedDescription))
         } catch { confirm(.error("Could not read the selected journal days.")) }
@@ -333,6 +354,7 @@ private struct AiPromptReview: View {
     @ObservedObject var plan: ChatPlanSession
     let latest: SavedAiSummary?
     let openLatest: (SavedAiSummary) -> Void
+    let showOptions: () -> Void
     @State private var part = 0
     @State private var expanded = false
     let save: (String, String) throws -> Void
@@ -394,7 +416,7 @@ private struct AiPromptReview: View {
                 } else { Text("Connect ChatGPT in AI summaries to send directly.") }
                 if preview.quick {
                     if let latest { Button("View latest summary") { openLatest(latest) }.disabled(plan.busy != nil) }
-                    Button("Saved summaries & options") { dismiss() }
+                    Button("Saved summaries & options", action: showOptions)
                 } else if preview.requests.count == 1 {
                     Section("Share manually") {
                         Button("Copy prompt", action: copy)

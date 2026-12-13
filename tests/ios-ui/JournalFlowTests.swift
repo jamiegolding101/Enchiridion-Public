@@ -99,9 +99,28 @@ final class JournalFlowTests: XCTestCase {
         let shortcut = app.buttons["journal-insights"]
         XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
         shortcut.tap()
-        XCTAssertTrue(app.navigationBars["Entire journal"].waitForExistence(timeout: 8),
-                      "The existing consent and active Keychain profile must reopen")
-        XCTAssertTrue(app.buttons["Send entire journal"].waitForExistence(timeout: 8))
+        let send = app.buttons["Send entire journal"]
+        guard send.waitForExistence(timeout: 10) else {
+            let consent = app.buttons["Enable AI summaries"].exists
+            let signedOut = app.buttons["Continue with ChatGPT"].exists
+            let overview = app.navigationBars["AI summaries"].exists
+            let storage = app.buttons["Retry connection storage"].exists
+            let failure = app.staticTexts["preview-request-status"].exists
+            XCTFail("Missing whole-journal send after update. Consent prompt=\(consent), signed out=\(signedOut), overview=\(overview), storage retry=\(storage), model failure=\(failure)")
+            return
+        }
+        XCTAssertTrue(send.isEnabled, "Existing consent, Keychain account and available model must reopen")
+        XCTAssertTrue(app.navigationBars["Entire journal"].exists)
+        let expand = app.buttons["Preview exact text"]
+        reveal(expand, name: "preview upgraded writing")
+        expand.tap()
+        let preview = app.staticTexts["ai-prompt-preview"]
+        reveal(preview, name: "upgraded prompt")
+        XCTAssertTrue(preview.label.contains("Synthetic upgrade writing"))
+        XCTAssertFalse(preview.label.contains("Before upgrade"))
+        let collapse = app.buttons["Hide exact text"]
+        reveal(collapse, name: "close upgraded preview", up: false)
+        collapse.tap()
         let latest = app.buttons["View latest summary"]
         reveal(latest, name: "pre-upgrade reply")
         latest.tap()
