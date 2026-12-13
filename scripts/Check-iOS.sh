@@ -33,6 +33,8 @@ if [[ "${1:-}" == --ui ]]; then
   xcodebuild -project ios/Enchiridion.xcodeproj -scheme Enchiridion \
     -configuration Debug -destination "platform=iOS Simulator,id=$task_simulator" \
     -derivedDataPath build/ios-checks/DerivedData -resultBundlePath "$task_result" \
+    -skip-testing:EnchiridionUITests/JournalFlowTests/testUpgradeSeed \
+    -skip-testing:EnchiridionUITests/JournalFlowTests/testUpgradeReopen \
     -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
   echo 'PASS: Synthetic iPhone simulator journal flow. Physical-device and TestFlight checks remain separate.'
 fi

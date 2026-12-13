@@ -32,3 +32,11 @@ jobs:
         run: brew install xcodegen
       - name: Compile and check iPhone source
         run: bash scripts/Check-iOS.sh --ui
+      - name: Check out the previous iPhone app for the upgrade test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: bb18ff8ec97f6c6b91f858aa53addc81ce2b502170d6c5e59b2927b9be5a0fc5
+          path: build/baseline-ios
+          persist-credentials: false
+      - name: Verify the previous journal, AI consent, saved reply and account survive an update
+        run: bash scripts/Check-iOS-Upgrade.sh

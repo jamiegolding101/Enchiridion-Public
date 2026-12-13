@@ -1,0 +1,44 @@
+#!/bin/bash
+# Only run in a disposable macOS runner. Never reuse a personal simulator.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS ]]
+base="$PWD/build/baseline-ios"
+[[ "$(git -C "$base" rev-parse HEAD)" == bb18ff8ec97f6c6b91f858aa53addc81ce2b502170d6c5e59b2927b9be5a0fc5 ]]
+# Replace only the UI driver in the disposable copy, keeping all 0.14 app sources intact.
+cp tests/ios-ui/JournalFlowTests.swift "$base/tests/ios-ui/JournalFlowTests.swift"
+(cd "$base" && bash scripts/Generate-iOS.sh)
+git -C "$base" diff --exit-code -- ios/
+
+phone=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+print(next(d["deviceTypeIdentifier"]+" "+runtime for runtime, devices in json.load(sys.stdin)["devices"].items()
+           for d in devices if d.get("isAvailable") and d["name"].startswith("iPhone") and d.get("deviceTypeIdentifier")))')
+read -r device_type runtime <<< "$phone"
+target=$(xcrun simctl create "Journal migration $GITHUB_RUN_ID" "$device_type" "$runtime")
+[[ "$target" =~ ^[A-Fa-f0-9-]{36}$ ]]
+bundle=au.equinoxsolstice.enchiridion.nativetest
+run_stage() {
+  local root="$1" method="$2" version="$3" installed
+  xcodebuild -project "$root/ios/Enchiridion.xcodeproj" -scheme Enchiridion \
+    -configuration Debug -destination "platform=iOS Simulator,id=$target" \
+    -derivedDataPath "$root/build/ios-checks/DerivedData" \
+    -only-testing:"EnchiridionUITests/JournalFlowTests/$method" \
+    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test | tee "build/ios-checks/$method.log"
+  grep -E "Test Case .* $method.* passed" "build/ios-checks/$method.log"
+  installed=$(xcrun simctl get_app_container "$target" "$bundle" app)
+  [[ "$(plutil -extract CFBundleShortVersionString raw "$installed/Info.plist")" == "$version" ]]
+  echo "PASS installed simulator version $version, $method"
+}
+state_digest() {
+  local container
+  container=$(xcrun simctl get_app_container "$target" "$bundle" data)
+  (cd "$container/Library/Application Support" && \
+   shasum -a 256 NativeJournal/*.json EnchiridionAiSummaries/summaries.json)
+}
+run_stage "$base" testUpgradeSeed 0.14
+before=$(state_digest)
+run_stage "$PWD" testUpgradeReopen "$(awk -F '"' '/MARKETING_VERSION:/ {print $2}' ios/project.yml)"
+after=$(state_digest)
+[[ "$before" == "$after" ]]
+echo "PASS in-place iPhone simulator upgrade with identical journal and saved reply files"

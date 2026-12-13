@@ -237,7 +237,10 @@ struct ChatPlanClient {
     func models(_ tokens: PlanTokens) async throws -> [PlanModel] {
 #if targetEnvironment(simulator)
         if Self.testing {
-            guard tokens.access == "synthetic-rotated", tokens.refresh == "synthetic-next" else { throw PlanError.invalid }
+            // A still-valid profile created by the 0.14 upgrade fixture can be reused.
+            let current = tokens.access == "synthetic-rotated" && tokens.refresh == "synthetic-next"
+            let legacy = tokens.access == "synthetic-access" && tokens.refresh == "synthetic-refresh"
+            guard tokens.expires > Date(), current || legacy else { throw PlanError.invalid }
             return [PlanModel(id: "fixture-model", name: "Synthetic model"),
                     PlanModel(id: "fixture-offline", name: "Synthetic offline"),
                     PlanModel(id: "fixture-limit", name: "Synthetic limit"),

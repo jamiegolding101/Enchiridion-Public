@@ -112,7 +112,7 @@ struct AISummariesScreen: View {
                     Button("Retry") { load() }
                     Button("Withdraw AI consent", role: .destructive) { confirm(.withdraw) }
                 } else if let summaries {
-                    accountControls
+                    accountControls.accessibilityHidden(sheet != nil)
                     Button { generate(whole: true) } label: {
                         Label("Review entire journal", systemImage: "sparkles").frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).disabled(plan.busy != nil)
@@ -372,6 +372,7 @@ private struct AiPromptReview: View {
                         if let pending = plan.busy {
                             ProgressView(pending)
                             Button("Cancel request") { plan.cancel(); model = "" }
+                                .accessibilityIdentifier("cancel-preview-request")
                         } else if let reply = plan.unsavedReply {
                             Text(verbatim: reply).textSelection(.enabled)
                         } else if plan.models.isEmpty {
@@ -386,7 +387,9 @@ private struct AiPromptReview: View {
                             Button(preview.quick ? "Send entire journal" : "Send to ChatGPT") { plan.send(preview, model: model, save: save) }
                                 .buttonStyle(.borderedProminent).disabled(model.isEmpty || scenePhase != .active)
                         }
-                        if let status = plan.status { Text(status).font(.footnote) }
+                        if let status = plan.status {
+                            Text(status).font(.footnote).accessibilityIdentifier("preview-request-status")
+                        }
                     }
                 } else { Text("Connect ChatGPT in AI summaries to send directly.") }
                 if preview.quick {

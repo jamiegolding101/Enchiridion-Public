@@ -61,6 +61,58 @@ final class JournalFlowTests: XCTestCase {
         }
     }
 
+    // Run in order on a separate simulator with two actual app builds.
+    // Only the UI driver is copied to the baseline checkout.
+    func testUpgradeSeed() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU", "-OfflinePlanFixture"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["journal-insights"].exists)
+        XCTAssertEqual(app.staticTexts["journal-status"].label, "Empty entry")
+        type("Synthetic upgrade writing", in: app.textViews["daily-writing"], name: "baseline writing")
+        menu("AI summaries")
+        enableSummaries()
+        let connect = app.buttons["Continue with ChatGPT"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        connect.tap()
+        XCTAssertTrue(app.buttons["Manage ChatGPT accounts"].waitForExistence(timeout: 12))
+        let add = app.buttons["Add ChatGPT reply"]
+        reveal(add, name: "baseline reply")
+        add.tap()
+        type("Before upgrade", in: app.textViews["ChatGPT reply"], name: "baseline manual reply")
+        app.buttons["Save"].tap()
+        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-ai-summary-")).firstMatch
+        reveal(saved, name: "saved baseline reply")
+        saved.tap()
+        XCTAssertTrue(app.staticTexts["Before upgrade"].waitForExistence(timeout: 5))
+        app.terminate()
+    }
+
+    func testUpgradeReopen() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU", "-OfflinePlanFixture"]
+        app.launch()
+        let writing = app.textViews["daily-writing"]
+        XCTAssertTrue(writing.waitForExistence(timeout: 10))
+        XCTAssertEqual(writing.value as? String, "Synthetic upgrade writing")
+        let shortcut = app.buttons["journal-insights"]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        shortcut.tap()
+        XCTAssertTrue(app.navigationBars["Entire journal"].waitForExistence(timeout: 8),
+                      "The existing consent and active Keychain profile must reopen")
+        XCTAssertTrue(app.buttons["Send entire journal"].waitForExistence(timeout: 8))
+        let latest = app.buttons["View latest summary"]
+        reveal(latest, name: "pre-upgrade reply")
+        latest.tap()
+        XCTAssertTrue(app.staticTexts["Before upgrade"].waitForExistence(timeout: 5))
+        app.navigationBars["Saved summary"].buttons["Close"].tap()
+        let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-ai-summary-"))
+        reveal(saved.firstMatch, name: "single reply after upgrade")
+        XCTAssertEqual(saved.count, 1)
+        app.terminate()
+    }
+
     func testSyntheticPlanAndSavedReply() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU", "-OfflinePlanFixture"]
@@ -104,7 +156,9 @@ final class JournalFlowTests: XCTestCase {
             app.buttons[model].tap()
             reveal(send, name: "simulate failed send")
             send.tap()
-            XCTAssertTrue(app.staticTexts[expected].waitForExistence(timeout: 6))
+            let failure = app.staticTexts["preview-request-status"]
+            XCTAssertTrue(failure.waitForExistence(timeout: 6))
+            XCTAssertEqual(failure.label, expected)
             XCTAssertTrue(send.isEnabled)
             XCTAssertFalse(app.navigationBars["Saved summary"].exists)
         }
@@ -113,7 +167,9 @@ final class JournalFlowTests: XCTestCase {
         app.buttons["Synthetic slow reply"].tap()
         reveal(send, name: "simulate slow reply")
         send.tap()
-        let cancel = app.buttons["Cancel request"]
+        let cancel = app.buttons["cancel-preview-request"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertEqual(cancel.label, "Cancel request")
         reveal(cancel, name: "cancel before response")
         cancel.tap()
         XCTAssertTrue(load.waitForExistence(timeout: 5))
