@@ -349,8 +349,15 @@ public final class JournalActivity extends Activity {
             LocalDate start = period.start(date);
             label(fields, start.format(SHORT_DATE) + " – " + start.plusDays(6).format(SHORT_DATE), 15, false);
         }
-        status = label(fields, dirty ? "Save pending · Tap to retry" :
+        LinearLayout statusRow = row(fields);
+        status = label(statusRow, dirty ? "Save pending · Tap to retry" :
             data.notes.contains(period.key(date)) ? "Saved on this phone" : "Empty entry", 13, false);
+        status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Button insights = actionButton("✦  Insights");
+        insights.setContentDescription("Insights");
+        accent(insights);
+        insights.setOnClickListener(v -> { if (!dirty || save()) aiSummaries(null, true); });
+        statusRow.addView(insights);
         status.setTextColor(MUTED);
         status.setOnClickListener(view -> { if (dirty) save(); });
         LinearLayout nav = row(fields);
@@ -1134,11 +1141,22 @@ public final class JournalActivity extends Activity {
         catch (JSONException error) { throw new IllegalArgumentException("Could not read saved summaries", error); }
     }
 
+    private void accent(Button button) {
+        button.setTextColor(0xffffffff);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+            surface(GREEN, GREEN, 1, 16), null));
+    }
+
     private void aiSummaries() {
+        if (dirty && !save()) return;
         aiSummaries(null);
     }
 
     private void aiSummaries(JSONObject newest) {
+        aiSummaries(newest, false);
+    }
+
+    private void aiSummaries(JSONObject newest, boolean quick) {
         LinearLayout content = form();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -1155,7 +1173,10 @@ public final class JournalActivity extends Activity {
             } catch (Exception error) {
                 label(content, "Couldn’t open the saved connection on this phone. Your journal is still available.", 15, false);
             }
-            label(content, "Choose what to review. The last 30 days are used unless you choose full history.", 16, false);
+            accent(button(content, "Review entire journal", () -> reviewAiPrompt(overview, true, true, true, true)));
+            label(content, "All recorded days, habits, writing, goals and reviews through today. Check the preview before sending.", 14, false);
+            label(content, "Custom selection", 17, true).setPadding(0, dp(14), 0, dp(2));
+            label(content, "Last 30 days unless you select full history.", 14, false);
             CheckBox habits = checkbox(content, "Include habit logs", true);
             CheckBox writing = checkbox(content, "Include daily writing", false);
             CheckBox fullHistory = checkbox(content, "Use full history", false);
@@ -1163,11 +1184,11 @@ public final class JournalActivity extends Activity {
                 if (!fullHistory.isChecked()) return;
                 fullHistory.setChecked(false);
                 showDialog(new AlertDialog.Builder(this).setTitle("Use full history?")
-                    .setMessage("This includes all saved daily entries through today for the categories you select. This choice applies while this screen is open.")
+                    .setMessage("This includes all saved days through today for the categories you select. With writing selected, it also includes goals and period reviews.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Allow full history", (dialog, which) -> fullHistory.setChecked(true))
                     .create());
             });
-            button(content, "Generate insights", () -> reviewAiPrompt(overview, fullHistory.isChecked(), habits.isChecked(), writing.isChecked()));
+            button(content, "Generate insights", () -> reviewAiPrompt(overview, fullHistory.isChecked(), habits.isChecked(), writing.isChecked(), false));
             label(content, "Saved summaries", 18, true).setPadding(0, dp(12), 0, dp(4));
             button(content, "Add ChatGPT reply", () -> addAiReply(overview));
             try {
@@ -1186,6 +1207,9 @@ public final class JournalActivity extends Activity {
             button(content, "Withdraw AI consent", () -> withdrawAiConsent(overview));
         }
         showDialog(overview);
+        if (quick && aiSettings().getBoolean("enabled", false) && chat != null && !chat.store.activeId().isEmpty()) {
+            reviewAiPrompt(overview, true, true, true, true, true);
+        }
         if (newest != null && aiSettings().getBoolean("enabled", false)) {
             viewAiSummary(overview, newest, savedAiSummaries().length() - 1);
         }
@@ -1268,7 +1292,8 @@ public final class JournalActivity extends Activity {
             prompt.setMessage("Finish signing in through your browser, then return here. Your journal stays on this phone.");
             chat.connect(registration, ignored -> {
                 prompt.dismiss();
-                reopenAiSummaries(overview);
+                overview.dismiss();
+                aiSummaries(null, true);
             }, error -> {
                 prompt.setMessage(error);
                 v.setEnabled(true);
@@ -1276,7 +1301,7 @@ public final class JournalActivity extends Activity {
         });
     }
 
-    private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview) {
+    private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview, boolean quick) {
         String id = chat.store.activeId();
         String account = accountName(id);
         if (account.isEmpty()) return;
@@ -1287,11 +1312,9 @@ public final class JournalActivity extends Activity {
         picker.setContentDescription("ChatGPT model");
         picker.setMinimumHeight(dp(52));
         content.addView(picker, new LinearLayout.LayoutParams(-1, -2));
-        Button send = button(content, "Send to ChatGPT", () -> {});
+        Button send = button(content, quick ? "Send entire journal" : "Send to ChatGPT", () -> {});
         Button cancel = button(content, "Cancel request", () -> { chat.cancel(); dialog.dismiss(); });
-        send.setTextColor(0xffffffff);
-        send.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
-            surface(GREEN, GREEN, 1, 13), null));
+        accent(send);
         picker.setVisibility(View.GONE); send.setVisibility(View.GONE); cancel.setVisibility(View.GONE);
         load.setOnClickListener(v -> {
             if (!resumed || locked) return;
@@ -1303,14 +1326,18 @@ public final class JournalActivity extends Activity {
                 load.setVisibility(View.GONE);
                 cancel.setVisibility(View.GONE);
                 picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices.names));
+                int last = choices.slugs.indexOf(aiSettings().getString("model/" + id, ""));
+                if (last >= 0) picker.setSelection(last);
                 picker.setVisibility(View.VISIBLE); send.setVisibility(View.VISIBLE);
-                notice.setText("Sending shares the preview with OpenAI using your ChatGPT plan and saves the reply here. Your ChatGPT credit settings apply.");
+                notice.setText("Uses your ChatGPT plan and saves one reply here. Credit settings apply.");
                 send.setOnClickListener(action -> {
                     int index = picker.getSelectedItemPosition();
                     if (!resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
                     send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
                     notice.setText("Waiting for ChatGPT…");
-                    chat.generate(choices, index, preview, reply -> {
+                    chat.generate(choices, index, preview, number -> {
+                        if (preview.requests.count > 1) notice.setText("Reviewing journal · Request " + number + " of " + preview.requests.count);
+                    }, reply -> {
                         if (!dialog.isShowing() || !aiSettings().getBoolean("enabled", false)) return;
                         cancel.setVisibility(View.GONE);
                         try {
@@ -1319,8 +1346,10 @@ public final class JournalActivity extends Activity {
                             put(entry, "date", LocalDate.now().toString());
                             put(entry, "start", preview.start.toString()); put(entry, "end", preview.end.toString());
                             put(entry, "text", reply); put(entry, "model", choices.slugs.get(index));
+                            put(entry, "days", preview.dayCount); put(entry, "reviews", preview.reviewCount);
+                            put(entry, "whole", quick);
                             summaries.put(entry);
-                            if (!aiSettings().edit().putString("summaries", summaries.toString()).commit())
+                            if (!aiSettings().edit().putString("model/" + id, choices.slugs.get(index)).putString("summaries", summaries.toString()).commit())
                                 throw new IllegalStateException();
                             dialog.dismiss();
                             overview.dismiss();
@@ -1336,6 +1365,7 @@ public final class JournalActivity extends Activity {
                 notice.setText(error); load.setEnabled(true); cancel.setVisibility(View.GONE);
             });
         });
+        if (quick) dialog.setOnShowListener(ignored -> load.performClick());
     }
 
     private void enableAiSummaries(AlertDialog overview) {
@@ -1350,28 +1380,87 @@ public final class JournalActivity extends Activity {
             }).create());
     }
 
-    private void reviewAiPrompt(AlertDialog overview, boolean fullHistory, boolean habits, boolean writing) {
+    private void reviewAiPrompt(AlertDialog overview, boolean fullHistory, boolean habits, boolean writing, boolean quick) {
+        reviewAiPrompt(overview, fullHistory, habits, writing, quick, false);
+    }
+
+    private void reviewAiPrompt(AlertDialog overview, boolean fullHistory, boolean habits, boolean writing, boolean quick, boolean shortcut) {
         if (!aiSettings().getBoolean("enabled", false)) return;
         if (!habits && !writing) { message("Choose habits, daily writing, or both."); return; }
         AiSummarySource.Preview preview;
         try { preview = AiSummarySource.create(data, LocalDate.now(), fullHistory, habits, writing); }
         catch (IllegalArgumentException error) { message(error.getMessage()); return; }
         LinearLayout content = form();
-        label(content, preview.start + " to " + preview.end + " · " + preview.dayCount
-            + (preview.dayCount == 1 ? " day with entries" : " days with entries"), 15, true);
-        label(content, "Only the text below will be shared. Check it for anything you want to leave out.", 15, false)
-            .setPadding(0, dp(8), 0, dp(8));
-        label(content, preview.prompt, 14, false).setTag("ai-prompt-preview");
+        LinearLayout coverage = column();
+        coverage.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 18));
+        coverage.setPadding(dp(16), dp(16), dp(16), dp(16));
+        content.addView(coverage, new LinearLayout.LayoutParams(-1, -2));
+        DateTimeFormatter stamp = DateTimeFormatter.ofPattern("d MMM uuuu");
+        label(coverage, preview.start.format(stamp) + " – " + preview.end.format(stamp), 15, true).setTextColor(GREEN);
+        label(coverage, preview.dayCount + (preview.dayCount == 1 ? " day" : " days") + "  ·  "
+            + preview.reviewCount + (preview.reviewCount == 1 ? " review" : " reviews"), 23, true).setPadding(0, dp(6), 0, dp(6));
+        label(coverage, quick ? "Includes habits, private writing, goals and weekly to yearly reviews through today."
+            : habits && writing ? "Habits and journal writing" : habits ? "Habit logs only" : "Journal writing and goals", 14, false);
+        if (preview.requests.count > 1) label(content, "Long journal · " + preview.requests.count
+            + " ChatGPT requests. Each part is reviewed, then the results are combined. All requests use your plan.", 15, true);
+        label(content, quick ? "Sending shares these records with OpenAI. Check for sensitive details or choose a smaller selection."
+            : "Check the text below before sharing it with OpenAI.", 14, false).setPadding(0, dp(8), 0, dp(6));
+        LinearLayout exact = column();
+        if (quick) {
+            exact.setVisibility(View.GONE);
+            Button expand = button(content, "Preview exact text", () -> {});
+            expand.setOnClickListener(v -> {
+                boolean show = exact.getVisibility() != View.VISIBLE;
+                exact.setVisibility(show ? View.VISIBLE : View.GONE);
+                expand.setText(show ? "Hide exact text" : "Preview exact text");
+            });
+        }
+        content.addView(exact, new LinearLayout.LayoutParams(-1, -2));
+        TextView text = label(exact, preview.requests.parts.get(0), 14, false);
+        text.setTag("ai-prompt-preview");
+        if (preview.requests.parts.size() > 1) {
+            LinearLayout pages = row(exact);
+            int[] index = {0};
+            Button previous = button(pages, "Previous part", () -> {});
+            Button next = button(pages, "Next part", () -> {});
+            Runnable update = () -> {
+                text.setText(preview.requests.parts.get(index[0]));
+                previous.setEnabled(index[0] > 0);
+                next.setEnabled(index[0] < preview.requests.parts.size() - 1);
+                exact.requestRectangleOnScreen(new android.graphics.Rect(0,0,1,1));
+            };
+            previous.setOnClickListener(v -> { --index[0]; update.run(); });
+            next.setOnClickListener(v -> { ++index[0]; update.run(); });
+            update.run();
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Review what you’ll share")
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(quick ? "Entire journal" : "Review what you’ll share")
             .setView(scroll).setNegativeButton("Close", null).create();
         if (chat != null && !chat.store.activeId().isEmpty()) {
-            directControls(content, overview, dialog, preview);
+            directControls(content, overview, dialog, preview, quick);
         } else label(content, "Connect ChatGPT in AI summaries to send directly.", 15, false);
-        label(content, "Share manually", 16, true);
-        button(content, "Copy prompt", () -> copyAiPrompt(preview.prompt));
-        button(content, "Open ChatGPT", this::openChatGpt);
+        if (quick) {
+            if (shortcut) {
+                dialog.setOnCancelListener(ignored -> overview.dismiss());
+                dialog.setButton(AlertDialog.BUTTON_NEGATIVE, "Close", (d, which) -> overview.dismiss());
+            }
+            try {
+                JSONArray saved = savedAiSummaries();
+                int latest = saved.length() - 1;
+                JSONObject summary = saved.optJSONObject(latest);
+                if (summary != null) button(content, "View latest summary", () -> {
+                    dialog.dismiss();
+                    viewAiSummary(overview, summary, latest);
+                });
+            } catch (IllegalArgumentException ignored) { /* Overview explains unreadable archives. */ }
+            button(content, "Saved summaries & options", dialog::dismiss);
+        }
+        else if (preview.requests.count == 1) {
+            label(content, "Share manually", 16, true);
+            button(content, "Copy prompt", () -> copyAiPrompt(preview.prompt));
+            button(content, "Open ChatGPT", this::openChatGpt);
+        }
         showDialog(dialog);
         dialog.setOnDismissListener(ignored -> { dialogs.remove(dialog); if (chat != null) chat.cancel(); });
     }
@@ -1433,6 +1522,8 @@ public final class JournalActivity extends Activity {
     private void viewAiSummary(AlertDialog overview, JSONObject summary, int position) {
         LinearLayout content = form();
         label(content, summaryDetails(summary), 14, true);
+        if (summary.has("days")) label(content, (summary.optBoolean("whole") ? "Entire journal · " : "")
+            + summary.optInt("days") + " days · " + summary.optInt("reviews") + " reviews", 15, true);
         Button share = button(content, "Share summary", () -> reviewSummaryCopy(summary, position));
         share.setTextColor(ColorStateList.valueOf(0xffffffff));
         share.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),

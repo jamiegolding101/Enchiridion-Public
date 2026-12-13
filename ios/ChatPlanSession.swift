@@ -109,6 +109,12 @@ final class ChatPlanSession: ObservableObject {
     @Published private(set) var models = [PlanModel]()
     @Published private(set) var connectedForModels: UUID?
     @Published private(set) var unsavedReply: String?
+    private var preferred = [UUID: String]()
+    var preferredModel: String {
+        guard let id = connectedForModels else { return "" }
+        if let last = preferred[id], models.contains(where: { $0.id == last }) { return last }
+        return models.first?.id ?? ""
+    }
     @Published private(set) var loaded = false
     private let client = ChatPlanClient()
     private var work: Task<Void, Never>?
@@ -264,10 +270,34 @@ final class ChatPlanSession: ObservableObject {
         guard let id = connectedForModels, id == vault.selected?.id, models.contains(where: { $0.id == model }),
               unsavedReply == nil else { return }
         start("Waiting for ChatGPT…") { [self] version in
-            let credentials = try await access(for: id, version: version)
-            let reply = try await client.generate(credentials, model: model, prompt: preview.prompt)
+            var batch = preview.requests.parts
+            var sent = 0
+            var reply = ""
+            while !batch.isEmpty {
+                var replies = [String]()
+                for prompt in batch {
+                    try check(version)
+                    let credentials = try await access(for: id, version: version)
+                    try check(version)
+                    guard vault.selected?.id == id else { throw PlanError.changed }
+                    sent += 1
+                    if preview.requests.count > 1 { busy = "Reviewing journal · Request \(sent) of \(preview.requests.count)" }
+                    reply = try await client.generate(credentials, model: model, prompt: prompt)
+                    try check(version)
+                    if batch.count > 1 {
+                        guard reply.utf16.count <= 4500, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            status = "A section could not be combined. No partial summary was saved. Try a smaller selection."
+                            return
+                        }
+                        replies.append(reply)
+                    }
+                }
+                if batch.count == 1 { break }
+                batch = JournalRequests.combine(replies)
+            }
             try check(version)
             guard vault.selected?.id == id else { throw PlanError.changed }
+            preferred[id] = model
             do { try save(reply, model) }
             catch {
                 unsavedReply = reply
@@ -278,6 +308,7 @@ final class ChatPlanSession: ObservableObject {
 
     func disconnect(_ id: UUID?) throws {
         cancel()
+        if let id { preferred.removeValue(forKey: id) } else { preferred.removeAll() }
         var changed = try PlanVault.load()
         let removed = changed.removeTokens(id)
         try commit(changed)

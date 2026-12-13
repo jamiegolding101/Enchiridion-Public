@@ -120,6 +120,18 @@ final class JournalFlowTests: XCTestCase {
         saved.tap()
         XCTAssertTrue(app.staticTexts["Synthetic direct reply"].waitForExistence(timeout: 5))
         app.navigationBars["Saved summary"].buttons["Close"].tap()
+        app.navigationBars["AI summaries"].buttons["Close"].tap()
+        let shortcut = app.buttons["journal-insights"]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        shortcut.tap()
+        let whole = app.buttons["Send entire journal"]
+        XCTAssertTrue(whole.waitForExistence(timeout: 8))
+        reveal(whole, name: "whole journal with model ready")
+        XCTAssertTrue(whole.isEnabled)
+        whole.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic direct reply"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Entire journal")).firstMatch.exists)
+        app.navigationBars["Saved summary"].buttons["Close"].tap()
         let withdraw = app.buttons["Withdraw AI consent"]
         reveal(withdraw, name: "withdraw connected account consent")
         withdraw.tap()

@@ -12,7 +12,7 @@ mkdir -p build/ios-checks
 xcrun swiftc ios/ChatPlan.swift ios/ChatPlanClient.swift ios/ChatPlanSession.swift tests/ios-chat-plan.swift \
   -o build/ios-checks/plan-checks
 build/ios-checks/plan-checks
-xcrun swiftc ios/JournalModels.swift ios/AiSummarySource.swift tests/ios-ai-summaries.swift \
+xcrun swiftc ios/JournalModels.swift ios/ReviewModels.swift ios/AiSummarySource.swift tests/ios-ai-summaries.swift \
   -o build/ios-checks/ai-summary-checks
 build/ios-checks/ai-summary-checks
 xcrun swiftc ios/JournalModels.swift ios/ReviewModels.swift tests/ios-reviews.swift \

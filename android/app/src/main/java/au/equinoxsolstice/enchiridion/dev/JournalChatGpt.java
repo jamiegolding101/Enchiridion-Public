@@ -86,6 +86,7 @@ final class JournalChatGpt {
             case "plan_permission_required": return "Sign in again and allow ChatGPT plan usage to continue.";
             case "credential_storage_unavailable": return "This phone couldn’t open or save the connection. Sign out and reconnect.";
             case "no_models": return "No supported models were listed for this account.";
+            case "part_too_large": return "One section returned too much text. No partial summary was saved. Try a smaller range.";
             case "network": return "Couldn’t reach ChatGPT. Check your connection and try again.";
             case "invalid_identity": return "The account could not be verified. Please sign in again.";
             default: return "ChatGPT couldn’t finish the request. Please try again.";
@@ -187,10 +188,13 @@ final class JournalChatGpt {
     void models(String id, Consumer<Choices> success, Consumer<String> failure) {
         start((version, client) -> new Choices(id, client.models(active(id, version))), success, failure);
     }
-    void generate(Choices choices, int index, AiSummarySource.Preview preview, Consumer<String> success, Consumer<String> failure) {
+    void generate(Choices choices, int index, AiSummarySource.Preview preview, Consumer<Integer> progress, Consumer<String> success, Consumer<String> failure) {
         start((version, client) -> {
-            Credentials account = active(choices.id, version);
-            String response = client.generate(account, choices.slugs.get(index), preview.prompt);
+            String response = preview.requests.run((part, number) -> {
+                Credentials account = active(choices.id, version);
+                deliver(version, () -> progress.accept(number));
+                return client.generate(account, choices.slugs.get(index), part);
+            });
             requireCurrent(version);
             if (!choices.id.equals(store.activeId())) throw new Failure("cancelled");
             return response;

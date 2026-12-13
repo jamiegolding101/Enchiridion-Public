@@ -68,11 +68,15 @@ struct IosAiSummaryChecks {
         catch AiSummarySource.SelectionError.noCategories {}
         do { _ = try create([]); preconditionFailure("Empty history must fail") }
         catch AiSummarySource.SelectionError.noRecords {}
-        do {
-            let oversized = DatedDailyNote(day: end, note: DailyNote(body: String(repeating: "🙂", count: 25_000)))
-            _ = try create([oversized], full: true, habits: false, writing: true)
-            preconditionFailure("Oversized selection must fail before handoff")
-        } catch AiSummarySource.SelectionError.tooLarge(fullHistory: true) {}
+        let oversized = DatedDailyNote(day: end, note: DailyNote(body: String(repeating: "🙂", count: 225_000)))
+        let large = try create([oversized], full: true, habits: false, writing: true)
+        let pieces = large.requests.parts
+        precondition(pieces.count == 11 && large.requests.count == 14)
+        precondition(pieces.allSatisfy { $0.utf16.count <= 48_000 })
+        precondition(pieces.map { String($0.dropFirst(JournalRequests.analyse.count)) }.joined() == large.prompt)
+        let groups = JournalRequests.combine((1...11).map { "Section \($0)." })
+        precondition(groups.count == 2 && groups[0].contains("Section 10.") && groups[1].contains("Section 11."))
+        precondition(JournalRequests.combine(groups).first?.hasPrefix(JournalRequests.synthesize) == true)
 
         let storage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: false)
@@ -88,6 +92,24 @@ struct IosAiSummaryChecks {
         precondition(archivedRecent.count == 2 && archivedRecent.first(where: { $0.day == end })?.note.body == "newer draft")
         let archivedFull = try DailyNoteArchive.read(from: storage, ending: end, fullHistory: true, calendar: calendar)
         precondition(archivedFull.count == 3 && !archivedFull.contains(where: { $0.day > end }))
+        let archive = ReviewArchive(root: storage, calendar: calendar)
+        for period in JournalPeriod.allCases {
+            try archive.save(ReviewNote(body: "Prior \(period.label) writing"), period: period, date: day(-400))
+        }
+        try archive.save(ReviewNote(body: "Never share"), period: .month, date: day(100))
+        let draft = storage.appendingPathComponent("reviews/" + JournalPeriod.week.key(day(-400), calendar: calendar) + ".draft")
+        try JSONEncoder().encode(ReviewNote(goals: [ReviewGoal(title: "Walk", completed: true)], body: "Weekly draft")).write(to: draft)
+        let reviews = try archive.records(through: end)
+        let whole = try AiSummarySource.create(entries: notes, reviews: reviews, ending: end, fullHistory: true,
+                                               includeHabits: true, includeWriting: true, calendar: calendar)
+        precondition(whole.reviewCount == 4 && whole.dayCount == 3 && whole.start < day(-399))
+        precondition(["Weekly draft", "Walk (completed)", "Prior Monthly", "Prior Quarterly", "Prior Yearly", "older reflection"]
+            .allSatisfy { whole.prompt.contains($0) })
+        precondition(!whole.prompt.contains("Never share") && !whole.prompt.contains("Prior Weekly") && !whole.prompt.contains("private contact"))
+        let restricted = try AiSummarySource.create(entries: notes, reviews: reviews, ending: end, fullHistory: true,
+                                                    includeHabits: true, includeWriting: false, calendar: calendar)
+        precondition(restricted.reviewCount == 0 && !restricted.prompt.contains("Weekly draft"))
+        print("PASS whole journal, review drafts, privacy and long request grouping")
         print("iOS prompt selection and draft precedence passed")
     }
 }

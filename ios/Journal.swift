@@ -47,7 +47,8 @@ final class JournalStore: ObservableObject {
         let calendar = DailyNoteArchive.calendar()
         let root = try file(today, draft: false).deletingLastPathComponent()
         let entries = try DailyNoteArchive.read(from: root, ending: today, fullHistory: fullHistory, calendar: calendar)
-        return try AiSummarySource.create(entries: entries, ending: today, fullHistory: fullHistory,
+        let reviews = fullHistory && includeWriting ? try ReviewArchive(root: root, calendar: calendar).records(through: today) : []
+        return try AiSummarySource.create(entries: entries, reviews: reviews, ending: today, fullHistory: fullHistory,
                                           includeHabits: includeHabits, includeWriting: includeWriting, calendar: calendar)
     }
     @discardableResult func open(_ date: Date) -> Bool {
@@ -169,6 +170,7 @@ struct DailyScreen: View {
     @State private var removing: UUID?
     @State private var showingCalendar = false
     @State private var showingAiSummaries = false
+    @State private var quickInsights = false
     @State private var reviewPeriod: JournalPeriod?
     let categories = JournalMetric.allCases.map(\.rawValue)
     var body: some View {
@@ -223,13 +225,19 @@ struct DailyScreen: View {
                     Spacer()
                     Button("Next") { journal.move(1) }.accessibilityIdentifier("next-day")
                 }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        if journal.prepareToLeave() { quickInsights = true; showingAiSummaries = true }
+                    } label: { Label("Insights", systemImage: "sparkles").labelStyle(.titleAndIcon) }
+                    .accessibilityIdentifier("journal-insights")
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu("Menu") {
                         Button("Calendar") { if journal.prepareToLeave() { showingCalendar = true } }
                         ForEach(JournalPeriod.allCases) { period in
                             Button(period.label) { if journal.prepareToLeave() { reviewPeriod = period } }
                         }
-                        Button("AI summaries") { if journal.prepareToLeave() { showingAiSummaries = true } }
+                        Button("AI summaries") { if journal.prepareToLeave() { quickInsights = false; showingAiSummaries = true } }
                     }
                 }
             }
@@ -244,7 +252,7 @@ struct DailyScreen: View {
                 CalendarPicker(journal: journal)
             }
             .sheet(isPresented: $showingAiSummaries) {
-                AISummariesScreen(journal: journal)
+                AISummariesScreen(journal: journal, quick: quickInsights)
             }
             .sheet(item: $reviewPeriod) { period in
                 ReviewsScreen(journal: journal, period: period, date: journal.day)

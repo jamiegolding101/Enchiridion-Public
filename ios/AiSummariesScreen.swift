@@ -10,6 +10,7 @@ private struct SavedAiSummary: Codable, Identifiable {
     var model: String?
     var start: Date?
     var end: Date?
+    var coverage: String?
 }
 
 // The presence of this separate, protected file records consent.
@@ -60,7 +61,9 @@ struct AISummariesScreen: View {
     @State private var confirmation: Confirmation?
     @State private var showingConfirmation = false
 
-    init(journal: JournalStore) { self.journal = journal }
+    let quick: Bool
+    @State private var started = false
+    init(journal: JournalStore, quick: Bool = false) { self.journal = journal; self.quick = quick }
 
     private enum Detail: Identifiable {
         case preview(AiSummaryPreview), add, saved(SavedAiSummary)
@@ -92,7 +95,7 @@ struct AISummariesScreen: View {
             case .enable:
                 return "Enchiridion prepares a preview on your phone. Sending shares that text with OpenAI and saves the completed reply here. Your ChatGPT plan and credit settings apply. Withdrawing consent deletes local summaries and disconnects your accounts. Manage data already shared in ChatGPT Settings."
             case .history:
-                return "Include saved daily entries through today for the categories you select. This choice applies while this screen is open."
+                return "Include all saved days through today. Writing also includes goals and weekly to yearly reviews."
             case .withdraw:
                 return "This stops pending requests, disconnects accounts and deletes local summaries. Your journal and habits stay here. Account labels remain for reconnection. Manage data already sent in ChatGPT Settings."
             case .delete: return "This removes the saved reply from Enchiridion."
@@ -110,13 +113,16 @@ struct AISummariesScreen: View {
                     Button("Withdraw AI consent", role: .destructive) { confirm(.withdraw) }
                 } else if let summaries {
                     accountControls
+                    Button { generate(whole: true) } label: {
+                        Label("Review entire journal", systemImage: "sparkles").frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).disabled(plan.busy != nil)
                     Section {
                         Toggle("Include habit logs", isOn: $habits)
                         Toggle("Include daily writing", isOn: $writing).accessibilityIdentifier("include-daily-writing")
                         Toggle("Use full history", isOn: Binding(get: { fullHistory }, set: { selected in
                             if selected { confirm(.history) } else { fullHistory = false }
                         }))
-                        Button("Generate insights", action: generate)
+                        Button("Generate insights") { generate() }
                             .disabled((!habits && !writing) || plan.busy != nil)
                     } footer: {
                         Text("Choose what to review. The last 30 days are used unless you choose full history.")
@@ -155,14 +161,22 @@ struct AISummariesScreen: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .overlay { AiSummaryPrivacyCover(phase: scenePhase) }
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            if quick && !started && summaries != nil && plan.loaded && plan.vault.selected != nil {
+                started = true
+                generate(whole: true)
+            }
+        }
         .onDisappear { if sheet == nil { plan.cancel() } }
         .sheet(item: $sheet) { detail in
             switch detail {
             case .preview(let preview):
-                AiPromptReview(preview: preview, journal: journal, plan: plan) { text, model in
+                AiPromptReview(preview: preview, journal: journal, plan: plan, latest: summaries?.last,
+                               openLatest: { sheet = .saved($0) }) { text, model in
                     guard var current = try AiSummaryArchive.load() else { throw CocoaError(.fileWriteNoPermission) }
-                    let reply = SavedAiSummary(text: text, model: model, start: preview.start, end: preview.end)
+                    let reply = SavedAiSummary(text: text, model: model, start: preview.start, end: preview.end,
+                                               coverage: (preview.quick ? "Entire journal · " : "") + preview.coverage)
                     current.append(reply)
                     try AiSummaryArchive.save(current)
                     summaries = current
@@ -266,11 +280,13 @@ struct AISummariesScreen: View {
         }
     }
 
-    private func generate() {
+    private func generate(whole: Bool = false) {
         do {
             guard try AiSummaryArchive.load() != nil else { load(); return }
             plan.cancel()
-            sheet = .preview(try journal.aiSummary(fullHistory: fullHistory, includeHabits: habits, includeWriting: writing))
+            var preview = try journal.aiSummary(fullHistory: whole || fullHistory, includeHabits: whole || habits, includeWriting: whole || writing)
+            preview.quick = whole
+            sheet = .preview(preview)
         } catch let error as AiSummarySource.SelectionError {
             confirm(.error(error.localizedDescription))
         } catch { confirm(.error("Could not read the selected journal days.")) }
@@ -315,6 +331,10 @@ private struct AiPromptReview: View {
     let preview: AiSummaryPreview
     let journal: JournalStore
     @ObservedObject var plan: ChatPlanSession
+    let latest: SavedAiSummary?
+    let openLatest: (SavedAiSummary) -> Void
+    @State private var part = 0
+    @State private var expanded = false
     let save: (String, String) throws -> Void
     @State private var model = ""
     @Environment(\.openURL) private var openURL
@@ -327,11 +347,25 @@ private struct AiPromptReview: View {
             Form {
                 Section {
                     Text("\(preview.start.formatted(date: .abbreviated, time: .omitted)) to \(preview.end.formatted(date: .abbreviated, time: .omitted))")
-                    Text(preview.dayCount == 1 ? "1 day with entries" : "\(preview.dayCount) days with entries")
-                    Text("Review the exact text below. Only send it if you’re comfortable sharing it with OpenAI.")
+                    Text(preview.coverage).font(.title3.bold())
+                    if preview.quick {
+                        Text("Includes habits, private writing, goals and weekly to yearly reviews through today. Sending shares these records with OpenAI.").font(.subheadline)
+                    } else { Text("Review the text below before sharing it with OpenAI.") }
+                    if preview.requests.count > 1 {
+                        Text("Uses \(preview.requests.count) ChatGPT requests to review each part and combine the results. All requests use your plan.").bold()
+                    }
                 }
-                Section("Prompt preview") {
-                    Text(verbatim: preview.prompt).font(.footnote).accessibilityIdentifier("ai-prompt-preview")
+                .listRowBackground(Color.green.opacity(0.10))
+                Section {
+                    if preview.quick {
+                        Button(expanded ? "Hide exact text" : "Preview exact text") { expanded.toggle() }
+                    }
+                    if expanded || !preview.quick {
+                        if preview.requests.parts.count > 1 {
+                            Stepper("Part \(part+1) of \(preview.requests.parts.count)", value: $part, in: 0...(preview.requests.parts.count-1))
+                        }
+                        Text(verbatim: preview.requests.parts[part]).font(.footnote).accessibilityIdentifier("ai-prompt-preview")
+                    }
                 }
                 if let account = plan.vault.selected {
                     Section(account.displayName) {
@@ -349,23 +383,30 @@ private struct AiPromptReview: View {
                             }
                             .accessibilityIdentifier("model-selection")
                             Text("This uses your ChatGPT plan and saves the reply here. Your credit settings apply.").font(.footnote)
-                            Button("Send to ChatGPT") { plan.send(preview, model: model, save: save) }
+                            Button(preview.quick ? "Send entire journal" : "Send to ChatGPT") { plan.send(preview, model: model, save: save) }
                                 .buttonStyle(.borderedProminent).disabled(model.isEmpty || scenePhase != .active)
                         }
                         if let status = plan.status { Text(status).font(.footnote) }
                     }
                 } else { Text("Connect ChatGPT in AI summaries to send directly.") }
-                Section("Share manually") {
-                    Button("Copy prompt", action: copy)
-                    Button("Open ChatGPT", action: open)
-                    if let message { Text(message).font(.footnote) }
+                if preview.quick {
+                    if let latest { Button("View latest summary") { openLatest(latest) }.disabled(plan.busy != nil) }
+                    Button("Saved summaries & options") { dismiss() }
+                } else if preview.requests.count == 1 {
+                    Section("Share manually") {
+                        Button("Copy prompt", action: copy)
+                        Button("Open ChatGPT", action: open)
+                        if let message { Text(message).font(.footnote) }
+                    }
                 }
             }
-            .navigationTitle("Review what you’ll share")
+            .navigationTitle(preview.quick ? "Entire journal" : "Review what you’ll share")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .overlay { AiSummaryPrivacyCover(phase: scenePhase) }
+        .onAppear { if preview.quick && plan.models.isEmpty { plan.loadModels() } }
+        .onChange(of: plan.models) { _ in if preview.quick { model = plan.preferredModel } }
         .onDisappear { plan.cancel() }
     }
 
@@ -433,6 +474,7 @@ private struct AiSavedReply: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if let model = summary.model, let start = summary.start, let end = summary.end {
                         Text(model).font(.headline)
+                        if let coverage = summary.coverage { Text(coverage).font(.subheadline.bold()) }
                         Text("\(start.formatted(date: .abbreviated, time: .omitted)) to \(end.formatted(date: .abbreviated, time: .omitted))").font(.caption)
                     }
                     Text(verbatim: summary.text)

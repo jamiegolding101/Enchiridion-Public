@@ -8,7 +8,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 import java.time.temporal.WeekFields;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.TreeSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -134,16 +134,15 @@ final class JournalData {
 
     List<LocalDate> dates(Period period) {
         String prefix = period.name().toLowerCase(Locale.ROOT) + "/";
-        List<LocalDate> dates = new ArrayList<>();
+        TreeSet<LocalDate> dates = new TreeSet<>();
         for (String raw : notes.getAll().keySet()) {
             String key = raw.startsWith("draft/") ? raw.substring(6) : raw;
             if (!key.startsWith(prefix)) continue;
             LocalDate date = LocalDate.parse(key.substring(prefix.length()));
             if (period == Period.WEEK) date = date.plusDays(1);
-            if (!dates.contains(date)) dates.add(date);
+            dates.add(date);
         }
-        Collections.sort(dates);
-        return dates;
+        return new ArrayList<>(dates);
     }
 
     static JSONObject item(String title, String parent) {

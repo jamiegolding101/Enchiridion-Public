@@ -191,6 +191,12 @@ enum ReviewSummary {
 
 // All paths are derived from normalized dates. Keep reviews outside daily files
 // so AI daily-history selection cannot silently include review writing.
+struct DatedReview {
+    let period: JournalPeriod
+    let start: Date
+    let note: ReviewNote
+}
+
 struct ReviewArchive {
     let root: URL
     let calendar: Calendar
@@ -213,6 +219,25 @@ struct ReviewArchive {
 
     func hasDraft(_ period: JournalPeriod, _ date: Date) -> Bool {
         FileManager.default.fileExists(atPath: file(period, date, draft: true).path)
+    }
+
+    func records(through end: Date) throws -> [DatedReview] {
+        let directory = root.appendingPathComponent("reviews", isDirectory: true)
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return [] }
+        let formatter = DailyNoteArchive.dateFormatter(calendar: calendar)
+        var seen = Set<String>()
+        var result = [DatedReview]()
+        for url in files where ["json", "draft"].contains(url.pathExtension) {
+            let key = url.deletingPathExtension().lastPathComponent
+            let pieces = key.split(separator: "-", maxSplits: 1)
+            guard pieces.count == 2, let period = JournalPeriod(rawValue: String(pieces[0])),
+                  let date = formatter.date(from: String(pieces[1])), date <= end,
+                  key == period.key(date, calendar: calendar), seen.insert(key).inserted else { continue }
+            result.append(DatedReview(period: period, start: date, note: try read(period, date)))
+        }
+        return result.sorted { ($0.start, $0.period.rawValue) < ($1.start, $1.period.rawValue) }
     }
 
     func save(_ note: ReviewNote, period: JournalPeriod, date: Date) throws {

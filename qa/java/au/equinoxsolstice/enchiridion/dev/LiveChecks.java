@@ -32,10 +32,12 @@ public final class LiveChecks extends Instrumentation {
     private int steps;
     private boolean verifyUpdate;
     private boolean verifySharing;
+    private boolean verifyHistory;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         verifyUpdate = args != null && "verify-update".equals(args.getString("phase"));
         verifySharing = args != null && "verify-sharing".equals(args.getString("phase"));
+        verifyHistory = args != null && "verify-history".equals(args.getString("phase"));
         start();
     }
     private void expect(boolean ok, String name) {
@@ -402,6 +404,7 @@ public final class LiveChecks extends Instrumentation {
     private static final class TestPlan extends ChatGptPlanClient {
         static final String REPLY = "Synthetic insight returned directly.";
         volatile int refreshes, sends;
+        boolean history;
         volatile String prompt, model, revoked;
         final CountDownLatch pending = new CountDownLatch(1), release = new CountDownLatch(1),
             returned = new CountDownLatch(1), disconnected = new CountDownLatch(1);
@@ -419,6 +422,7 @@ public final class LiveChecks extends Instrumentation {
         @Override String generate(Credentials credentials, String selected, String text) throws Exception {
             prompt = text;
             model = selected;
+            if (history) { sends++; return REPLY; }
             if (++sends == 1) throw new ChatGptPlanProtocol.Failure("usage_unavailable");
             if (sends == 2) return REPLY;
             // Simulate a transport which ignores cancellation and finishes late.
@@ -517,6 +521,76 @@ public final class LiveChecks extends Instrumentation {
     }
     // Run after reinstalling a newly built sandbox over the completed suite.
     // Locate the synthetic day by its fixture so the check works after midnight.
+    private void checkHistory(Context c) throws Exception {
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        ChatGptAccountStore store = new ChatGptAccountStore(c);
+        LocalDate old = LocalDate.of(2017, 3, 3);
+        Set<String> added = new HashSet<>();
+        String id = store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic", "synthetic-user", "fresh", "rotated",
+            System.currentTimeMillis()+3600000), "Synthetic account", store.revision());
+        try {
+            for (Period p : Period.values()) {
+                String key = p.key(old);
+                expect(!original.containsKey(key) && !original.containsKey("draft/"+key), "free fixture location");
+                added.add(key);
+                expect(data.save(p, old, new JSONObject().put("body", "Early "+p.label+" record")), "seed old " + p.label);
+            }
+            expect(ai.edit().putBoolean("enabled", true).commit(), "synthetic consent");
+            TestPlan plan = new TestPlan();
+            plan.history = true;
+            launch();
+            ui(() -> app.chatFactory = () -> plan);
+            tap("Insights");
+            awaitControl("Send entire journal");
+            expect(plan.sends == 0, "opening shortcut never sends");
+            tap("Send entire journal");
+            awaitControl("Saved summary");
+            expect(plan.sends == 1 && "synthetic-1".equals(plan.model), "two taps generate exactly one short request");
+            for (Period p : Period.values()) expect(plan.prompt.contains("Early "+p.label+" record"), "covers "+p.label);
+            expect(plan.prompt.contains("QA daily action") && plan.prompt.contains("QA habit")
+                && plan.prompt.contains("QA reflection kept"), "includes goals, habits and recent writing");
+            expect(!plan.prompt.contains("QA Person") && !plan.prompt.contains("QA meal")
+                && !plan.prompt.contains("QA snack"), "contact and food details excluded");
+            JSONObject entry = new JSONArray(ai.getString("summaries","[]")).getJSONObject(0);
+            expect(entry.getBoolean("whole") && entry.getInt("days") >= 2 && entry.getInt("reviews") >= 4
+                && entry.getString("start").equals("2017-01-01") && !entry.has("prompt"), "archive coverage without source");
+            tap("Close");
+            tap("Close");
+            tap("Insights");
+            awaitControl("Send entire journal");
+            tap("Preview exact text");
+            ui(() -> expect(aiPrompt().equals(plan.prompt), "exact same full history available for inspection"));
+            tap("Hide exact text");
+            tap("View latest summary");
+            awaitControl("Saved summary");
+            expect(plan.sends == 1, "reading saved summary never regenerates");
+            String longEntry = new String(new char[43999]).replace('\0','a') + "🌿" + new String(new char[410000]).replace('\0','z');
+            JournalRequests large = new JournalRequests(longEntry);
+            expect(large.parts.size() == 11 && large.count == 14, "bounded multi-stage requests");
+            StringBuilder recovered = new StringBuilder();
+            for (String part : large.parts) {
+                expect(part.length() <= 48000 && !Character.isHighSurrogate(part.charAt(part.length()-1)), "safe text boundary");
+                recovered.append(part.substring(part.indexOf("\n\n")+2));
+            }
+            expect(longEntry.contentEquals(recovered), "preserve all long journal text");
+            String result = large.run((part, number) -> "part-"+number);
+            expect(result.equals("part-14"), "only final synthesis returned");
+            try {
+                large.run((part, number) -> { if (number == 2) throw new InterruptedException(); return "first"; });
+                throw new AssertionError("must stop on interrupted part");
+            } catch (InterruptedException expected) { steps++; }
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            store.clear(id);
+            ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
+            SharedPreferences.Editor edit = data.notes.edit();
+            for (String key : added) edit.remove(key).remove("draft/"+key);
+            edit.commit();
+        }
+        expect(original.equals(data.notes.getAll()), "existing journal unchanged");
+    }
+
     private void checkUpdate(Context c) throws Exception {
         LocalDate day = data.dates(Period.DAY).stream()
             .filter(date -> "QA reflection kept in original journal".equals(data.read(Period.DAY, date).optString("body")))
@@ -549,6 +623,15 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (verifyHistory) {
+                if (!sandbox) throw new AssertionError("history requires offline sandbox");
+                checkUpdate(c);
+                checkHistory(c);
+                checkUpdate(c);
+                result.putString("checks", "Passed "+steps+" history and preservation checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (verifySharing) {
                 if (!sandbox) throw new AssertionError("sharing test requires offline sandbox");
                 checkUpdate(c);
