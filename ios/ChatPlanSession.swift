@@ -190,7 +190,7 @@ final class ChatPlanSession: ObservableObject {
                 guard auth.client == "oaiapp_simulated", auth.code == "synthetic" else { throw PlanError.invalid }
                 let tokens = try PlanTokens(["access_token": "synthetic-access", "refresh_token": "synthetic-refresh",
                     "token_type": "Bearer", "scope": ChatPlan.direct + " resource.invoke", "expires_in": 3600,
-                    "id_token": "synthetic-identity"])
+                    "id_token": "synthetic-identity"], now: Date().addingTimeInterval(-7200))
                 var changed = vault
                 try changed.save(client: auth.client, subject: "simulated-user", tokens: tokens, expected: account)
                 try commit(changed)

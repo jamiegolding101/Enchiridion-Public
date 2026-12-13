@@ -94,10 +94,34 @@ final class JournalFlowTests: XCTestCase {
         reveal(load, name: "load models")
         load.tap()
         let picker = app.descendants(matching: .any)["model-selection"].firstMatch
+        let send = app.buttons["Send to ChatGPT"]
+        for (model, expected) in [
+            ("Synthetic offline", "Couldn’t reach ChatGPT. Check your connection and try again."),
+            ("Synthetic limit", "Plan usage is unavailable. Check Settings → Usage in ChatGPT before trying again.")
+        ] {
+            reveal(picker, name: model)
+            picker.tap()
+            app.buttons[model].tap()
+            reveal(send, name: "simulate failed send")
+            send.tap()
+            XCTAssertTrue(app.staticTexts[expected].waitForExistence(timeout: 6))
+            XCTAssertTrue(send.isEnabled)
+            XCTAssertFalse(app.navigationBars["Saved summary"].exists)
+        }
+        reveal(picker, name: "pending request model")
+        picker.tap()
+        app.buttons["Synthetic slow reply"].tap()
+        reveal(send, name: "simulate slow reply")
+        send.tap()
+        let cancel = app.buttons["Cancel request"]
+        reveal(cancel, name: "cancel before response")
+        cancel.tap()
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        reveal(load, name: "reload after cancellation")
+        load.tap()
         reveal(picker, name: "choose a model")
         picker.tap()
         app.buttons["Synthetic model"].tap()
-        let send = app.buttons["Send to ChatGPT"]
         reveal(send, name: "send direct preview")
         XCTAssertTrue(send.isEnabled)
         send.tap()
@@ -117,6 +141,7 @@ final class JournalFlowTests: XCTestCase {
         app.navigationBars["Saved summary"].buttons["Close"].tap()
         let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-ai-summary-")).firstMatch
         reveal(saved, name: "reopen generated insight")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-ai-summary-")).count, 1)
         saved.tap()
         XCTAssertTrue(app.staticTexts["Synthetic direct reply"].waitForExistence(timeout: 5))
         app.navigationBars["Saved summary"].buttons["Close"].tap()

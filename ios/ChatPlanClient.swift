@@ -204,6 +204,14 @@ struct ChatPlanClient {
     }
 
     func refresh(_ previous: PlanTokens, client: String) async throws -> PlanTokens {
+#if targetEnvironment(simulator)
+        if Self.testing {
+            guard client == "oaiapp_simulated", previous.refresh == "synthetic-refresh",
+                  previous.expires < Date() else { throw PlanError.invalid }
+            return try PlanTokens(["access_token": "synthetic-rotated", "refresh_token": "synthetic-next",
+                                   "token_type": "Bearer", "expires_in": 3600], previous: previous)
+        }
+#endif
         guard let refresh = previous.refresh, ChatPlan.validClient(client) else { throw PlanError.signIn }
         return try await tokens(["grant_type": "refresh_token", "client_id": client,
                                  "refresh_token": refresh, "resource": ChatPlan.resource], previous: previous)
@@ -229,8 +237,11 @@ struct ChatPlanClient {
     func models(_ tokens: PlanTokens) async throws -> [PlanModel] {
 #if targetEnvironment(simulator)
         if Self.testing {
-            guard tokens.access == "synthetic-access" else { throw PlanError.invalid }
-            return [PlanModel(id: "fixture-model", name: "Synthetic model")]
+            guard tokens.access == "synthetic-rotated", tokens.refresh == "synthetic-next" else { throw PlanError.invalid }
+            return [PlanModel(id: "fixture-model", name: "Synthetic model"),
+                    PlanModel(id: "fixture-offline", name: "Synthetic offline"),
+                    PlanModel(id: "fixture-limit", name: "Synthetic limit"),
+                    PlanModel(id: "fixture-late", name: "Synthetic slow reply")]
         }
 #endif
         let data = try await read(request(ChatPlan.resource + "/models", access: tokens.access))
@@ -247,9 +258,18 @@ struct ChatPlanClient {
     func generate(_ tokens: PlanTokens, model: String, prompt: String) async throws -> String {
 #if targetEnvironment(simulator)
         if Self.testing {
-            guard model == "fixture-model", prompt.contains("Synthetic selected writing"),
-                  tokens.access == "synthetic-access" else { throw PlanError.invalid }
-            return "Synthetic direct reply"
+            guard prompt.contains("Synthetic selected writing"), tokens.access == "synthetic-rotated",
+                  tokens.refresh == "synthetic-next" else { throw PlanError.invalid }
+            switch model {
+            case "fixture-model": return "Synthetic direct reply"
+            case "fixture-offline": throw URLError(.notConnectedToInternet)
+            case "fixture-limit": throw PlanError.usage
+            case "fixture-late":
+                // Deliberately return a result on cancellation to test rejection by the session.
+                try? await Task.sleep(nanoseconds: 25_000_000_000)
+                return "Late result must never be saved"
+            default: throw PlanError.invalid
+            }
         }
 #endif
         guard tokens.expires > Date() else { throw PlanError.signIn }

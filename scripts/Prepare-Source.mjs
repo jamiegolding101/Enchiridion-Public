@@ -30,7 +30,7 @@ function walk(relative) {
     const child = path.join(relative, name), stat = fs.lstatSync(path.join(root, child));
     if (stat.isSymbolicLink()) throw Error('Source symlinks need review: ' + child);
     if (stat.isDirectory()) walk(child);
-    else if (extensions.has(path.extname(name))) add(child);
+    else if (extensions.has(path.extname(name)) || child === path.join('scripts', 'Inspect-iOS-Archive.py')) add(child);
     else throw Error('Unexpected source input needs review: ' + child);
   }
 }
