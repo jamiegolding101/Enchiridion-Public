@@ -8,13 +8,19 @@ The target for **1 January 2027** is a working Android and iPhone beta for invit
 
 `node --test tests/chatgpt-plan.test.mjs` checks the direct-account protocol spike using synthetic identities and streams, without sign-in or live inference. It is not connected to the apps. On macOS, `bash scripts/Check-iOS.sh` runs Foundation checks and an unsigned simulator build with Xcode/XcodeGen. The manual `.github/workflows/ios-checks.yml` can use included compute in the private repository only after verifying an account-wide $0 hard Actions budget and available allowance. A simulator build does not provide iPhone tester distribution.
 
+## Whole-journal insights
+
+Once connected, use **Insights → Send entire journal**. The preview shows the range through today, recorded days, reviews and any extra ChatGPT requests needed for longer journals. Expand **Preview exact text** to inspect each part. This option includes free writing, goals, guided answers, supported habits and weekly through yearly reviews. Structured social contact names and food descriptions are excluded. Names and sensitive details may still appear in your writing.
+
+Use **Insights → View latest summary** to reopen the newest reply. For a narrower selection use **Menu → AI summaries**. Its custom controls start with the last 30 days of habits.
+
 ## Share a summary with a healthcare professional
 
-In version 0.14, open **Menu → AI summaries → View summary → Share summary**. On iPhone, use the share icon at the top of the saved summary. Review the copy and edit out anything you want to keep private. **Cancel** discards your edits and leaves the original intact. **Choose app** opens the phone’s share sheet. Select an app agreed with your healthcare professional, check the recipient, and review the message before sending.
+Open **Menu → AI summaries → View summary → Share summary** or open your latest reply from **Insights**. On iPhone use the share icon at the top of the saved reply. Edit out anything you want to keep private. **Cancel** discards your edits and leaves the original intact. **Choose app** opens the phone’s share sheet. Select a method agreed with your healthcare professional, check the recipient and review the message before sending.
 
 The draft contains the selected reply, the saved date and the period covered when known. It omits the original prompt, separate journal entries, model and account details. The reply itself may repeat personal information or contain errors. Deleting the summary or withdrawing consent in Enchiridion cannot recall an external copy. The app does not automatically send anything to a clinician or maintain a contact list.
 
-## Android 0.14 private test
+## Android 0.15 private test
 
 The native Android app opens to today. The test application ID is `au.equinoxsolstice.enchiridion.privatebeta`. A fresh install starts with an empty journal. To preserve an existing test journal, update the same package using the same signing key. Never uninstall or clear the app to fix an update failure. Use Android 8.0 or later and synthetic entries during testing.
 
@@ -37,7 +43,7 @@ Open the `android` folder in Android Studio. Use Android SDK Platform 35, Androi
 
 On a test phone, enter a daily goal, close and reopen the app offline, then visit the next day and check the goal. Confirm it disappears from subsequent days. Log a meal, a snack and a custom water amount. Check the weekly and monthly values and verify that food descriptions are visible only in the daily log. Set a test reminder a few minutes ahead and open the entry from the notification. Repeat with Android notification permission disabled and re-enabled.
 
-## iOS 0.14 source checkpoint
+## iOS 0.15 source checkpoint
 
 The iPhone source now includes **Menu → Weekly, Monthly, Quarterly and Yearly**. Reviews have saved intentions, checkable goals, separate reflection answers, chart values with missing-day coverage and links to the entries being reviewed. Unfinished daily goals carry forward; completing one records the result on that day and stops later rollover. Earlier free-text daily goals remain available. Sleep and Energy join the built-in trackers, Water supports mL, and Socialising offers Yes/No. Custom habits, targets and journal reminders remain Android-only.
 

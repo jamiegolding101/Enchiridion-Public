@@ -2,11 +2,13 @@
 
 Updated 13 December 2026. See the [device and simulator results](QA-2026-12-13.md) for the boundary between live testing and synthetic coverage.
 
-## Android and iOS 0.13 pilot
+## Android and iOS 0.15 pilot
 
-Open **Menu → AI summaries** and enable summaries. For direct access, choose **Connect ChatGPT** on Android or **Continue with ChatGPT** on iPhone. Complete browser sign-in. Choose the categories and date range and select **Generate insights**. This creates the preview on the device. Read the full preview and check the selected account. **Load ChatGPT models** sends no entries. Choose a model and tap **Send to ChatGPT** to share the preview. A completed reply is saved with the generation date, source dates and model. Reopen it under **Saved summaries**. Manual copying and saving remain available.
+Open **Menu → AI summaries** and enable summaries. Choose **Connect ChatGPT** on Android or **Continue with ChatGPT** on iPhone. Complete browser sign-in. With a connected account, **Insights** opens the full preview and loads the model list. Loading the list shares no entries. Check the account, model, date range, day and review counts and **Preview exact text** before choosing **Send entire journal**. **View latest summary** reopens the most recent saved reply.
 
-The default is 30 days of enabled habit totals and counts. Daily writing is off by default. Full history requires separate confirmation and includes daily entries through today. The pilot excludes structured meal descriptions and social contact names from habit logs. Journal text in the daily writing category may contain names and other private details. Selections over the prompt size limit must be narrowed.
+The shortcut covers supported habits, daily writing, goals, completion updates and weekly, monthly, quarterly and yearly reviews through today. Structured meal descriptions and social contact names are excluded. Free text can still contain private details. For a smaller selection, open **Menu → AI summaries**. Custom generation starts with 30 days of habits. Select categories, tap **Generate insights**, review the prompt and choose a model before **Send to ChatGPT**. Full history with writing includes period reviews.
+
+Selections longer than 48,000 UTF-16 units are split into parts. The preview shows each part and the total request count before a single explicit send. ChatGPT summarises each part and combines up to ten results per request until one final reply remains. These intermediate results depend on the model and may omit details. All requests consume plan usage. A failed or cancelled part stops the sequence. The archive receives only a completed result and its model, coverage and dates. Manual prompt copying is available for a single custom request.
 
 The Android clipboard labels manual prompts sensitive. The ChatGPT link contains no journal text. Withdrawing consent deletes local replies, stops outstanding requests, disconnects accounts and attempts remote revocation. Local registration IDs remain available for later sign-in. Manage already shared material separately in ChatGPT. If remote sign-out is uncertain, use ChatGPT Settings to disconnect Enchiridion.
 
@@ -17,7 +19,7 @@ iOS limits clipboard sharing to the current device and sets a five-minute expira
 - Start with insights across habits and journal entries.
 - The first pilot is for the owner alone.
 - Full journal history may be considered only after explicit opt-in.
-- Generate insights only when the user taps **Generate insights**.
+- Generate insights only on explicit send. Opening the shortcut prepares a local preview and loads available models.
 - Withdrawing AI consent deletes all saved AI insights and leaves the original journal entries intact.
 - Prioritize affordability: ideally users connect a ChatGPT account, with useful access for free accounts and greater capacity for paid subscribers.
 - Keep the existing repository private and preserve its root license. Public release needs a separate decision.

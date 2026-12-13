@@ -1,4 +1,4 @@
-# Enchiridion 0.14 | iPhone beta preparation
+# Enchiridion 0.15 | iPhone beta preparation
 
 This is an internal draft. No external invitations, uploads or account changes have been made.
 
@@ -14,7 +14,7 @@ In AI summaries, save a made-up reply and open the share icon. Edit a copy, canc
 
 ## App Review notes
 
-The journal opens without an account. The optional **Menu → AI summaries** feature requires opt-in. **Add ChatGPT reply** accepts a synthetic response for testing saved summaries, sharing and local deletion without signing in. Direct generation requires a supported ChatGPT account with permission to use the plan. Journal writing is excluded by default. **Withdraw AI consent** removes local AI summaries and disconnects accounts. The test app does not automatically send results to a clinician. The share sheet is initiated by the user.
+The journal opens without an account. Enable summaries in **Menu → AI summaries**. Use **Add ChatGPT reply** for offline testing. Custom generation initially excludes writing. With a supported ChatGPT account connected, **Insights** opens a whole-journal preview including writing, goals and reviews. The user can inspect each part and the request count before choosing **Send entire journal**. **Withdraw AI consent** removes saved summaries and disconnects accounts. To share a reply the user must open the share sheet and select the destination.
 
 ## Steps before external testing
 

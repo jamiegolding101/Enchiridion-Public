@@ -27,7 +27,7 @@ public final class UpgradeChecks extends Instrumentation {
             require(pkg.equals("au.equinoxsolstice.enchiridion.upgradeqa"), "upgrade sandbox only");
             require(c.checkSelfPermission("android.permission.INTERNET") == PackageManager.PERMISSION_DENIED, "offline only");
             int code = c.getPackageManager().getPackageInfo(pkg, 0).versionCode;
-            require(code == 12 || code == 13 || code == 14, "known versions");
+            require(code == 12 || code == 13 || code == 14 || code == 15, "known versions");
             JournalData data = new JournalData(c);
             SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
             LocalDate dec = LocalDate.of(2026,12,31), jan = dec.plusDays(1);
@@ -62,6 +62,17 @@ public final class UpgradeChecks extends Instrumentation {
             require(c.getSharedPreferences("chatgpt-accounts", Context.MODE_PRIVATE).getAll().isEmpty(), "no implicit account");
             String preview = AiSummarySource.create(data, jan, false, true, false).prompt;
             require(!preview.contains("December reflection") && !preview.contains("January draft"), "default preview excludes private writing");
+            if (code == 15) {
+                String history = AiSummarySource.create(data, jan, true, true, true).prompt;
+                require(history.contains("Synthetic December reflection") && history.contains("Synthetic unsaved January draft"),
+                    "both years in the full selection");
+                require(history.contains("Synthetic shared week") && history.contains("Synthetic December review"),
+                    "period reflections retained");
+                require(history.contains("Synthetic year boundary goal") && !history.contains("Synthetic manual reply"),
+                    "goal included and prior AI reply excluded");
+                String earlier = AiSummarySource.create(data, dec, true, true, true).prompt;
+                require(!earlier.contains("Synthetic unsaved January draft"), "future draft excluded");
+            }
             report.putString("checks", "Passed " + checks + " synthetic upgrade checks, version " + code);
             finish(Activity.RESULT_OK, report);
         } catch (Throwable problem) {

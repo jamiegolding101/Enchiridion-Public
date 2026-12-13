@@ -12,10 +12,10 @@ Completion means working tester installations on both platforms, including one s
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
-| Android journal | Non-debuggable 0.14 build installed in place on the A069. A private [tester guide](TESTER-GUIDE.md) and locally verified APK kit are ready | Verify another tester can install it and obtain a live reply from the journal |
-| Android device tests | [305 offline checks and UI actions](QA-2026-12-13.md), 0.12 to 0.13 synthetic migration, 56 update and sharing checks on 0.14 | Extended reminder delivery and invited-device checks |
-| iPhone | 35 offline plan, five sharing and 51 review checks plus both simulator UI tests passed on 0.14. [TestFlight preparation](IPHONE-BETA.md) is drafted | Verify device compilation, signing, live browser sign-in and tester installation |
-| Direct ChatGPT | Android checker successfully received a live reply. Android journal passed a simulated direct send, usage failure, cancellation and withdrawal | Verify the integrated live journal flow on both platforms and eligibility for tester distribution |
+| Android journal | Non-debuggable 0.15 installed in place on the A069 with a [tester guide](TESTER-GUIDE.md) and verified private kit | Verify an invited tester installation and direct request |
+| Android device tests | [305 earlier offline checks and UI actions](QA-2026-12-13.md), 0.12 to 0.15 synthetic migration, 96 history and preservation checks plus 56 update and sharing checks on 0.15 | Extended reminder delivery and invited-device checks |
+| iPhone | [0.15 build and simulator checks](https://github.com/jamiegolding101/Enchiridion/actions/runs/49062324345) passed, including the two-tap shortcut and unsigned device build. [TestFlight preparation](IPHONE-BETA.md) is drafted | Verify signing, live browser sign-in, direct replies and invited installation |
+| Direct ChatGPT | Owner confirmed a live reply saved and reopened inside the Android journal on 0.14. The 0.15 whole-journal path passed offline Android checks | Verify the iPhone live flow, long-journal replies and eligibility for tester distribution |
 | Android account storage | Keystore vault and restart checks passed. The main journal uses the vault for sign-in, rotating refresh tokens and local sign-out | Check real reauthorization and revocation across restarts |
 | Web companion | Eight model/API tests and browser persistence checks pass on 11 December | Remains a companion; not accepted as a substitute for the mobile MVP |
 | Source hosting | Private repository with the owner's existing license preserved | Keep tested source and QA evidence current |
@@ -34,7 +34,7 @@ An unsigned simulator build does not install on testers' iPhones. Apple's suppor
 
 ## Direct ChatGPT gate
 
-The [local-app route](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses dynamic registration, an installation identifier, PKCE, a nonce, state and a loopback callback. The [native mobile guide](https://developers.openai.com/siwc/native-mobile) describes a separate route using registered HTTPS links. The Android checker completed a live fixed sample. Both journal implementations still need a live integrated test. Do not assume eligibility for distribution from one owner's successful test.
+The [local-app route](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses dynamic registration, an installation identifier, PKCE, a nonce, state and a loopback callback. The [native mobile guide](https://developers.openai.com/siwc/native-mobile) describes a separate route using registered HTTPS links. The owner confirmed a live Android checker result and an integrated Android journal reply. Physical iPhone sign-in remains unverified. Distribution eligibility needs separate confirmation.
 
 If a reviewed client is required, external access and review become release dependencies. Use only the app's issued client ID and the signed-in user's ChatGPT plan.
 

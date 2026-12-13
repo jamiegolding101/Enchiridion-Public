@@ -1,4 +1,4 @@
-# Enchiridion 0.14 | Private beta
+# Enchiridion 0.15 | Private beta
 
 Use made-up entries while testing. Your journal is stored on this device. There is no full-journal backup or restore in this beta. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
 
@@ -30,10 +30,18 @@ For a real appointment, check the summary for mistakes and remove sensitive deta
 Use only an account you control. Check plan limits and credit settings in ChatGPT before sending. If the app asks for payment, stop. Do not send sign-in codes, passwords, links from the address bar, screenshots of private material or journal text to the organiser.
 
 1. Open **Menu → AI summaries**. Choose **Connect ChatGPT** on Android or **Continue with ChatGPT** on iPhone. Finish browser sign-in and return to the app.
-2. Leave daily writing and full history off. Select **Generate insights**. Check every line of the preview. The made-up water log should be included and the private writing excluded.
+2. If **Entire journal** opens, choose **Saved summaries & options**. Leave daily writing and full history off. Select **Generate insights**. Check the preview for the made-up water log. Private writing should be excluded.
 3. If the preview contains only test data, tap **Load ChatGPT models**, select a model and choose **Send to ChatGPT** once. This shares the preview with OpenAI and uses your account’s allowance.
 4. Reopen the saved reply and check its dates. Confirm **Share summary** gives you an editable copy. Cancel without sending.
 5. If this is a test-only journal, try **Withdraw AI consent**. This disconnects accounts and deletes all saved summaries in Enchiridion. Confirm the original journal still opens. Use ChatGPT Settings to manage data already sent to OpenAI.
+
+## Check the whole journal
+
+Before withdrawing consent, add a made-up day more than 30 days ago and write a weekly reflection. From the journal, tap **Insights**. With a connected account, the date range should include the older day. Check the number of recorded days and reviews, then expand **Preview exact text**. Look for the older day, today’s writing and the weekly reflection. Check each part if there is more than one.
+
+**Send entire journal** shares the records through today with OpenAI, including private writing, goals, reviews and supported habit data. Structured contact names and meal descriptions stay out, but anything you type into your writing may be included. For a long journal the preview shows how many plan requests are needed to analyse and combine the parts. Only send if you are comfortable with all of them and every entry is made up. You can cancel to stop further requests. Cancellation cannot recall what has already been sent.
+
+Use **Insights → View latest summary** to read the saved result without sending another request. For more control, **Menu → AI summaries** opens the custom selection.
 
 ## Report a problem
 

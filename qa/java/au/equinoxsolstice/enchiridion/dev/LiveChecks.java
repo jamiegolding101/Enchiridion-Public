@@ -405,6 +405,8 @@ public final class LiveChecks extends Instrumentation {
         static final String REPLY = "Synthetic insight returned directly.";
         volatile int refreshes, sends;
         boolean history;
+        volatile int failAt;
+        final List<String> sentParts = new ArrayList<>();
         volatile String prompt, model, revoked;
         final CountDownLatch pending = new CountDownLatch(1), release = new CountDownLatch(1),
             returned = new CountDownLatch(1), disconnected = new CountDownLatch(1);
@@ -422,7 +424,11 @@ public final class LiveChecks extends Instrumentation {
         @Override String generate(Credentials credentials, String selected, String text) throws Exception {
             prompt = text;
             model = selected;
-            if (history) { sends++; return REPLY; }
+            if (history) {
+                sentParts.add(text);
+                if (++sends == failAt) throw new ChatGptPlanProtocol.Failure("usage_unavailable");
+                return REPLY;
+            }
             if (++sends == 1) throw new ChatGptPlanProtocol.Failure("usage_unavailable");
             if (sends == 2) return REPLY;
             // Simulate a transport which ignores cancellation and finishes late.
@@ -565,6 +571,34 @@ public final class LiveChecks extends Instrumentation {
             tap("View latest summary");
             awaitControl("Saved summary");
             expect(plan.sends == 1, "reading saved summary never regenerates");
+            tap("Close");
+            tap("Close");
+            String filler = new String(new char[51000]).replace('\0','a');
+            expect(data.save(Period.DAY, old, new JSONObject().put("body", "first marker "+filler+" last marker")),
+                "large synthetic entry");
+            AiSummarySource.Preview longPreview = AiSummarySource.create(data, LocalDate.now(), true, true, true);
+            expect(longPreview.requests.count == 3, "two sections plus one synthesis");
+            tap("Insights");
+            awaitControl("Send entire journal");
+            ui(() -> expect(lookup(v -> v instanceof TextView && ((TextView)v).getText().toString()
+                .contains("3 ChatGPT requests")) != null, "request count visible before sending"));
+            tap("Preview exact text");
+            ui(() -> expect(aiPrompt().contains("first marker"), "preview start of long entry"));
+            tap("Next part");
+            ui(() -> expect(aiPrompt().contains("last marker"), "preview end of long entry"));
+            tap("Hide exact text");
+            String archiveBefore = ai.getString("summaries", "");
+            plan.failAt = 3;
+            tap("Send entire journal");
+            awaitControl(JournalChatGpt.explain("usage_unavailable"));
+            expect(archiveBefore.equals(ai.getString("summaries","")) && plan.sends == 3, "failed part leaves archive unchanged");
+            tap("Send entire journal");
+            awaitControl("Saved summary");
+            expect(plan.sends == 6 && plan.sentParts.subList(3,5).equals(longPreview.requests.parts),
+                "explicit retry submits both previewed parts exactly");
+            expect(plan.prompt.indexOf(TestPlan.REPLY) >= 0 && plan.prompt.lastIndexOf(TestPlan.REPLY) > plan.prompt.indexOf(TestPlan.REPLY),
+                "synthesis includes both section replies");
+            expect(new JSONArray(ai.getString("summaries", "[]")).length() == 2, "one final record added");
             String longEntry = new String(new char[43999]).replace('\0','a') + "🌿" + new String(new char[410000]).replace('\0','z');
             JournalRequests large = new JournalRequests(longEntry);
             expect(large.parts.size() == 11 && large.count == 14, "bounded multi-stage requests");
