@@ -111,6 +111,7 @@ final class JournalFlowTests: XCTestCase {
         }
         XCTAssertTrue(send.isEnabled, "Existing consent, Keychain account and available model must reopen")
         XCTAssertTrue(app.navigationBars["Entire journal"].exists)
+        XCTAssertTrue(app.buttons["Manage usage"].exists)
         let expand = app.buttons["Preview exact text"]
         reveal(expand, name: "preview upgraded writing")
         expand.tap()
@@ -178,6 +179,15 @@ final class JournalFlowTests: XCTestCase {
             let failure = app.staticTexts["preview-request-status"]
             XCTAssertTrue(failure.waitForExistence(timeout: 6))
             XCTAssertEqual(failure.label, expected)
+            if model == "Synthetic limit" {
+                let usage = app.buttons["Manage usage"]
+                reveal(usage, name: "review plan limit")
+                usage.tap()
+                let destination = app.staticTexts["usage-link-status"]
+                XCTAssertTrue(destination.waitForExistence(timeout: 5))
+                XCTAssertEqual(destination.label, "https://chatgpt.com/settings/usage")
+                XCTAssertEqual(failure.label, expected, "Opening usage must leave the request stopped")
+            }
             XCTAssertTrue(send.isEnabled)
             XCTAssertFalse(app.navigationBars["Saved summary"].exists)
         }

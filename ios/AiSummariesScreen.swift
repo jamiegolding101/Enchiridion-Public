@@ -359,6 +359,7 @@ private struct AiPromptReview: View {
     @State private var expanded = false
     let save: (String, String) throws -> Void
     @State private var model = ""
+    @State private var usageMessage: String?
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -405,12 +406,22 @@ private struct AiPromptReview: View {
                                 ForEach(plan.models) { item in Text(item.name).tag(item.id) }
                             }
                             .accessibilityIdentifier("model-selection")
-                            Text("This uses your ChatGPT plan and saves the reply here. Your credit settings apply.").font(.footnote)
+                            Text("Using ChatGPT plan. Credit settings apply. One reply will be saved here.").font(.footnote)
                             Button(preview.quick ? "Send entire journal" : "Send to ChatGPT") { plan.send(preview, model: model, save: save) }
                                 .buttonStyle(.borderedProminent).disabled(model.isEmpty || scenePhase != .active)
                         }
                         if let status = plan.status {
                             Text(status).font(.footnote).accessibilityIdentifier("preview-request-status")
+                        }
+                        if plan.busy == nil && plan.unsavedReply == nil {
+                            if plan.status == PlanError.usage.localizedDescription {
+                                Button("Manage usage", action: manageUsage).buttonStyle(.borderedProminent)
+                            } else {
+                                Button("Manage usage", action: manageUsage).buttonStyle(.bordered)
+                            }
+                            if let usageMessage {
+                                Text(verbatim: usageMessage).font(.footnote).accessibilityIdentifier("usage-link-status")
+                            }
                         }
                     }
                 } else { Text("Connect ChatGPT in AI summaries to send directly.") }
@@ -433,6 +444,20 @@ private struct AiPromptReview: View {
         .onAppear { if preview.quick && plan.models.isEmpty { plan.loadModels() } }
         .onChange(of: plan.models) { _ in if preview.quick { model = plan.preferredModel } }
         .onDisappear { plan.cancel() }
+    }
+
+    private func manageUsage() {
+        guard scenePhase == .active, (try? AiSummaryArchive.load()) != nil,
+              let url = URL(string: "https://chatgpt.com/settings/usage") else { return }
+#if targetEnvironment(simulator)
+        if ChatPlanClient.testing {
+            usageMessage = url.absoluteString
+            return
+        }
+#endif
+        openURL(url) { success in
+            usageMessage = success ? nil : "Open Settings → Usage in ChatGPT."
+        }
     }
 
     private func copy() {
