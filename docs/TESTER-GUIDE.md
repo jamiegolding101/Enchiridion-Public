@@ -1,4 +1,4 @@
-# Enchiridion 0.15 | Private beta
+# Enchiridion 0.21 | Android private beta
 
 Use made-up entries while testing. Your journal is stored on this device. There is no full-journal backup or restore in this beta. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
 
@@ -8,12 +8,24 @@ Use made-up entries while testing. Your journal is stored on this device. There 
 
 **iPhone running iOS 16 or later, once invited.** The Android package cannot install on iPhone. Use the separate [TestFlight invitation](https://testflight.apple.com/) provided by the organiser when an iPhone build is available.
 
+If you updated, first reopen an earlier test entry and check its writing and trackers. If you see **Save failed**, keep the page open and tap the warning to retry. Wait for **Saved on this phone** before leaving. Unsaved changes can be lost if the app closes.
+
+If you see **Editing paused**, the app couldn’t read that entry or its draft. Tap **Try reading again**. If the warning stays, leave both copies in place, open another day and tell the organiser which step failed. Some charts and summaries may be unavailable for that period.
+
 ## Try the journal offline
 
-1. Write “I went for a short walk” and add a goal called “Take a sketchbook”.
-2. Log 250 mL or 0.25 L of water. Reopen the app offline and look for the entry.
-3. Visit the next day and mark the goal complete. It should disappear from the following day. Return to today.
-4. Open **Menu → Weekly**. Check that water is counted once. Visit **Calendar** and verify that reading an empty day leaves it empty.
+1. Open **Today**. In **Goals and intentions**, write a made-up intention and add a daily goal called “Take a sketchbook”.
+2. Scroll to **Quick log**. With the default trackers, **Meal** and **Mood** should come first within that section. Log a made-up breakfast, a mood of 4 out of 5 and 250 mL or 0.25 L of water.
+3. Scroll to **Daily reflection**. Choose **Free writing** and write “I went for a short walk”. Switch to **Prompts**, answer one question and switch back. Your sentence should still be there. You can skip any question. Close and reopen the app offline. Check your intention, goal, all three logs and both writing views.
+4. Visit the next day and mark the goal complete. It should disappear from the following day. Return to today.
+5. Open **Menu → Weekly**. Check that water is counted once. Visit **Calendar** and verify that reading an empty day leaves it empty.
+6. Open **Menu → Monthly**. Find the water chart. Each week should show how many days you logged water. If you only logged water today, the average for that week should be 250 mL or 0.25 L.
+
+## Explore Insights offline
+
+Tap **Insights**. Choose a tracker and try **Last 7 days only**. The chart ends on the selected day or at the end of the selected review period, up to today. A dash means no log. A recorded zero counts.
+
+With the relevant trackers enabled, try **Compare sleep & energy** or **Compare exercise & mood**. Only dates with both logs count. Look for the matching dates and any exceptions. With fewer than three days in either group, the app explains why it needs more records. These comparisons cannot establish cause.
 
 ## Try sharing without connecting an account
 
@@ -34,13 +46,17 @@ Use only an account you control. Check plan limits and credit settings in ChatGP
 3. If the preview contains only test data, tap **Load ChatGPT models**, select a model and choose **Send to ChatGPT** once. This shares the preview with OpenAI and uses your account’s allowance.
 4. Reopen the saved reply and check its dates. Confirm **Share summary** gives you an editable copy. Cancel without sending.
 
+If ChatGPT restricts access, stop the test and tell the organiser whether it happened while loading models or sending. You can keep journaling offline. For a usage limit, choose **Manage usage** to check your allowance without sending another request.
+
+If your connection drops, retry from the preview. If asked to **Sign in again**, check the selected model after returning. Signing in leaves sending up to you. Retrying a long review starts again from the first part and may use more of your allowance.
+
 ## Check the whole journal
 
-Before withdrawing consent, add a made-up day more than 30 days ago and write a weekly reflection. From the journal, tap **Insights**. With a connected account, the date range should include the older day. Check the number of recorded days and reviews, then expand **Preview exact text**. Look for the older day, today’s writing and the weekly reflection. Check each part if there is more than one.
+Before withdrawing consent, add a made-up day more than 30 days ago and write a weekly reflection. From the journal, tap **Insights → AI summaries**. With a connected account, the date range should include the older day. Check the number of recorded days and reviews, then expand **Preview exact text**. Look for the older day, today’s writing and the weekly reflection. Check each part if there is more than one.
 
 **Send entire journal** shares the records through today with OpenAI, including private writing, goals, reviews and supported habit data. Structured contact names and meal descriptions stay out, but anything you type into your writing may be included. For a long journal the preview shows how many plan requests are needed to analyse and combine the parts. Only send if you are comfortable with all of them and every entry is made up. You can cancel to stop further requests. Cancellation cannot recall what has already been sent.
 
-Use **Insights → View latest summary** to read the saved result without sending another request. For more control, **Menu → AI summaries** opens the custom selection.
+Use **Insights → AI summaries → View latest summary** to read the saved result without sending another request. For more control, **Menu → AI summaries** opens the custom selection.
 
 ## Report a problem
 
@@ -54,8 +70,8 @@ Use **passed**, **failed** or **skipped** for each item below. Never include a j
 
 - App version, phone model and operating system
 - New installation or update with existing entries preserved
-- Offline writing, water log and restart
-- Goal carryover, calendar and weekly review
+- Daily order of goals and intentions, trackers, then reflection; Meal and Mood lead Quick log; intention, goal, both writing views and all three logs preserved after an offline restart
+- Goal carryover, calendar, weekly review and monthly logged-day counts
 - ChatGPT sign-in, visible account and model
 - Direct reply saved and reopened after restart
 - Older entry and weekly review visible in the whole-journal preview

@@ -101,35 +101,55 @@ final class JournalData {
         return items;
     }
 
+    static final class UnreadableEntry extends IllegalArgumentException {
+        UnreadableEntry(Period period, LocalDate date) {
+            super("Could not read the entry for " + period.title(date) + ".");
+        }
+    }
+
     JSONObject read(Period period, LocalDate date) {
         String key = period.key(date);
-        return parse(notes.getString("draft/" + key, notes.getString(key, "{}")));
+        try {
+            return parse(notes.getString("draft/" + key, notes.getString(key, "{}")));
+        } catch (IllegalArgumentException | ClassCastException unreadable) {
+            // Never substitute an empty entry or an older saved copy for a damaged draft.
+            throw new UnreadableEntry(period, date);
+        }
     }
 
     boolean hasDraft(Period period, LocalDate date) { return notes.contains("draft/" + period.key(date)); }
 
     boolean save(Period period, LocalDate date, JSONObject value) {
         String key = period.key(date);
+        String previous = notes.getString(key, null);
         String json = value.toString();
         notes.edit().putString("draft/" + key, json).commit();
-        return notes.edit().putString(key, json).remove("draft/" + key).commit();
+        if (notes.edit().putString(key, json).remove("draft/" + key).commit()) return true;
+
+        // A failed commit still changed the in-memory preferences. Restore the
+        // pending draft so a recreated activity retries instead of showing Saved.
+        notes.edit().putString(key, previous).putString("draft/" + key, json).commit();
+        return false;
     }
 
     boolean hasDailyEntry(LocalDate date) {
         if (!notes.contains(Period.DAY.key(date)) && !hasDraft(Period.DAY, date)) return false;
         try {
-            JSONObject day = read(Period.DAY, date);
-            java.util.Iterator<String> keys = day.keys();
-            while (keys.hasNext()) {
-                Object value = day.opt(keys.next());
-                if (value instanceof String && !((String) value).trim().isEmpty()) return true;
-                if (value instanceof JSONArray && ((JSONArray) value).length() > 0) return true;
-                if (value instanceof JSONObject && ((JSONObject) value).length() > 0) return true;
-            }
-            return false;
+            return hasContent(read(Period.DAY, date));
         } catch (IllegalArgumentException unreadable) {
             return true; // Keep an existing unreadable entry discoverable.
         }
+    }
+
+    static boolean hasContent(JSONObject day) {
+        java.util.Iterator<String> keys = day.keys();
+        while (keys.hasNext()) {
+            Object value = day.opt(keys.next());
+            if (value instanceof String && !((String) value).trim().isEmpty()) return true;
+            if (value instanceof JSONArray && ((JSONArray) value).length() > 0) return true;
+            if (value instanceof JSONObject && ((JSONObject) value).length() > 0) return true;
+        }
+        return false;
     }
 
     List<LocalDate> dates(Period period) {
@@ -235,6 +255,32 @@ final class JournalData {
         if (key.equals("Food")) return total;
         if (count == 0) return Double.NaN;
         return key.equals("Mood") || key.equals("Energy") ? total / count : total;
+    }
+
+    static final class ChartPoint {
+        final int days, logged, met;
+        final double total, amount;
+
+        ChartPoint(List<JSONObject> entries, String key, String kind, double target, boolean upper) {
+            days = entries.size();
+            double sum = 0;
+            int count = 0, hits = 0;
+            for (JSONObject entry : entries) {
+                double daily = value(entry, key, kind);
+                if (!Double.isFinite(daily)) continue;
+                sum += daily;
+                count++;
+                if (upper ? daily <= target + 1e-9 : daily >= target - 1e-9) hits++;
+            }
+            total = sum;
+            logged = count;
+            met = hits;
+            amount = logged == 0 ? Double.NaN : key.equals("Food") ? total : total / logged;
+        }
+
+        String coverage() {
+            return logged + " of " + days + (days == 1 ? " day logged" : " days logged");
+        }
     }
 
     static double socialResult(JSONObject entry) {

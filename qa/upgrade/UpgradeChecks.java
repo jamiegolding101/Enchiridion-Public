@@ -27,7 +27,7 @@ public final class UpgradeChecks extends Instrumentation {
             require(pkg.equals("au.equinoxsolstice.enchiridion.upgradeqa"), "upgrade sandbox only");
             require(c.checkSelfPermission("android.permission.INTERNET") == PackageManager.PERMISSION_DENIED, "offline only");
             int code = c.getPackageManager().getPackageInfo(pkg, 0).versionCode;
-            require(code == 12 || code == 13 || code == 14 || code == 15, "known versions");
+            require(code >= 12 && code <= 19, "known versions");
             JournalData data = new JournalData(c);
             SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
             LocalDate dec = LocalDate.of(2026,12,31), jan = dec.plusDays(1);
@@ -62,7 +62,7 @@ public final class UpgradeChecks extends Instrumentation {
             require(c.getSharedPreferences("chatgpt-accounts", Context.MODE_PRIVATE).getAll().isEmpty(), "no implicit account");
             String preview = AiSummarySource.create(data, jan, false, true, false).prompt;
             require(!preview.contains("December reflection") && !preview.contains("January draft"), "default preview excludes private writing");
-            if (code == 15) {
+            if (code >= 15) {
                 String history = AiSummarySource.create(data, jan, true, true, true).prompt;
                 require(history.contains("Synthetic December reflection") && history.contains("Synthetic unsaved January draft"),
                     "both years in the full selection");

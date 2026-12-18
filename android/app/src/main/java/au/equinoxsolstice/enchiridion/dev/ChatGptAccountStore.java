@@ -67,7 +67,7 @@ final class ChatGptAccountStore {
             return value.toString();
         } catch (Exception error) { throw unavailable(); }
     }
-    private JSONObject registration(String id) throws Failure {
+    JSONObject registration(String id) throws Failure {
         JSONArray values = registrations();
         for (int i = 0; i < values.length(); i++) {
             JSONObject value = values.optJSONObject(i);

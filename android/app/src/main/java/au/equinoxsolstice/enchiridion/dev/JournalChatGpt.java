@@ -3,8 +3,6 @@ package au.equinoxsolstice.enchiridion.dev;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import java.net.InetAddress;
-import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +25,6 @@ final class JournalChatGpt {
     final ChatGptAccountStore store;
     private final Supplier<ChatGptPlanClient> factory;
     private volatile ChatGptPlanClient running;
-    private volatile ServerSocket listener;
     private boolean foreground;
     private volatile int generation;
 
@@ -43,8 +40,6 @@ final class JournalChatGpt {
         ++generation;
         if (running != null) running.cancel();
         running = null;
-        if (listener != null) try { listener.close(); } catch (Exception ignored) {}
-        listener = null;
         notifyAll();
     }
     private boolean current(int version) {
@@ -72,12 +67,13 @@ final class JournalChatGpt {
                 deliver(version, () -> success.accept(result));
             } catch (Exception error) {
                 String code = error instanceof Failure ? ((Failure) error).code : "network";
-                deliver(version, () -> failure.accept(explain(code)));
+                deliver(version, () -> failure.accept(code));
             }
         });
     }
     static String explain(String code) {
         switch (code) {
+            case "plan_restricted": return "ChatGPT restricted plan access for this request. Check the selected account or ask the beta organiser about access. You can keep journaling offline.";
             case "usage_unavailable": return "Plan usage is unavailable. Check Settings → Usage in ChatGPT before trying again.";
             case "expired_attempt": return "Sign-in timed out. Please start again.";
             case "authorization_declined": return "Sign-in was declined. You can keep journaling offline.";
@@ -99,20 +95,14 @@ final class JournalChatGpt {
             String selected = registration == null ? store.pendingClient() : registration.getString("client");
             String id = registration == null ? "" : registration.getString("id");
             String hint = store.connected(id) ? store.load(id).idToken : "";
-            Attempt attempt;
-            Callback callback;
-            try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
-                synchronized (this) { requireCurrent(version); listener = server; }
-                server.setSoTimeout(1000);
-                attempt = new Attempt(store.hostId(), server.getLocalPort(), selected, System.currentTimeMillis());
-                Uri uri = Uri.parse(attempt.authorizationUrl(hint));
-                deliver(version, () -> {
-                    try { activity.startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); }
+            ChatGptPlanClient.Authorization auth = client.authorize(store.hostId(), selected, hint, activity.getPackageName(),
+                url -> deliver(version, () -> {
+                    try { activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); }
                     catch (Exception error) { cancel(); failure.accept("Open a browser on this phone to sign in."); }
-                });
-                callback = ChatGptBrowser.receive(server, attempt, () -> current(version), activity.getPackageName(), false);
-                if (registration == null) store.rememberClient(callback.clientId, revision);
-            } finally { synchronized (this) { if (generation == version) listener = null; } }
+                }), () -> current(version));
+            Attempt attempt = auth.attempt;
+            Callback callback = auth.callback;
+            if (registration == null) store.rememberClient(callback.clientId, revision);
             synchronized (this) {
                 while (!foreground && current(version) && System.currentTimeMillis() < attempt.expiresAt) wait(500);
                 requireCurrent(version);
@@ -131,7 +121,7 @@ final class JournalChatGpt {
                 REVOCATIONS.execute(() -> factory.get().revoke(account));
                 throw error;
             }
-        }, success, failure);
+        }, success, code -> failure.accept(explain(code)));
     }
 
     // Show the verified account address only while connected. Never copy it

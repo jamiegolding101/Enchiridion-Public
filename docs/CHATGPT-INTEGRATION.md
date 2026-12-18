@@ -1,6 +1,6 @@
 # ChatGPT integration — decisions and next steps
 
-Updated 13 December 2026. See the [device and simulator results](QA-2026-12-13.md) for the boundary between live testing and synthetic coverage.
+Updated 15 December 2026. See the [earlier device and simulator results](QA-2026-12-13.md), [iPhone and Android checks](QA-2026-12-14.md) and [Android access tests](QA-2026-12-15.md).
 
 ## Android and iOS 0.15 pilot
 
@@ -31,6 +31,22 @@ OpenAI now documents Sign in with ChatGPT and an optional, separate permission t
 
 Both native prototypes use the documented local-app registration flow. Enchiridion has no reviewed public OAuth client. A successful owner check does not settle eligibility for wider distribution. Confirm the supported route before inviting testers.
 
+### Android 0.19 release decision · 18 December 2026
+
+The owner confirmed this is a private Equinox and Solstice product beta. **Hold invitations for the direct ChatGPT pilot pending confirmation from OpenAI.** The [quickstart](https://developers.openai.com/siwc/quickstart) limits private access to selected clients. The [OpenAI Cookbook](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt) distinguishes personal projects running locally from selected private apps. Its example of sharing with friends uses an open-source desktop app. Free invitations and local storage alone do not establish eligibility.
+
+Android 0.19 uses the [local registration protocol](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). ChatGptPlanProtocol requests dynamic registration and direct plan permissions. ChatGptPlanClient listens on 127.0.0.1. The custom Android return link brings the app forward after the browser callback. It does not receive the OAuth code.
+
+1. Seek written confirmation of private app access, plan use and the permitted callback using the [draft below](#distribution-question-for-openai). The [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/) requests access. [Support](https://help.openai.com/en/articles/6614161-how-can-i-contact-support) can be asked for clarification. Neither submission grants approval. Contact requires owner permission.
+2. If OpenAI confirms dynamic registration for this beta, retain it. After permission to distribute, verify one external tester's own eligible Plus or Pro account on an independent installation. Check the account and models, preview synthetic text, send once and reopen the saved reply. Sign-in alone is insufficient.
+3. If a registered client is required, obtain access to OAuth apps and explicit plan permissions. Confirm the approved model and inference contract before coding. For the [direct Android route](https://developers.openai.com/siwc/native-mobile), register an exact HTTPS callback on a controlled domain. Configure Android App Links and [assetlinks.json](https://developer.android.com/training/app-links/configure-assetlinks) for au.equinoxsolstice.enchiridion.privatebeta and its installed signing certificate. Use Chrome Custom Tabs, PKCE, state and nonce. Keep the client secret-free and require fresh consent for the new registration. Preserve the journal, drafts and saved replies.
+4. For that registered client, [test within the registering Platform organisation, complete review and publish the OAuth client](https://developers.openai.com/siwc/request-client-id) with owner approval before outside sign-in. Sharing a ChatGPT workspace is insufficient. OAuth publication does not require making the journal repository public.
+5. If access is delayed, propose a separate offline pilot build with direct connection disabled. This requires owner agreement before distribution and leaves the direct AI milestone open. No paid fallback.
+
+Following the [usage guidelines](https://developers.openai.com/siwc/ui-ux-guidelines), the Android 0.18 kit and iPhone source offer **Manage usage** by the model picker. It opens [ChatGPT usage settings](https://chatgpt.com/settings/usage). Check the account in the browser before changing limits. The link sends no journal text or account identifier.
+
+Following [OpenAI’s recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery), Android 0.18 treats HTTP 403 on models or responses as a restriction. The preview stops offering retries. It preserves the connection and earlier summaries. A refusal alone does not establish whether the cause is the account, workspace, region or app permissions.
+
 The local flow opens a system browser and accepts the provider callback only at the loopback listener. The issued client, state, nonce, PKCE challenge, issuer, intended audience, signature and plan scopes are checked. A reviewed native client uses registered HTTPS links. Never embed an API key or OAuth secret. Direct prompts use `store: false` and `stream: true` with self-contained user input.
 
 Ordinary API billing remains separate from ChatGPT subscriptions. An API fallback therefore needs a funding decision and an explicit spending cap; it must not silently start charging when a user's ChatGPT allowance is exhausted.
@@ -49,7 +65,19 @@ Sources checked on 10 December 2026:
 
 **Unsent draft for the owner.** The [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/) asks for a work email, first and last name, company, website, capability and product description. The needed capability is sign-in with permission for AI requests on the user's ChatGPT plan. Confirm the organisation and web address before submitting anything. No app keys, personal journal text or tester identities are needed in this description.
 
-> Enchiridion is a native Android and iPhone journal for a small, free, invitation-only pilot. Daily writing and habit records stay on the phone. When a user explicitly chooses to send a review, the app submits the previewed journal records to OpenAI using that user's ChatGPT plan. Users can reopen a saved reflection and separately share an edited copy. We currently use local dynamic registration, browser sign-in and a loopback callback. Is this supported for private Android and TestFlight distribution, or do we need a reviewed public native client with verified HTTPS callbacks? We need to support testers outside our organisation.
+> **Can invited Android and iPhone testers use their own ChatGPT plans in Enchiridion?**
+>
+> Hello OpenAI Support,
+>
+> Equinox and Solstice Health and Wellness is developing Enchiridion, a private, closed-source wellbeing journal. We’re planning a free, invitation-only beta via a private Android APK and Apple TestFlight. Testers will be outside our OpenAI Platform organisation.
+>
+> The journal works offline. For an optional AI review, the user can inspect the exact text and must choose Send before the phone shares it directly with OpenAI.
+>
+> Could you confirm separately for Android and iPhone whether these testers can sign in with ChatGPT and use their own ChatGPT plans for these requests? We want to avoid separate API billing.
+>
+> Both apps use OAuth with PKCE, `dynamic_agent_client`, a loopback callback at `http://127.0.0.1:<port>/auth/callback` on a temporary port, and the `resource.invoke` and `chatgpt.tokens.use.direct` scopes. Is this setup permitted for this beta? If a different setup is required, how do we register a private native client, obtain any required review and configure the callback and model access?
+>
+> Thank you.
 
 The [public client process](https://developers.openai.com/siwc/request-client-id) restricts pre-publication tests to accounts in the registering OpenAI Platform organisation. This is separate from the local registration used by the owner. No reviewer approval, public client or external tester eligibility has been confirmed.
 

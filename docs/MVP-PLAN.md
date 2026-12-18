@@ -1,8 +1,10 @@
 # Enchiridion MVP — 1 January 2027
 
-Updated 13 December 2026. Dates use Australia/Sydney time.
+Updated 18 December 2026. Dates use Australia/Sydney time.
 
 ## Agreed outcome
+
+Follow the [product vision](PRODUCT-VISION.md). Prioritise daily writing and tracking, then honest whole-journal analysis with graphs. Prepare the Android pilot first while iPhone access is arranged. Keep the existing summary sharing flow available and defer additional practitioner work.
 
 Invited testers can install and use Enchiridion on Android and iPhone. Direct ChatGPT account connection is required; copying prompts into ChatGPT does not satisfy the AI requirement. Spend nothing on additional services before 25 December. Later spending also requires the owner's approval.
 
@@ -12,10 +14,10 @@ Completion means working tester installations on both platforms, including one s
 
 | Area | Evidence | Remaining work |
 | --- | --- | --- |
-| Android journal | Non-debuggable 0.15 installed in place on the A069 with a [tester guide](TESTER-GUIDE.md) and verified private kit | Verify an invited tester installation and direct request |
-| Android device tests | [305 earlier offline checks and UI actions](QA-2026-12-13.md), 0.12 to 0.15 synthetic migration, 96 history and preservation checks plus 56 update and sharing checks on 0.15 | Extended reminder delivery and invited-device checks |
+| Android journal | The owner approved the in-place A069 update from 0.19 to the [private 0.21 kit](QA-2026-12-18.md) with the agreed Daily layout. Installation time and APK checksum were verified. [Tester guide](TESTER-GUIDE.md) | Owner's visual acceptance, an invited tester installation and a direct request |
+| Android device tests | [0.21 focused checks](QA-2026-12-18.md) passed on the offline A069 sandbox, including the Daily order, restart and existing data. [0.18 upgrade and journal checks](QA-2026-12-17.md) cover the January draft, damaged entries, monthly charts, previews and sharing | Verify extended reminder delivery |
 | iPhone | [0.15 build and simulator checks](https://github.com/jamiegolding101/Enchiridion/actions/runs/49062324345) passed, including the two-tap shortcut and unsigned device build. [TestFlight preparation](IPHONE-BETA.md) is drafted | Verify signing, live browser sign-in, direct replies and invited installation |
-| Direct ChatGPT | Owner confirmed a live reply saved and reopened inside the Android journal on 0.14. The 0.15 whole-journal path passed offline Android checks | Verify the iPhone live flow, long-journal replies and eligibility for tester distribution |
+| Direct ChatGPT | Owner confirmed a live reply saved and reopened inside the Android journal on 0.14. The 0.18 whole-journal path passed offline Android checks | Verify the iPhone live flow, long-journal replies and eligibility for tester distribution |
 | Android account storage | Keystore vault and restart checks passed. The main journal uses the vault for sign-in, rotating refresh tokens and local sign-out | Check real reauthorization and revocation across restarts |
 | Web companion | Eight model/API tests and browser persistence checks pass on 11 December | Remains a companion; not accepted as a substitute for the mobile MVP |
 | Source hosting | Private repository with the owner's existing license preserved | Keep tested source and QA evidence current |
@@ -36,7 +38,7 @@ An unsigned simulator build does not install on testers' iPhones. Apple's suppor
 
 The [local-app route](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses dynamic registration, an installation identifier, PKCE, a nonce, state and a loopback callback. The [native mobile guide](https://developers.openai.com/siwc/native-mobile) describes a separate route using registered HTTPS links. The owner confirmed a live Android checker result and an integrated Android journal reply. Physical iPhone sign-in remains unverified. Distribution eligibility needs separate confirmation.
 
-If a reviewed client is required, external access and review become release dependencies. Use only the app's issued client ID and the signed-in user's ChatGPT plan.
+The [OpenAI quickstart](https://developers.openai.com/siwc/quickstart) describes limited private access. Confirm eligibility for external testers using the [draft question](CHATGPT-INTEGRATION.md#distribution-question-for-openai) before inviting them. If a reviewed client is required, external access and review become release dependencies. Use only the app's issued client ID and the signed-in user's ChatGPT plan.
 
 `auth/chatgpt-plan.mjs` is an executable protocol spike for the documented OSS route. It is not wired into the apps or web companion. It keeps returned credentials in caller-owned memory; it does not implement production credential storage, refresh, account switching or sign-out. Synthetic tests verify callback binding, PKCE, ID-token checks, plan permission, account model listings, supported request parameters, terminal streaming events, errors and cancellation. They do not prove mobile eligibility or a successful live sign-in.
 

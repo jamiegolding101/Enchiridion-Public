@@ -1,6 +1,7 @@
 package au.equinoxsolstice.enchiridion.dev;
 
 import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
+import au.equinoxsolstice.enchiridion.dev.OfflineInsights.ComparisonType;
 
 import android.app.*;
 import android.content.*;
@@ -10,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.text.*;
+import android.util.Pair;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
@@ -25,6 +27,7 @@ public final class JournalActivity extends Activity {
     private static final int INK = 0xff20352f, GREEN = 0xff19634f, MUTED = 0xff51675e;
     private static final int PAPER = 0xffb5cbbd, CARD = 0xffc9dbce, WASH = 0xffdfede4, EDGE = 0xff708e7e;
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("d MMM");
+    private static final String SAVE_PENDING = "Save failed. Keep this page open and tap here to retry.";
     private static final String AI_PROMPT_CLIP = "Enchiridion ChatGPT prompt";
     private static final int MAX_AI_REPLY_LENGTH = 24_000;
     private JournalData data;
@@ -40,6 +43,7 @@ public final class JournalActivity extends Activity {
     private LinearLayout fields;
     private TextView status;
     private boolean dirty, locked;
+    private Boolean promptsSelected;
     private boolean resumed;
     private JournalChatGpt chat;
     java.util.function.Supplier<ChatGptPlanClient> chatFactory = ChatGptPlanClient::new;
@@ -65,9 +69,10 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        // The browser link only brings this task forward. OAuth is validated
+        // Browser and launcher returns only bring this task forward. OAuth is validated
         // exclusively through the one-time loopback listener.
-        if (Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        if (Intent.ACTION_VIEW.equals(intent.getAction())
+            || (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER))) return;
         if (dirty && !save()) return;
         if (chat != null) chat.cancel();
         dismissDialogs();
@@ -169,18 +174,20 @@ public final class JournalActivity extends Activity {
     private void open(Period target, LocalDate anchor) {
         if (dirty && !save()) return;
         try { note = data.read(target, anchor); }
-        catch (IllegalArgumentException error) { message("This entry could not be read."); return; }
+        catch (UnreadableEntry error) { note = null; }
         period = target;
         date = anchor;
-        dirty = data.hasDraft(period, date);
+        promptsSelected = null;
+        dirty = note != null && data.hasDraft(period, date);
         draw();
         if (dirty) save();
-        if (period == Period.DAY && !data.settings.getBoolean("tourSeen", false)) tour(0);
+        if (note != null && period == Period.DAY && !data.settings.getBoolean("tourSeen", false)) tour(0);
     }
 
     private boolean save() {
+        if (note == null) return false;
         dirty = !data.save(period, date, note);
-        status.setText(dirty ? "Save failed · Tap to retry" : "Saved on this phone");
+        status.setText(dirty ? SAVE_PENDING : "Saved on this phone");
         return !dirty;
     }
 
@@ -340,7 +347,7 @@ public final class JournalActivity extends Activity {
         menu.setOnClickListener(view -> menu());
         header.addView(menu);
         tourAnchors[4] = menu;
-        tourAnchors[2] = menu;
+        tourAnchors[3] = menu;
         TextView dateTitle = label(fields, period.title(date), 30, false);
         dateTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
         dateTitle.setPadding(0, dp(10), 0, dp(2));
@@ -350,13 +357,13 @@ public final class JournalActivity extends Activity {
             label(fields, start.format(SHORT_DATE) + " – " + start.plusDays(6).format(SHORT_DATE), 15, false);
         }
         LinearLayout statusRow = row(fields);
-        status = label(statusRow, dirty ? "Save pending · Tap to retry" :
+        status = label(statusRow, note == null ? "Editing paused" : dirty ? SAVE_PENDING :
             data.notes.contains(period.key(date)) ? "Saved on this phone" : "Empty entry", 13, false);
         status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button insights = actionButton("✦  Insights");
         insights.setContentDescription("Insights");
         accent(insights);
-        insights.setOnClickListener(v -> { if (!dirty || save()) aiSummaries(null, true); });
+        insights.setOnClickListener(v -> { if (!dirty || save()) offlineInsights(); });
         statusRow.addView(insights);
         status.setTextColor(MUTED);
         status.setOnClickListener(view -> { if (dirty) save(); });
@@ -364,6 +371,12 @@ public final class JournalActivity extends Activity {
         button(nav, "Previous", () -> open(period, period.shift(date, -1)));
         button(nav, period == Period.DAY ? "Today" : "Current", () -> open(period, LocalDate.now()));
         button(nav, "Next", () -> open(period, period.shift(date, 1)));
+        if (note == null) {
+            LinearLayout warning = section("This entry could not be read");
+            label(warning, "The saved entry and any draft have been left untouched. You can still open another date.", 16, false);
+            button(warning, "Try reading again", () -> open(period, date));
+            return;
+        }
         switch (period) {
             case DAY: daily(); break;
             case WEEK: weekly(); break;
@@ -472,11 +485,26 @@ public final class JournalActivity extends Activity {
     }
 
     private void daily() {
+        dailyGoals();
+        quickLog();
+        dailyWriting();
+    }
+
+    private void dailyGoals() {
         LinearLayout plan = tourSection(0, "🎯 Goals and intentions");
         writing(plan, "intention", "What is my intention today?", 1);
         if (note.opt("goals") instanceof String) writing(plan, "goals", "Earlier goals for today", 2);
-        List<JSONObject> weekly = data.goals(Period.WEEK, date);
-        for (JSONObject task : data.goals(Period.DAY, date)) {
+        List<JSONObject> weekly, tasks;
+        try {
+            weekly = data.goals(Period.WEEK, date);
+            tasks = data.goals(Period.DAY, date);
+        } catch (UnreadableEntry error) {
+            label(plan, error.getMessage() + " Carried goals are unavailable.", 15, false);
+            for (JSONObject task : objects(array(note, "tasks"))) check(plan, task, "", "done");
+            if (note.has("step")) writing(plan, "step", "My small step towards this week’s goals", 2);
+            return;
+        }
+        for (JSONObject task : tasks) {
             CheckBox box = check(plan, task, linkedText(task, weekly), "done");
             JSONObject local = findGoal("tasks", task.optString("id"));
             if (local != null) {
@@ -493,10 +521,32 @@ public final class JournalActivity extends Activity {
             button(plan, "Open weekly goals", () -> open(Period.WEEK, date));
         }
         if (note.has("step")) writing(plan, "step", "My small step towards this week’s goals", 2);
+    }
 
-        quickLog();
-        writing(section("✍️ Free writing"), "body", "What’s on my mind?", 4);
-        guided(tourSection(3, "🪞 Guided reflection"), new String[][] {
+    private RadioButton writingChoice(RadioGroup group, String title) {
+        RadioButton choice = new RadioButton(this);
+        choice.setId(View.generateViewId());
+        choice.setText(title);
+        choice.setTextSize(15);
+        choice.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        choice.setGravity(Gravity.CENTER);
+        choice.setButtonDrawable(null);
+        choice.setMinHeight(dp(48));
+        choice.setPadding(dp(6), dp(6), dp(6), dp(6));
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        choice.setTextColor(new ColorStateList(states, new int[]{0xffffffff, GREEN}));
+        android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
+        background.addState(states[0], surface(GREEN, GREEN, 1, 13));
+        background.addState(states[1], focusSurface(WASH, EDGE, 13));
+        choice.setBackground(background);
+        RadioGroup.LayoutParams sizing = new RadioGroup.LayoutParams(0, -2, 1);
+        sizing.setMargins(dp(2), 0, dp(2), 0);
+        group.addView(choice, sizing);
+        return choice;
+    }
+
+    private void dailyWriting() {
+        String[][] questions = {
             {"feel", "How did the day go?"},
             {"thanks", "What was I grateful for today?"},
             {"happened", "What happened today?"},
@@ -510,7 +560,32 @@ public final class JournalActivity extends Activity {
             {"helped", "What helped me take these steps, and what got in the way?"},
             {"support", "What support, rest or boundary did I need?"},
             {"tomorrow", "What did today teach me about what would help tomorrow?"}
+        };
+        LinearLayout card = tourSection(2, "Daily reflection");
+        RadioGroup modes = new RadioGroup(this);
+        modes.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(modes, new LinearLayout.LayoutParams(-1, -2));
+        RadioButton free = writingChoice(modes, "Free writing");
+        RadioButton prompts = writingChoice(modes, "Prompts");
+        LinearLayout journal = column(), reminders = column();
+        card.addView(journal);
+        card.addView(reminders);
+        writing(journal, "body", "What’s on my mind?", 4);
+        label(reminders, "Optional reminders. Answer any that help.", 15, false)
+            .setPadding(0, dp(12), 0, dp(4));
+        guided(reminders, questions);
+
+        // Keep both editors alive. Changing the view must never save a blank day.
+        modes.setOnCheckedChangeListener((group, id) -> {
+            promptsSelected = id == prompts.getId();
+            journal.setVisibility(promptsSelected ? View.GONE : View.VISIBLE);
+            reminders.setVisibility(promptsSelected ? View.VISIBLE : View.GONE);
         });
+        if (promptsSelected == null) {
+            promptsSelected = note.optString("body").trim().isEmpty()
+                && Arrays.stream(questions).anyMatch(q -> !note.optString(q[0]).trim().isEmpty());
+        }
+        modes.check(promptsSelected ? prompts.getId() : free.getId());
     }
 
     private void guided(LinearLayout card, String[][] prompts) {
@@ -583,8 +658,7 @@ public final class JournalActivity extends Activity {
         return null;
     }
 
-    private void weekly() {
-        LinearLayout goals = section("This week’s goals");
+    private void weeklyGoals(LinearLayout goals) {
         List<JSONObject> active = data.goals(Period.WEEK, date);
         List<JSONObject> currentIntentions = data.intentions(date);
         button(goals, "Add a goal for this week",
@@ -592,8 +666,11 @@ public final class JournalActivity extends Activity {
         if (active.isEmpty()) label(goals, "Goals planned in the previous week also appear here.", 15, false);
         for (JSONObject goal : active) {
             String detail = linkedText(goal, currentIntentions);
-            int count = data.actionCount(goal.optString("id"), date);
-            String progress = count + (count == 1 ? " daily action completed" : " daily actions completed");
+            String progress;
+            try {
+                int count = data.actionCount(goal.optString("id"), date);
+                progress = count + (count == 1 ? " daily action completed" : " daily actions completed");
+            } catch (UnreadableEntry error) { progress = "Daily progress unavailable"; }
             CheckBox box = check(goals, goal, detail.isEmpty() ? progress : detail + " · " + progress, "done");
             JSONObject local = findGoal("currentGoals", goal.optString("id"));
             if (local != null) box.setOnLongClickListener(view -> {
@@ -601,9 +678,17 @@ public final class JournalActivity extends Activity {
                 return true;
             });
         }
+    }
+
+    private void weekly() {
+        LinearLayout goals = section("This week’s goals");
+        try { weeklyGoals(goals); }
+        catch (UnreadableEntry error) { label(goals, error.getMessage() + " Weekly goals are unavailable.", 15, false); }
         charts(Period.WEEK);
         LinearLayout review = section("🪞 Weekly reflection");
-        String plan = data.read(Period.WEEK, date.minusWeeks(1)).optString("plan");
+        String plan = "";
+        try { plan = data.read(Period.WEEK, date.minusWeeks(1)).optString("plan"); }
+        catch (UnreadableEntry error) { label(review, error.getMessage(), 15, false); }
         if (!plan.isEmpty()) {
             label(review, "Last week’s improvement plan", 15, true);
             label(review, plan, 16, false);
@@ -616,7 +701,9 @@ public final class JournalActivity extends Activity {
         writing(review, "body", "Reflection on the past week", 4);
         LinearLayout next = section("Goals for next week");
         LocalDate nextWeek = Period.WEEK.shift(date, 1);
-        List<JSONObject> intentions = data.intentions(nextWeek);
+        List<JSONObject> intentions;
+        try { intentions = data.intentions(nextWeek); }
+        catch (UnreadableEntry error) { label(next, error.getMessage(), 15, false); return; }
         for (JSONObject goal : objects(array(note, "goals"))) {
             String description = linkedText(goal, intentions);
             button(next, goal.optString("text") + (description.isEmpty() ? "" : "\n" + description),
@@ -649,7 +736,9 @@ public final class JournalActivity extends Activity {
         button(goals, "Add monthly goal",
             () -> goalEditor("monthlyGoals", "Monthly goal", "monthly intention", intentions, null));
 
-        monthlyWeeklyGoals();
+        LinearLayout achievements = section("Weekly goal achievements");
+        try { monthlyWeeklyGoals(achievements); }
+        catch (UnreadableEntry error) { label(achievements, error.getMessage() + " Achievements are unavailable.", 15, false); }
         LinearLayout links = section("Weekly reviews");
         for (LocalDate week = Period.WEEK.start(Period.MONTH.start(date));
              week.isBefore(Period.MONTH.shift(date, 1)); week = week.plusWeeks(1)) {
@@ -664,8 +753,7 @@ public final class JournalActivity extends Activity {
         writing(review, "body", "Reflection on the month", 4);
     }
 
-    private void monthlyWeeklyGoals() {
-        LinearLayout card = section("Weekly goal achievements");
+    private void monthlyWeeklyGoals(LinearLayout card) {
         Map<String, JSONObject> goals = new LinkedHashMap<>();
         Set<String> completedInWeek = new HashSet<>();
         LocalDate first = Period.MONTH.start(date);
@@ -738,7 +826,9 @@ public final class JournalActivity extends Activity {
 
     private void reviewLink(LinearLayout card, Period period, LocalDate anchor, String... keys) {
         button(card, period.title(anchor), () -> open(period, anchor));
-        JSONObject review = data.read(period, anchor);
+        JSONObject review;
+        try { review = data.read(period, anchor); }
+        catch (UnreadableEntry error) { label(card, error.getMessage(), 14, false); return; }
         for (String key : keys) {
             String excerpt = review.optString(key).trim();
             if (excerpt.isEmpty()) continue;
@@ -778,32 +868,36 @@ public final class JournalActivity extends Activity {
         LinearLayout card = tourSection(1, "🌿 Quick log");
         List<String> enabled = trackers(false);
         if (enabled.isEmpty()) button(card, "Choose trackers", this::trackerMenu);
+        // Keep the morning actions first without reordering the review charts.
+        List<Pair<String, String>> tiles = new ArrayList<>();
+        boolean meals = enabled.remove("Food");
+        if (meals) tiles.add(Pair.create("Food", "Meal"));
+        if (enabled.remove("Mood")) tiles.add(Pair.create("Mood", "Mood"));
+        if (meals) tiles.add(Pair.create("Food", "Snack"));
+        for (String key : enabled) tiles.add(Pair.create(key, trackerName(key)));
         int columns = getResources().getConfiguration().fontScale >= 1.5f
             || getResources().getConfiguration().screenWidthDp < 320 ? 1 : 2;
         LinearLayout line = null;
         int index = 0;
-        for (String key : enabled) {
-            boolean food = key.equals("Food");
-            String[] names = food ? new String[]{"Meal", "Snack"} : new String[]{trackerName(key)};
-            for (String name : names) {
-                if (index % columns == 0) line = row(card);
-                Runnable log = key.equals("Socialising") ? this::socialEditor
-                    : () -> record(key, -1, food ? name : "");
-                Button tile = button(line, name, log);
-                tile.getLayoutParams().height = LinearLayout.LayoutParams.MATCH_PARENT;
-                tile.setMinHeight(dp(52));
-                tile.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                tile.setPadding(dp(14), dp(9), dp(12), dp(9));
-                String tally = trackerTally(key, name);
-                if (!tally.isEmpty()) {
-                    SpannableString caption = new SpannableString(name + "\n" + tally);
-                    caption.setSpan(new android.text.style.RelativeSizeSpan(.86f), name.length() + 1,
-                        caption.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    tile.setText(caption);
-                }
-                tile.setContentDescription("Log " + name + (tally.isEmpty() ? "" : ", " + tally));
-                index++;
+        for (Pair<String, String> item : tiles) {
+            String key = item.first, name = item.second;
+            if (index % columns == 0) line = row(card);
+            Runnable log = key.equals("Socialising") ? this::socialEditor
+                : () -> record(key, -1, key.equals("Food") ? name : "");
+            Button tile = button(line, name, log);
+            tile.getLayoutParams().height = LinearLayout.LayoutParams.MATCH_PARENT;
+            tile.setMinHeight(dp(52));
+            tile.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            tile.setPadding(dp(14), dp(9), dp(12), dp(9));
+            String tally = trackerTally(key, name);
+            if (!tally.isEmpty()) {
+                SpannableString caption = new SpannableString(name + "\n" + tally);
+                caption.setSpan(new android.text.style.RelativeSizeSpan(.86f), name.length() + 1,
+                    caption.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                tile.setText(caption);
             }
+            tile.setContentDescription("Log " + name + (tally.isEmpty() ? "" : ", " + tally));
+            index++;
         }
         if (columns == 2 && index % 2 == 1) line.addView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1));
         loggedEntries(card);
@@ -975,7 +1069,7 @@ public final class JournalActivity extends Activity {
         LinearLayout legend = section(review == Period.WEEK ? "Compare days" : "Compare weeks");
         label(legend, "✓ Target met   ○ Target missed   — No log", 15, false);
         if (review == Period.MONTH) {
-            label(legend, "Bars show daily averages, meal and snack totals, or the share of logged days with social contact.", 14, false);
+            label(legend, "Averages use logged days only. Meals and snacks show totals. Both count days with any food log. Social contact shows the share of Yes answers.", 14, false);
         }
 
         List<LocalDate> dates = new ArrayList<>();
@@ -986,7 +1080,11 @@ public final class JournalActivity extends Activity {
                 dates.add(day);
                 groups.add(new ArrayList<>());
             }
-            groups.get(groups.size() - 1).add(data.read(Period.DAY, day));
+            try { groups.get(groups.size() - 1).add(data.read(Period.DAY, day)); }
+            catch (UnreadableEntry error) {
+                label(legend, error.getMessage() + " Charts are unavailable for this period.", 15, true);
+                return;
+            }
         }
         for (String key : keys) {
             LinearLayout chart = section(trackerName(key));
@@ -1007,29 +1105,20 @@ public final class JournalActivity extends Activity {
         boolean hasTarget = Double.isFinite(target), upper = atMost(key);
         if (hasTarget) label(chart, "Daily target " + (upper ? "≤ " : "≥ ") + format(displayValue(key, target)) + unit, 13, false);
         double max = Math.max(scale(key), hasTarget ? target : 0);
-        double[] values = new double[groups.size()];
-        String[] outcomes = new String[groups.size()];
-        for (int index = 0; index < groups.size(); index++) {
-            double total = 0;
-            int logged = 0, met = 0;
-            for (JSONObject entry : groups.get(index)) {
-                double amount = JournalData.value(entry, key, kind);
-                if (!Double.isFinite(amount)) continue;
-                total += amount;
-                logged++;
-                if (upper ? amount <= target + 1e-9 : amount >= target - 1e-9) met++;
-            }
-            values[index] = logged == 0 ? Double.NaN : food ? total : total / logged;
-            if (Double.isFinite(values[index])) max = Math.max(max, values[index]);
-            outcomes[index] = logged == 0 || !hasTarget ? "" : review == Period.WEEK
-                ? (met == logged ? "  ✓" : "  ○") : " · " + met + "/" + logged + " met";
+        List<ChartPoint> points = new ArrayList<>();
+        for (List<JSONObject> group : groups) {
+            ChartPoint point = new ChartPoint(group, key, kind, target, upper);
+            points.add(point);
+            if (Double.isFinite(point.amount)) max = Math.max(max, point.amount);
         }
         List<String> captions = captions(review, dates);
         int columnWidth = chartLabelWidth(captions);
         for (int index = 0; index < dates.size(); index++) {
-            double value = values[index];
-            String detail = Double.isNaN(value) ? "—" : format(displayValue(key, value)) + unit + outcomes[index];
-            chartRow(chart, captions.get(index), columnWidth, detail, value / Math.max(max, Double.MIN_NORMAL));
+            ChartPoint point = points.get(index);
+            String detail = point.logged == 0 ? "—" : format(displayValue(key, point.amount)) + unit;
+            if (review == Period.WEEK && point.logged > 0 && hasTarget) detail += point.met == 1 ? "  ✓" : "  ○";
+            chartRow(chart, captions.get(index), columnWidth, detail, point.amount / Math.max(max, Double.MIN_NORMAL));
+            if (review == Period.MONTH) chartCoverage(chart, point, hasTarget);
         }
     }
 
@@ -1071,20 +1160,23 @@ public final class JournalActivity extends Activity {
         text.setContentDescription(detail.replace("✓", "target met").replace("○", "target missed").replace("—", "No log"));
     }
 
+    private void chartCoverage(LinearLayout chart, ChartPoint point, boolean hasTarget) {
+        String text = point.coverage();
+        if (hasTarget && point.logged > 0) text += " · " + point.met + "/" + point.logged + " met target";
+        TextView caption = label(chart, text, 13, false);
+        caption.setTextColor(MUTED);
+        caption.setPadding(0, 0, 0, dp(6));
+    }
+
     private void socialChart(LinearLayout chart, Period review, List<LocalDate> dates, List<List<JSONObject>> groups) {
         List<String> captions = captions(review, dates);
         int width = chartLabelWidth(captions);
         for (int index = 0; index < dates.size(); index++) {
-            int yes = 0, logged = 0;
-            for (JSONObject day : groups.get(index)) {
-                double answer = socialResult(day);
-                if (Double.isNaN(answer)) continue;
-                logged++;
-                if (answer == 1) yes++;
-            }
-            String detail = logged == 0 ? "—" : review == Period.WEEK ? (yes == 1 ? "Yes" : "No")
-                : yes + "/" + logged + " days";
-            chartRow(chart, captions.get(index), width, detail, logged == 0 ? Double.NaN : (double) yes / logged);
+            ChartPoint point = new ChartPoint(groups.get(index), "Socialising", "", Double.NaN, false);
+            String detail = point.logged == 0 ? "—" : review == Period.WEEK ? (point.total == 1 ? "Yes" : "No")
+                : (int) point.total + "/" + point.logged + " yes";
+            chartRow(chart, captions.get(index), width, detail, point.amount);
+            if (review == Period.MONTH) chartCoverage(chart, point, false);
         }
         Map<String, Integer> recurring = socialContacts(groups);
         if (!recurring.isEmpty()) {
@@ -1145,6 +1237,202 @@ public final class JournalActivity extends Activity {
         button.setTextColor(0xffffffff);
         button.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
             surface(GREEN, GREEN, 1, 16), null));
+    }
+
+    private static final java.util.concurrent.Executor INSIGHT_WORK = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private void offlineInsights() {
+        LocalDate last = period.shift(date, 1).minusDays(1);
+        LocalDate end = last.isAfter(LocalDate.now()) ? LocalDate.now() : last;
+        LinearLayout content = form();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Insights").setView(scroll)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("AI summaries", (d, which) -> aiSummaries(null, true)).create();
+        label(content, "Reading daily entries on this phone…", 15, false);
+        showDialog(dialog);
+        JournalData journal = data;
+        INSIGHT_WORK.execute(() -> {
+            try {
+                List<String> keys = trackers(false);
+                if (keys.remove("Mood")) keys.add(0, "Mood");
+                OfflineInsights overview = new OfflineInsights(journal, end, keys);
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing() && dialogs.contains(dialog))
+                        showInsights(content, overview);
+                });
+            } catch (IllegalArgumentException | ClassCastException | java.time.DateTimeException error) {
+                runOnUiThread(() -> {
+                    content.removeAllViews();
+                    label(content, (error instanceof UnreadableEntry ? error.getMessage() : "Couldn’t read your journal.")
+                        + " Insights are unavailable to avoid showing an incomplete picture.", 15, true);
+                });
+            }
+        });
+    }
+
+    private void showInsights(LinearLayout content, OfflineInsights overview) {
+        DateTimeFormatter fullDate = DateTimeFormatter.ofPattern("d MMM uuuu");
+        content.removeAllViews();
+        label(content, "On this phone  ·  No data shared", 14, true).setTextColor(GREEN);
+        if (overview.days.isEmpty()) {
+            label(content, "No daily entries through " + overview.end.format(fullDate), 19, true);
+            label(content, "Try logging a meal or your mood in Quick log. You can also start with a few lines of writing.", 16, false);
+            return;
+        }
+        List<String> keys = new ArrayList<>(overview.series.keySet());
+        String[] names = keys.stream().map(k -> k.equals("Food") ? "Meals & snacks" : trackerName(k)).toArray(String[]::new);
+        Spinner metric = picker(content, "Insight tracker", names);
+        metric.setVisibility(keys.isEmpty() ? View.GONE : View.VISIBLE);
+        CheckBox recent = checkbox(content, "Last 7 days only", false);
+        recent.setMinHeight(dp(48));
+        for (ComparisonType type : ComparisonType.values()) {
+            if (data.settings.getBoolean("enabled/" + type.durationKey, true)
+                && data.settings.getBoolean("enabled/" + type.ratingKey, true)) {
+                String title = type == ComparisonType.EXERCISE ? "Compare exercise & mood" : "Compare sleep & energy";
+                button(content, title, () -> showComparison(overview,
+                    recent.isChecked() ? overview.end.minusDays(6) : overview.days.first(), type));
+            }
+        }
+        LinearLayout report = column();
+        content.addView(report);
+        Runnable render = () -> {
+            report.removeAllViews();
+            LocalDate start = recent.isChecked() ? overview.end.minusDays(6) : overview.days.first();
+            int count = overview.days.tailSet(start, true).size();
+            LinearLayout header = column();
+            header.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 18));
+            header.setPadding(dp(14), dp(12), dp(14), dp(12));
+            report.addView(header);
+            label(header, start.format(fullDate) + " – " + overview.end.format(fullDate), 14, true).setTextColor(GREEN);
+            label(header, count + (count == 1 ? " daily entry" : " daily entries"), 21, true);
+            if (keys.isEmpty()) {
+                label(header, "Your writing counts here. Log a tracker in Quick log to see a chart.", 15, false);
+                return;
+            }
+            String key = keys.get(Math.max(0, metric.getSelectedItemPosition()));
+            NavigableMap<LocalDate, Double> values = overview.series.get(key).tailMap(start, true);
+            OfflineInsights.Span range = new OfflineInsights.Span(start, overview.end, values);
+            label(header, range.logged + " of " + range.days + (range.days == 1 ? " day logged" : " days logged"), 15, false);
+            if (values.isEmpty()) {
+                label(header, "No logs in this period. Switch to your full history to see earlier records.", 15, false);
+                return;
+            }
+            String mean = insightValue(key, range.average);
+            label(header, key.equals("Socialising") ? "Yes on " + mean + " of check-ins" : "Daily average  ·  " + mean, 17, true);
+            Map.Entry<LocalDate, Double> low = Collections.min(values.entrySet(), Map.Entry.comparingByValue());
+            Map.Entry<LocalDate, Double> high = Collections.max(values.entrySet(), Map.Entry.comparingByValue());
+            String observation;
+            if (range.logged == 1) observation = "Only " + low.getKey().format(fullDate) + " has a log. Too early to compare days.";
+            else if (low.getValue().equals(high.getValue())) observation = "Every logged day had the same value.";
+            else observation = "Daily values ranged from " + insightValue(key, low.getValue()) + " on " + low.getKey().format(fullDate)
+                + " to " + insightValue(key, high.getValue()) + " on " + high.getKey().format(fullDate) + ".";
+            label(report, observation, 15, false).setPadding(0, dp(12), 0, dp(8));
+            boolean grouped = range.days > 7;
+            label(report, grouped ? "Averages by period" : "Daily values", 16, true);
+            label(report, "— No log. Missing days are excluded.", 14, false).setTextColor(MUTED);
+            double max = Math.max(scale(key), high.getValue());
+            if (key.equals("Socialising")) max = 1;
+            List<OfflineInsights.Span> bars = range.bars(values);
+            DateTimeFormatter stamp = SHORT_DATE;
+            int width = chartLabelWidth(bars.stream().map(b -> b.start.format(stamp)).collect(java.util.stream.Collectors.toList()));
+            for (OfflineInsights.Span bar : bars) {
+                if (grouped) label(report, bar.start.format(fullDate) + " – " + bar.end.format(fullDate)
+                    + "  ·  " + bar.logged + "/" + bar.days + " days", 13, false).setPadding(0, dp(8), 0, 0);
+                chartRow(report, grouped ? "" : bar.start.format(stamp), grouped ? 0 : width,
+                    bar.logged == 0 ? "—" : insightValue(key, bar.average), bar.average / Math.max(max, 1e-9));
+            }
+        };
+        metric.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { render.run(); }
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        recent.setOnCheckedChangeListener((view, checked) -> render.run());
+        render.run();
+    }
+
+    private void showComparison(OfflineInsights overview, LocalDate start, ComparisonType type) {
+        OfflineInsights.Comparison comparison = new OfflineInsights.Comparison(overview, start, type);
+        boolean exercise = type == ComparisonType.EXERCISE;
+        String duration = type.durationKey.toLowerCase(Locale.ROOT);
+        String rating = type.ratingKey.toLowerCase(Locale.ROOT);
+        String scaleText = format(scale(type.ratingKey));
+        DateTimeFormatter stamp = DateTimeFormatter.ofPattern("d MMM uuuu");
+        LinearLayout content = form();
+        label(content, start.format(stamp) + " – " + overview.end.format(stamp), 15, true).setTextColor(GREEN);
+        int n = comparison.pairs.size();
+        label(content, n + (n == 1 ? " day with both logs" : " days with both logs"), 21, true);
+        label(content, comparison.durationOnly + " " + duration + " only  ·  " + comparison.ratingOnly + " " + rating + " only", 14, false);
+        label(content, exercise
+            ? "Only matching dates count. Exercise minutes are added up and mood ratings are averaged out of 5. A recorded zero counts. A missing log is unknown."
+            : "Only matching dates count. Sleep is total hours logged that day. Energy is the day’s average out of 10.", 14, false)
+            .setPadding(0, dp(6), 0, dp(12));
+
+        LinearLayout summary = column();
+        summary.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 18));
+        summary.setPadding(dp(14), dp(12), dp(14), dp(12));
+        content.addView(summary);
+        if (!comparison.enough) {
+            label(summary, "Too little to compare yet", 18, true);
+            label(summary, n < 6 ? "Log " + duration + " and " + rating + " on the same date. A comparison needs at least six such days."
+                : type.durationKey + " durations are too similar or unevenly distributed to form two groups of at least three days each.", 15, false);
+        } else {
+            String finding = !comparison.separated ? type.durationKey + " durations are too close to compare"
+                : comparison.direction == 0 ? "No clear difference in " + rating
+                : (comparison.direction > 0 ? "Higher" : "Lower") + " median " + rating
+                    + (exercise ? " on days with more exercise" : " on longer sleep days");
+            label(summary, finding, 17, true);
+            comparisonGroup(summary, type, exercise ? "Less exercise" : "Shorter", comparison.shorter, comparison.shortRating);
+            comparisonGroup(summary, type, exercise ? "More exercise" : "Longer", comparison.longer, comparison.longRating);
+            label(summary, "Bars show median " + rating + " out of " + scaleText + ". This comparison can’t tell you what caused a difference.", 14, false);
+            if (comparison.hasException()) {
+                label(content, comparison.direction == 0 ? "Two days to compare" : "An exception", 17, true)
+                    .setPadding(0, dp(14), 0, dp(4));
+                label(content, readingText(comparison.shortExample, stamp, type), 14, false);
+                label(content, readingText(comparison.longExample, stamp, type), 14, false);
+            }
+        }
+        if (n > 0) {
+            label(content, "Matching dates", 17, true).setPadding(0, dp(14), 0, dp(4));
+            LinearLayout records = column();
+            content.addView(records);
+            Button more = button(content, "Show earlier dates", () -> {});
+            Runnable page = () -> {
+                int first = n - 1 - records.getChildCount();
+                for (int i = first; i >= 0 && i > first - 7; i--)
+                    label(records, readingText(comparison.pairs.get(i), stamp, type), 14, false).setPadding(0, dp(4), 0, dp(4));
+                if (records.getChildCount() == n) more.setVisibility(View.GONE);
+            };
+            more.setOnClickListener(v -> page.run());
+            page.run();
+        }
+        label(content, "How this works", 16, true).setPadding(0, dp(14), 0, dp(4));
+        label(content, "Days are split as evenly as possible by " + (exercise ? "exercise minutes" : "hours slept") + ". Equal durations stay together. The median is the middle value, or the average of the two middle values. "
+            + "This view calls out a difference only with at least three days per group and medians at least "
+            + format(type.durationGap * (exercise ? 1 : 60)) + " minutes and " + format(type.ratingGap) + " " + rating + " point apart. "
+            + "These are rough guides. A few days can change the result.", 14, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        showDialog(new AlertDialog.Builder(this).setTitle(exercise ? "Exercise & mood" : "Sleep & energy").setView(scroll).setNegativeButton("Close", null).create());
+    }
+
+    private void comparisonGroup(LinearLayout parent, ComparisonType type, String title, List<OfflineInsights.Reading> group, double rating) {
+        double low = group.get(0).duration, high = group.get(group.size()-1).duration;
+        label(parent, title + "  ·  " + format(low) + (low == high ? "" : "–" + format(high)) + (type == ComparisonType.EXERCISE ? " min" : " h") + "  ·  "
+            + group.size() + " days", 14, true).setPadding(0, dp(10), 0, 0);
+        chartRow(parent, "", 0, insightValue(type.ratingKey, rating), rating / scale(type.ratingKey));
+    }
+
+    private String readingText(OfflineInsights.Reading reading, DateTimeFormatter stamp, ComparisonType type) {
+        return reading.day.format(stamp) + "  ·  " + insightValue(type.durationKey, reading.duration)
+            + "  ·  " + insightValue(type.ratingKey, reading.rating);
+    }
+
+    private String insightValue(String key, double value) {
+        if (key.equals("Socialising")) return format(value * 100) + "%";
+        String amount = format(displayValue(key, value));
+        return key.equals("Food") ? amount : amount + " " + unit(key);
     }
 
     private void aiSummaries() {
@@ -1221,21 +1509,10 @@ public final class JournalActivity extends Activity {
         return date + " · " + summary.optString("model") + "\n" + summary.optString("start") + " to " + summary.optString("end");
     }
 
-    private String accountName(String id) {
-        try {
-            JSONArray list = chat.store.registrations();
-            for (int i = 0; i < list.length(); i++) {
-                JSONObject item = list.getJSONObject(i);
-                if (id.equals(item.getString("id"))) return chat.displayName(item);
-            }
-        } catch (Exception ignored) {}
-        return "";
-    }
-
     private void accountControls(LinearLayout content, AlertDialog overview) throws Exception {
         String selected = chat.store.activeId();
         JSONArray values = chat.store.registrations();
-        label(content, selected.isEmpty() ? "ChatGPT is disconnected" : "Connected · " + accountName(selected), 16, true);
+        label(content, selected.isEmpty() ? "ChatGPT is disconnected" : "Connected · " + chat.displayName(chat.store.registration(selected)), 16, true);
         if (values.length() == 0) {
             button(content, "Connect ChatGPT", () -> connectChat(overview, null));
         } else {
@@ -1280,6 +1557,13 @@ public final class JournalActivity extends Activity {
     }
 
     private void connectChat(AlertDialog overview, JSONObject registration) {
+        promptChatConnection(registration, () -> {
+            overview.dismiss();
+            aiSummaries(null, true);
+        });
+    }
+
+    private void promptChatConnection(JSONObject registration, Runnable connected) {
         if (!aiSettings().getBoolean("enabled", false)) return;
         AlertDialog prompt = new AlertDialog.Builder(this).setTitle("Connect ChatGPT")
             .setMessage("Sign in through your browser and allow plan usage. Enchiridion keeps the connection encrypted on this phone. Signing in sends no journal entries. You’ll choose a model and review the text before sending. Check Settings → Usage in ChatGPT for your limits and any credit purchases.")
@@ -1292,8 +1576,7 @@ public final class JournalActivity extends Activity {
             prompt.setMessage("Finish signing in through your browser, then return here. Your journal stays on this phone.");
             chat.connect(registration, ignored -> {
                 prompt.dismiss();
-                overview.dismiss();
-                aiSummaries(null, true);
+                connected.run();
             }, error -> {
                 prompt.setMessage(error);
                 v.setEnabled(true);
@@ -1303,37 +1586,90 @@ public final class JournalActivity extends Activity {
 
     private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview, boolean quick) {
         String id = chat.store.activeId();
-        String account = accountName(id);
-        if (account.isEmpty()) return;
-        label(content, account, 17, true).setPadding(0, dp(16), 0, dp(4));
+        JSONObject registration;
+        try { registration = chat.store.registration(id); }
+        catch (ChatGptPlanProtocol.Failure error) {
+            label(content, JournalChatGpt.explain(error.code), 15, false);
+            return;
+        }
+        label(content, chat.displayName(registration), 17, true).setPadding(0, dp(16), 0, dp(4));
         TextView notice = label(content, "Choose a model from your ChatGPT account. Loading models sends no journal data.", 15, false);
+        TextView retryNote = label(content, "Sending again restarts the review from the first part and may use more of your plan.", 14, false);
+        retryNote.setVisibility(View.GONE);
         Button load = button(content, "Load ChatGPT models", () -> {});
+        Button reconnect = button(content, "Sign in again", () -> {});
+        reconnect.setVisibility(View.GONE);
         Spinner picker = new Spinner(this);
         picker.setContentDescription("ChatGPT model");
         picker.setMinimumHeight(dp(52));
         content.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         Button send = button(content, quick ? "Send entire journal" : "Send to ChatGPT", () -> {});
+        Button usage = button(content, "Manage usage", this::manageChatGptUsage);
         Button cancel = button(content, "Cancel request", () -> { chat.cancel(); dialog.dismiss(); });
+        android.graphics.drawable.Drawable defaultSend = send.getBackground();
+        Consumer<String> showFailure = code -> {
+            cancel.setVisibility(View.GONE);
+            usage.setEnabled(true);
+            boolean expired = "sign_in_required".equals(code) || "plan_permission_required".equals(code);
+            boolean sending = send.getVisibility() == View.VISIBLE;
+            notice.setText(JournalChatGpt.explain(code)
+                + (expired ? " Your preview will stay here. You’ll choose when to send." : ""));
+            boolean restarting = picker.getTag() != null && preview.requests.count > 1 && !"plan_restricted".equals(code);
+            retryNote.setVisibility(restarting ? View.VISIBLE : View.GONE);
+            reconnect.setVisibility(expired ? View.VISIBLE : View.GONE);
+            boolean retry = !expired && !"plan_restricted".equals(code);
+            if (expired) {
+                load.setVisibility(View.GONE);
+                picker.setVisibility(View.GONE);
+                send.setVisibility(View.GONE);
+                send.setOnClickListener(null);
+            }
+            if (!sending && retry) load.setText("Retry loading models");
+            load.setEnabled(retry);
+            send.setEnabled(retry);
+            picker.setEnabled(retry);
+            if ("usage_unavailable".equals(code)) {
+                accent(usage);
+                send.setBackground(defaultSend);
+                send.setTextColor(GREEN);
+            }
+        };
         accent(send);
         picker.setVisibility(View.GONE); send.setVisibility(View.GONE); cancel.setVisibility(View.GONE);
-        load.setOnClickListener(v -> {
-            if (!resumed || locked) return;
+        Runnable loadModels = () -> {
+            if (!dialog.isShowing() || !id.equals(chat.store.activeId()) || !aiSettings().getBoolean("enabled", false)) return;
+            reconnect.setVisibility(View.GONE);
+            load.setVisibility(View.VISIBLE);
+            load.setText("Load ChatGPT models");
+            if (!resumed || locked) {
+                load.setEnabled(true);
+                notice.setText("Load models to continue. This won’t send any journal data.");
+                return;
+            }
             load.setEnabled(false);
+            usage.setEnabled(false);
             cancel.setVisibility(View.VISIBLE);
             notice.setText("Loading models…");
             chat.models(id, choices -> {
                 if (!dialog.isShowing()) return;
                 load.setVisibility(View.GONE);
+                usage.setEnabled(true);
                 cancel.setVisibility(View.GONE);
                 picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices.names));
-                int last = choices.slugs.indexOf(aiSettings().getString("model/" + id, ""));
-                if (last >= 0) picker.setSelection(last);
+                String selected = (String) picker.getTag();
+                int last = choices.slugs.indexOf(selected == null ? aiSettings().getString("model/" + id, "") : selected);
+                picker.setSelection(Math.max(0, last));
+                picker.setEnabled(true); send.setEnabled(true);
                 picker.setVisibility(View.VISIBLE); send.setVisibility(View.VISIBLE);
-                notice.setText("Uses your ChatGPT plan and saves one reply here. Credit settings apply.");
+                notice.setText((selected != null && last < 0 ? "Your previous model is unavailable. Check the selected model. " : "")
+                    + "Using ChatGPT plan. Credit settings apply. One reply will be saved here.");
                 send.setOnClickListener(action -> {
                     int index = picker.getSelectedItemPosition();
                     if (!resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
+                    picker.setTag(choices.slugs.get(index));
+                    retryNote.setVisibility(View.GONE);
                     send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
+                    usage.setEnabled(false);
                     notice.setText("Waiting for ChatGPT…");
                     chat.generate(choices, index, preview, number -> {
                         if (preview.requests.count > 1) notice.setText("Reviewing journal · Request " + number + " of " + preview.requests.count);
@@ -1357,15 +1693,14 @@ public final class JournalActivity extends Activity {
                         } catch (RuntimeException error) {
                             notice.setText("Couldn’t confirm saving. Your reply is shown below. Keep this screen open to read it.\n\n" + reply);
                         }
-                    }, error -> {
-                        notice.setText(error); send.setEnabled(true); picker.setEnabled(true); cancel.setVisibility(View.GONE);
-                    });
+                    }, showFailure);
                 });
-            }, error -> {
-                notice.setText(error); load.setEnabled(true); cancel.setVisibility(View.GONE);
-            });
-        });
-        if (quick) dialog.setOnShowListener(ignored -> load.performClick());
+            }, showFailure);
+        };
+        load.setOnClickListener(v -> loadModels.run());
+        // Renew access in this preview. Only the Send button can submit it.
+        reconnect.setOnClickListener(v -> promptChatConnection(registration, loadModels));
+        if (quick) dialog.setOnShowListener(ignored -> loadModels.run());
     }
 
     private void enableAiSummaries(AlertDialog overview) {
@@ -1477,6 +1812,12 @@ public final class JournalActivity extends Activity {
         extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
         clip.getDescription().setExtras(extras);
         return clip;
+    }
+
+    private void manageChatGptUsage() {
+        if (!resumed || locked || !aiSettings().getBoolean("enabled", false)) return;
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/settings/usage"))); }
+        catch (ActivityNotFoundException error) { message("Open Settings → Usage in ChatGPT."); }
     }
 
     private void openChatGpt() {
@@ -1706,7 +2047,7 @@ public final class JournalActivity extends Activity {
         LinearLayout form = form();
         EditText name = input(form, "Habit name", true);
         EditText measurement = input(form, "Unit, such as drinks or cigarettes", true);
-        CheckBox addTask = period == Period.DAY ? checkbox(form, "Add a checkable goal to log this habit", false) : null;
+        CheckBox addTask = period == Period.DAY && note != null ? checkbox(form, "Add a checkable goal to log this habit", false) : null;
         editDialog("Add custom habit", form, name, dialog -> {
             String text = name.getText().toString().trim();
             if (text.isEmpty()) { name.setError("Enter a habit name"); return; }
@@ -1739,12 +2080,12 @@ public final class JournalActivity extends Activity {
                 .hideSoftInputFromWindow(screen.getWindowToken(), 0);
             fields.requestFocus();
         }
-        String[] headings = {"Start with today", "Log as you go", "Open a review", "Reflect on the day", "Make it yours"};
+        String[] headings = {"Plan your day", "Log as you go", "Reflect on the day", "Open a review", "Make it yours"};
         String[] instructions = {
             "Set an intention and add checkable goals. Unfinished daily goals carry forward.",
             "Tap a tracker to log it. Your entries appear underneath. Tap an entry to edit it.",
+            "Choose Free writing or Prompts below Quick log. Switch whenever you like. Every question is optional.",
             "Open Menu to switch journals or choose Calendar to open a daily entry. A dot marks a saved day.",
-            "Write freely, or scroll through the reflection questions and type under any that speak to you.",
             "Would you like to change the default water measurement or add a habit?"
         };
         View anchor = tourAnchors[step] == null ? tourAnchors[0] : tourAnchors[step];

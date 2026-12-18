@@ -2,18 +2,21 @@ package au.equinoxsolstice.enchiridion.dev;
 
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import static au.equinoxsolstice.enchiridion.dev.ChatGptPlanProtocol.*;
 
-/** Bounded HTTPS transport. The caller owns consent and platform credential storage. */
+/** Browser and HTTPS transport. The caller owns consent and platform credential storage. */
 class ChatGptPlanClient {
     static final class Credentials {
         final String clientId, subject, accessToken, refreshToken, idToken, nonce, scopes;
@@ -31,6 +34,7 @@ class ChatGptPlanClient {
     }
     private volatile boolean cancelled;
     private volatile HttpsURLConnection active;
+    private volatile ServerSocket listener;
     private volatile String step = "connection";
     private final JSONObject diagnostics = new JSONObject();
     String step() { return step; }
@@ -40,8 +44,20 @@ class ChatGptPlanClient {
     }
     void checkService() throws Exception { step = "service_connectivity"; discovery(); }
 
-    void cancel() { cancelled = true; HttpsURLConnection connection = active; if (connection != null) connection.disconnect(); }
+    void cancel() {
+        cancelled = true;
+        HttpsURLConnection connection = active;
+        if (connection != null) connection.disconnect();
+        ServerSocket server = listener;
+        if (server != null) try { server.close(); } catch (java.io.IOException ignored) {}
+    }
     private void check() throws Failure { if (cancelled || Thread.currentThread().isInterrupted()) throw new Failure("cancelled"); }
+
+    static Failure httpFailure(String address, int status) {
+        if (status == 401 || (status == 400 && address.endsWith("/oauth/token"))) return new Failure("sign_in_required");
+        if (status == 403 && address.startsWith(RESOURCE + "/")) return new Failure("plan_restricted");
+        return new Failure(status == 429 ? "usage_unavailable" : "provider_error");
+    }
 
     private HttpsURLConnection open(String address, String token, String body, String contentType) throws Exception {
         check();
@@ -66,10 +82,7 @@ class ChatGptPlanClient {
         }
         check();
         int status = connection.getResponseCode();
-        if (status < 200 || status >= 300) {
-            if (status == 400 && address.endsWith("/oauth/token")) throw new Failure("sign_in_required");
-            throw new Failure(status == 401 ? "sign_in_required" : status == 429 ? "usage_unavailable" : "provider_error");
-        }
+        if (status < 200 || status >= 300) throw httpFailure(address, status);
         return connection;
         } catch (Exception error) {
             connection.disconnect();
@@ -91,6 +104,23 @@ class ChatGptPlanClient {
             }
         } finally { if (connection != null) connection.disconnect(); active = null; }
     }
+    static final class Authorization {
+        final Attempt attempt;
+        final Callback callback;
+        Authorization(Attempt attempt, Callback callback) { this.attempt = attempt; this.callback = callback; }
+    }
+    Authorization authorize(String host, String selected, String hint, String packageName,
+                            Consumer<String> launch, BooleanSupplier current) throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
+            listener = server;
+            check();
+            server.setSoTimeout(1000);
+            Attempt attempt = new Attempt(host, server.getLocalPort(), selected, System.currentTimeMillis());
+            launch.accept(attempt.authorizationUrl(hint));
+            return new Authorization(attempt, ChatGptBrowser.receive(server, attempt, current, packageName, false));
+        } finally { listener = null; }
+    }
+
     Credentials exchange(Attempt attempt, Callback callback) throws Exception {
         step = "code_exchange";
         Map<String, String> values = new LinkedHashMap<>();

@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -14,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inspector.WindowInspector;
 import android.widget.*;
+import java.lang.reflect.Proxy;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -33,8 +35,10 @@ public final class LiveChecks extends Instrumentation {
     private boolean verifyUpdate;
     private boolean verifySharing;
     private boolean verifyHistory;
+    private String phase;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        phase = args == null ? null : args.getString("phase");
         verifyUpdate = args != null && "verify-update".equals(args.getString("phase"));
         verifySharing = args != null && "verify-sharing".equals(args.getString("phase"));
         verifyHistory = args != null && "verify-history".equals(args.getString("phase"));
@@ -401,11 +405,13 @@ public final class LiveChecks extends Instrumentation {
         expect(!ai.contains("summaries"), "renewing consent leaves no stored summaries");
         expect(sourceJournal.equals(data.notes.getAll()), "new consent does not change journal entries");
     }
-    private static final class TestPlan extends ChatGptPlanClient {
+    private static class TestPlan extends ChatGptPlanClient {
         static final String REPLY = "Synthetic insight returned directly.";
         volatile int refreshes, sends;
         boolean history;
         volatile int failAt;
+        volatile boolean restrictModels;
+        volatile int restrictAt;
         final List<String> sentParts = new ArrayList<>();
         volatile String prompt, model, revoked;
         final CountDownLatch pending = new CountDownLatch(1), release = new CountDownLatch(1),
@@ -415,6 +421,7 @@ public final class LiveChecks extends Instrumentation {
             return new Credentials(previous.clientId, previous.subject, "fresh", "rotated", System.currentTimeMillis() + 3_600_000);
         }
         @Override JSONArray models(Credentials credentials) throws Exception {
+            if (restrictModels) throw httpFailure(ChatGptPlanProtocol.RESOURCE + "/models", 403);
             if (!credentials.accessToken.equals("fresh")) throw new Exception("stale credentials");
             return new JSONArray().put(new JSONObject().put("slug", "hidden").put("visibility", "hide"))
                 .put(new JSONObject().put("slug", "synthetic-1").put("display_name", "First").put("visibility", "list"))
@@ -427,6 +434,7 @@ public final class LiveChecks extends Instrumentation {
             if (history) {
                 sentParts.add(text);
                 if (++sends == failAt) throw new ChatGptPlanProtocol.Failure("usage_unavailable");
+                if (sends == restrictAt) throw httpFailure(ChatGptPlanProtocol.RESOURCE + "/responses", 403);
                 return REPLY;
             }
             if (++sends == 1) throw new ChatGptPlanProtocol.Failure("usage_unavailable");
@@ -442,6 +450,96 @@ public final class LiveChecks extends Instrumentation {
             disconnected.countDown();
             return true;
         }
+    }
+    private final class RecoveryPlan extends TestPlan {
+        volatile int loads, signIns;
+        int expireAt;
+        @Override JSONArray models(Credentials credentials) throws Exception {
+            if (++loads == 1) throw new java.io.IOException();
+            return super.models(credentials);
+        }
+        @Override String generate(Credentials credentials, String selected, String text) throws Exception {
+            if (sends == 0) { sends++; throw new java.io.IOException(); }
+            if (sends + 1 == expireAt) { sends++; throw httpFailure(ChatGptPlanProtocol.RESOURCE + "/responses", 401); }
+            return super.generate(credentials, selected, text);
+        }
+        @Override Authorization authorize(String host, String selected, String hint, String packageName,
+                java.util.function.Consumer<String> launch, java.util.function.BooleanSupplier current) throws Exception {
+            if (!"oaiapp_synthetic".equals(selected)) throw new AssertionError("reuse the preview account");
+            signIns++;
+            ui(() -> callActivityOnNewIntent(app, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)));
+            ChatGptPlanProtocol.Attempt attempt = new ChatGptPlanProtocol.Attempt(host, 12345, selected, System.currentTimeMillis());
+            return new Authorization(attempt, attempt.callback(attempt.redirectUri + "?code=fake&state=" + attempt.state,
+                System.currentTimeMillis()));
+        }
+        @Override Credentials exchange(ChatGptPlanProtocol.Attempt attempt, ChatGptPlanProtocol.Callback callback) {
+            return new Credentials(callback.clientId, "synthetic-user", "fresh", "renewed", System.currentTimeMillis()+3600000);
+        }
+    }
+    private void checkRecovery(Context c, boolean multiple) throws Exception {
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        ChatGptAccountStore store = new ChatGptAccountStore(c);
+        String id = store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic", "synthetic-user", "fresh", "old",
+            System.currentTimeMillis()+3600000), "Synthetic account", store.revision());
+        try {
+            expect(ai.edit().putBoolean("enabled", true).commit(), "synthetic consent");
+            RecoveryPlan plan = new RecoveryPlan();
+            plan.history = true;
+            // After the network failure, expire on the first or second part.
+            plan.expireAt = multiple ? 3 : 2;
+            launch();
+            if (multiple) {
+                LocalDate today = LocalDate.now();
+                SharedPreferences notes = c.getSharedPreferences("qa-recovery-" + today, Context.MODE_PRIVATE);
+                JournalData isolated = useTestJournal(c, notes);
+                String body = "QA reflection kept " + new String(new char[51000]).replace('\0','x');
+                expect(isolated.save(Period.DAY, today, new JSONObject().put("body", body)), "seed multi-part review");
+            }
+            ui(() -> app.chatFactory = () -> plan);
+            openAiSummaries();
+            tap("Include daily writing");
+            tap("Include habit logs");
+            tap("Generate insights");
+            String[] reviewed = {null};
+            ui(() -> reviewed[0] = aiPrompt());
+            expect(reviewed[0].contains("QA reflection kept") && !reviewed[0].contains("QA habit"), "writing-only preview");
+            tap("Load ChatGPT models");
+            awaitControl("Retry loading models");
+            expect(plan.loads == 1 && plan.sends == 0, "no automatic model retry or send");
+            tap("Retry loading models");
+            awaitControl("Send to ChatGPT");
+            ui(() -> ((Spinner) named("ChatGPT model")).setSelection(1));
+            tap("Send to ChatGPT");
+            awaitControl(JournalChatGpt.explain("network"));
+            expect(plan.sends == 1 && !ai.contains("summaries"), "network error waits for explicit retry");
+            tap("Send to ChatGPT");
+            awaitControl("Sign in again");
+            ui(() -> expect(!enabled("Send to ChatGPT") && reviewed[0].equals(aiPrompt()), "expired access preserves preview and blocks send"));
+            tap("Sign in again");
+            tap("Cancel");
+            expect(plan.signIns == 0 && plan.sends == plan.expireAt, "cancelling sign-in leaves preview pending");
+            tap("Sign in again");
+            tap("Continue with ChatGPT");
+            awaitControl("Send to ChatGPT");
+            expect(plan.signIns == 1 && plan.loads == 3 && plan.sends == plan.expireAt && !ai.contains("summaries")
+                && store.load(id).refreshToken.equals("renewed"), "renewal only reloads models");
+            ui(() -> expect(reviewed[0].equals(aiPrompt()) && ((Spinner) named("ChatGPT model")).getSelectedItemPosition() == 1,
+                "same writing and chosen model after renewal"));
+            ui(() -> expect((lookup(v -> v instanceof TextView && ((TextView)v).getText().toString()
+                .contains("restarts the review from the first part")) != null) == multiple, "restart warning only for multi-part retry"));
+            int retryStart = plan.sentParts.size();
+            tap("Send to ChatGPT");
+            awaitControl("Saved summary");
+            expect(plan.sends == plan.expireAt + (multiple ? 3 : 1) && reviewed[0].equals(plan.sentParts.get(retryStart))
+                && "synthetic-2".equals(plan.model)
+                && new JSONArray(ai.getString("summaries","[]")).length() == 1, "only deliberate send saves the selected review");
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            store.clear(id);
+            ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
+        }
+        expect(original.equals(data.notes.getAll()), "recovery leaves synthetic journal unchanged");
     }
     private void awaitControl(String value) {
         boolean[] ready = {false};
@@ -525,8 +623,445 @@ public final class LiveChecks extends Instrumentation {
     private String calendarLabel(LocalDate day, boolean saved) {
         return day.format(DateTimeFormatter.ofPattern("EEEE d MMMM uuuu"))+(saved?", entry saved":", empty");
     }
-    // Run after reinstalling a newly built sandbox over the completed suite.
-    // Locate the synthetic day by its fixture so the check works after midnight.
+
+    // Fail only the first attempt to replace a draft with a saved entry.
+    // The draft, the retry and the second process use real sandbox preferences.
+    private SharedPreferences failFirstSave(SharedPreferences store, String draft, boolean[] failed) {
+        return (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{SharedPreferences.class}, (proxy, method, args) -> {
+                if (failed[0] || !method.getName().equals("edit")) return method.invoke(store, args);
+                SharedPreferences.Editor edit = store.edit();
+                boolean[] replacing = {false};
+                return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{SharedPreferences.Editor.class},
+                    (editor, action, values) -> {
+                        if (action.getName().equals("remove") && draft.equals(values[0])) replacing[0] = true;
+                        if (replacing[0] && action.getName().equals("commit")) {
+                            failed[0] = true;
+                            return false;
+                        }
+                        Object result = action.invoke(edit, values);
+                        return result == edit ? editor : result;
+                    });
+            });
+    }
+
+    private JournalData useTestJournal(Context c, SharedPreferences notes) throws Exception {
+        JournalData isolated = new JournalData(new ContextWrapper(c) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                return name.equals("native-journal") ? notes : super.getSharedPreferences(name, mode);
+            }
+        });
+        java.lang.reflect.Field source = JournalActivity.class.getDeclaredField("data");
+        source.setAccessible(true);
+        ui(() -> {
+            try { source.set(app, isolated); }
+            catch (IllegalAccessException e) { throw new AssertionError(e); }
+        });
+        tap("Today");
+        return isolated;
+    }
+
+    private void checkUnreadable(Context c) throws Exception {
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        LocalDate today = LocalDate.now();
+        String key = Period.DAY.key(today), next = Period.DAY.key(today.plusDays(1));
+        String priorWeek = Period.WEEK.key(today.minusWeeks(1));
+        String saved = new JSONObject().put("body", "Synthetic saved entry").toString();
+        String bad = "{invalid synthetic draft";
+        SharedPreferences store = c.getSharedPreferences("qa-unreadable-" + today, Context.MODE_PRIVATE);
+        expect(store.edit().putString(key, saved).putString("draft/" + key, bad)
+            .putString(next, saved).putString(priorWeek, bad).commit(), "seed isolated unreadable entries");
+        Map<String, ?> before = new HashMap<>(store.getAll());
+        launch();
+        try {
+            JournalData journal = useTestJournal(c, store);
+            String body = "What’s on my mind?";
+            ui(() -> expect(named("Editing paused") != null && edit(body) == null && named("Log Meal") == null,
+                "damaged draft cannot be overwritten by editing or logging"));
+            tap("Try reading again");
+            tap("Menu"); tap("Calendar");
+            checkCalendarCell(today, true);
+            tap(calendarLabel(today, true));
+            ui(() -> expect(named("Editing paused") != null && enabled("Next"), "calendar returns to navigable warning"));
+            tap("Menu"); tap("Weekly");
+            String unavailable = "Could not read the entry for " + Period.DAY.title(today) + ". Charts are unavailable for this period.";
+            ui(() -> expect(named(unavailable) != null && edit("Reflection on the past week") != null,
+                "unreadable day and previous week leave weekly reflection usable"));
+            tap("Menu"); tap("Monthly");
+            ui(() -> expect(named(unavailable) != null && edit("Reflection on the month") != null,
+                "monthly review stays open without partial charts"));
+            expect(before.equals(store.getAll()), "navigation preserved saved entry, damaged draft and review");
+            try {
+                AiSummarySource.create(journal, today.plusDays(1), true, true, true);
+                throw new AssertionError("must not create a partial whole-journal request");
+            } catch (UnreadableEntry expected) {
+                expect(!expected.getMessage().contains(bad), "error excludes source text");
+            }
+            tap("Menu"); tap("Daily"); tap("Today"); tap("Next");
+            ui(() -> expect("Synthetic saved entry".contentEquals(edit(body).getText()), "neighbour still readable"));
+            ui(() -> expect(named("Log Meal") != null, "unavailable carried goals leave trackers usable"));
+            type(body, "Synthetic updated neighbour");
+            tap("Previous"); tap("Next");
+            ui(() -> expect("Synthetic updated neighbour".contentEquals(edit(body).getText()), "neighbour saves and reopens"));
+            expect(saved.equals(store.getString(key, null)) && bad.equals(store.getString("draft/" + key, null))
+                && bad.equals(store.getString(priorWeek, null)), "neighbour edit preserves both damaged records and saved copy");
+        } finally { ui(() -> app.finish()); }
+        expect(original.equals(data.notes.getAll()), "original sandbox journal unchanged");
+    }
+
+    private void checkOfflineInsights(Context c) throws Exception {
+        SharedPreferences store = c.getSharedPreferences("qa-offline-insights", Context.MODE_PRIVATE);
+        LocalDate today = LocalDate.now();
+        Map<String, ?> original = new HashMap<>(store.getAll());
+        expect(original.isEmpty(), "dedicated fixture is empty");
+        launch();
+        try {
+            JournalData journal = useTestJournal(c, store);
+            tap("Insights");
+            awaitControl("No daily entries through " + today.format(DateTimeFormatter.ofPattern("d MMM uuuu")));
+            tap("Close");
+            for (int offset : new int[]{-13, -4, 0, 1}) {
+                JSONArray logs = new JSONArray().put(new JSONObject().put("value", offset == -4 ? 0 : 30));
+                if (offset == 0) logs.put(new JSONObject().put("value", 10));
+                expect(journal.save(Period.DAY, today.plusDays(offset), new JSONObject().put("Exercise", logs)), "seed exercise day");
+            }
+            expect(journal.save(Period.DAY, today.minusDays(1), new JSONObject().put("body", "Synthetic writing")), "writing-only day");
+            Map<String, ?> before = new HashMap<>(store.getAll());
+            tap("Insights");
+            awaitControl("4 daily entries");
+            ui(() -> expect(enabled("3 of 14 days logged") && enabled("—"), "full range excludes future and marks gaps"));
+            tap("Last 7 days only");
+            ui(() -> expect(enabled("3 daily entries") && enabled("2 of 7 days logged")
+                && enabled("Daily average  ·  20 min") && enabled("0 min") && enabled("40 min"),
+                "count zero, combine daily minutes and exclude missing days"));
+            tap("Close");
+            expect(before.equals(store.getAll()), "opening insights never edits the journal");
+            int[] ratings = {3,4,9,6,7,8};
+            int[] moods = {1,2,5,3,4,4};
+            for (int i = 0; i < 6; i++) {
+                JSONArray minutes = new JSONArray().put(new JSONObject().put("value", i < 3 ? 0 : 20));
+                if (i >= 3) minutes.put(new JSONObject().put("value", 10));
+                JSONArray mood = new JSONArray().put(new JSONObject().put("value", moods[i]));
+                if (i == 3) mood.put(new JSONObject().put("value", 4));
+                JSONObject day = new JSONObject()
+                    .put("Exercise", minutes).put("Mood", mood)
+                    .put("Sleep", new JSONArray().put(new JSONObject().put("value", i < 3 ? 6 : 8)))
+                    .put("Energy", new JSONArray().put(new JSONObject().put("value", ratings[i])));
+                expect(journal.save(Period.DAY, today.plusDays(i-10), day), "seed paired day");
+            }
+            expect(journal.save(Period.DAY, today.minusDays(3), new JSONObject().put("Sleep",
+                new JSONArray().put(new JSONObject().put("value", 7)))), "sleep alone");
+            expect(journal.save(Period.DAY, today.minusDays(2), new JSONObject()
+                .put("Mood", new JSONArray().put(new JSONObject().put("value", 5))).put("Energy",
+                new JSONArray().put(new JSONObject().put("value", 1)))), "energy alone");
+            before = new HashMap<>(store.getAll());
+            tap("Insights");
+            awaitControl("Compare sleep & energy");
+            tap("Compare sleep & energy");
+            ui(() -> expect(enabled("6 days with both logs") && enabled("1 sleep only  ·  1 energy only")
+                && enabled("Higher median energy on longer sleep days") && enabled("An exception")
+                && enabled("4 / 10") && enabled("7 / 10"), "paired medians and contrary days"));
+            tap("Close");
+            tap("Compare exercise & mood");
+            String exceptionDay = today.minusDays(8).format(DateTimeFormatter.ofPattern("d MMM uuuu"));
+            ui(() -> expect(enabled("6 days with both logs") && enabled("3 exercise only  ·  1 mood only")
+                && enabled("Higher median mood on days with more exercise") && enabled("An exception")
+                && enabled("2 / 5") && enabled("4 / 5") && enabled(exceptionDay + "  ·  0 min  ·  5 / 5"),
+                "recorded zero counts, missing exercise excluded, dated exception shown"));
+            tap("Close");
+            tap("Last 7 days only");
+            tap("Compare exercise & mood");
+            ui(() -> expect(enabled("2 days with both logs") && enabled("Too little to compare yet")
+                && !enabled("An exception"), "no pattern from sparse exercise logs"));
+            tap("Close");
+            tap("Compare sleep & energy");
+            ui(() -> expect(enabled("2 days with both logs") && enabled("Too little to compare yet")
+                && !enabled("An exception"), "sparse recent data gives no directional claim"));
+            tap("Close");
+            tap("Close");
+            expect(before.equals(store.getAll()), "sleep comparison is read-only");
+            OfflineInsights sample = new OfflineInsights(journal, today, Arrays.asList("Sleep", "Energy"));
+            OfflineInsights.ComparisonType sleep = OfflineInsights.ComparisonType.SLEEP;
+            OfflineInsights.Comparison split = new OfflineInsights.Comparison(sample, today.minusDays(13), sleep);
+            expect(split.shortExample.day.equals(today.minusDays(8)) && split.longExample.day.equals(today.minusDays(7)),
+                "highlight the actual reversed pair");
+            sample.series.get("Energy").replaceAll((date, value) -> 5.0);
+            expect(new OfflineInsights.Comparison(sample, today.minusDays(13), sleep).direction == 0, "flat energy");
+            sample.series.get("Sleep").replaceAll((date, value) -> 7.0);
+            expect(!new OfflineInsights.Comparison(sample, today.minusDays(13), sleep).enough, "equal durations stay together");
+            OfflineInsights activity = new OfflineInsights(journal, today, Arrays.asList("Exercise", "Mood"));
+            OfflineInsights.ComparisonType exercise = OfflineInsights.ComparisonType.EXERCISE;
+            OfflineInsights.Comparison result = new OfflineInsights.Comparison(activity, today.minusDays(13), exercise);
+            expect(result.longExample.duration == 30 && result.longExample.rating == 3.5
+                && result.shortExample.duration == 0 && result.shortExample.rating == 5, "sum minutes and average daily mood");
+            activity.series.get("Exercise").replaceAll((date, value) -> Math.min(value, 10));
+            expect(new OfflineInsights.Comparison(activity, today.minusDays(13), exercise).direction == 0, "small exercise gap");
+        } finally {
+            ui(() -> app.finish());
+            SharedPreferences.Editor edit = store.edit();
+            for (int offset : new int[]{-13,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1,0,1}) edit.remove(Period.DAY.key(today.plusDays(offset)));
+            edit.commit();
+        }
+    }
+
+    private void checkChartCoverage(Context c) throws Exception {
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences store = c.getSharedPreferences("qa-chart-coverage", Context.MODE_PRIVATE);
+        LocalDate jan = LocalDate.of(2027, 1, 1);
+        launch();
+        try {
+            JournalData journal = useTestJournal(c, store);
+            for (int offset : new int[]{-1, 0, 2}) {
+                int minutes = offset < 0 ? 90 : offset == 0 ? 0 : 30;
+                JSONObject entry = new JSONObject().put("Exercise", new JSONArray().put(new JSONObject().put("value", minutes)));
+                expect(journal.save(Period.DAY, jan.plusDays(offset), entry), "prepare boundary day");
+            }
+            Map<String, ?> before = new HashMap<>(store.getAll());
+            tap("Menu"); tap("Calendar");
+            long months = java.time.temporal.ChronoUnit.MONTHS.between(LocalDate.now().withDayOfMonth(1), jan);
+            for (long i = 0; i < Math.abs(months); i++) tap(months < 0 ? "Previous month" : "Next month");
+            tap(calendarLabel(jan, true));
+            tap("Menu"); tap("Weekly");
+            ui(() -> {
+                expect(named("90 min") != null && named("30 min") != null, "weekly chart spans New Year");
+                View zero = named("0 min");
+                expect(zero != null, "zero exercise has a visible value");
+                ViewGroup row = (ViewGroup) zero.getParent();
+                ViewGroup chart = (ViewGroup) row.getParent();
+                ViewGroup gap = (ViewGroup) chart.getChildAt(chart.indexOfChild(row) + 1);
+                expect(row.getChildAt(1).getVisibility() == View.VISIBLE && gap.getChildAt(1).getVisibility() == View.INVISIBLE
+                    && "No log".contentEquals(gap.getChildAt(2).getContentDescription()), "gap is distinct from zero");
+            });
+            tap("Menu"); tap("Monthly");
+            ui(() -> {
+                View average = named("15 min");
+                expect(average != null && named("90 min") == null, "January average excludes December and missing days");
+                View row = (View) average.getParent();
+                ViewGroup chart = (ViewGroup) row.getParent();
+                TextView label = (TextView) chart.getChildAt(chart.indexOfChild(row) + 1);
+                expect("2 of 3 days logged".contentEquals(label.getText()), "January starts with a partial week");
+                expect(find(chart, v -> v instanceof TextView && "0 of 7 days logged".contentEquals(((TextView) v).getText())) != null,
+                    "empty full week has zero coverage");
+            });
+            expect(before.equals(store.getAll()), "opening reviews leaves fixture untouched");
+        } finally { ui(() -> app.finish()); }
+        expect(original.equals(data.notes.getAll()), "chart checks preserve original sandbox journal");
+    }
+
+    private void checkDailyWriting(Context c, boolean verify) throws Exception {
+        LocalDate day = LocalDate.now();
+        String key = Period.DAY.key(day), next = Period.DAY.key(day.plusDays(1));
+        String body = "What’s on my mind?", question = "How did the day go?";
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences store = c.getSharedPreferences("qa-writing-modes", Context.MODE_PRIVATE);
+        if (!verify) {
+            expect(store.edit().remove(key).remove("draft/" + key).remove(next).remove("draft/" + next).commit(),
+                "prepare two blank fixture days");
+        }
+        launch();
+        try {
+            JournalData journal = useTestJournal(c, store);
+            checkHeader();
+            ui(() -> {
+                View goals = named("🎯 Goals and intentions");
+                View quickLog = named("🌿 Quick log");
+                View reflection = named("Daily reflection");
+                expect(goals != null && quickLog != null && reflection != null, "all daily sections present");
+                ViewGroup sections = (ViewGroup) goals.getParent().getParent();
+                int goalsIndex = sections.indexOfChild((View) goals.getParent());
+                int trackersIndex = sections.indexOfChild((View) quickLog.getParent());
+                int reflectionIndex = sections.indexOfChild((View) reflection.getParent());
+                expect(goalsIndex >= 0 && goalsIndex < trackersIndex && trackersIndex < reflectionIndex,
+                    "daily order is goals and intentions, trackers, reflection");
+                ScrollView page = (ScrollView) lookup(v -> v instanceof ScrollView);
+                int[] position = new int[2], top = new int[2];
+                quickLog.getLocationOnScreen(position);
+                page.getLocationOnScreen(top);
+                page.scrollBy(0, position[1] - top[1] - page.getPaddingTop());
+                View meal = named(verify ? "Log Meal, 1 logged" : "Log Meal");
+                View mood = named(verify ? "Log Mood, 4 / 5" : "Log Mood");
+                android.graphics.Rect first = new android.graphics.Rect(), second = new android.graphics.Rect();
+                expect(meal != null && mood != null && meal.getGlobalVisibleRect(first) && mood.getGlobalVisibleRect(second)
+                    && first.height() == meal.getHeight() && second.height() == mood.getHeight(), "meal and mood visible at start of Quick log");
+                android.content.res.Configuration config = app.getResources().getConfiguration();
+                boolean stacked = config.fontScale >= 1.5f || config.screenWidthDp < 320;
+                expect(stacked ? first.bottom <= second.top : first.top == second.top && first.right <= second.left,
+                    "meal and mood lead the quick log");
+                View writing = named("Free writing");
+                writing.getLocationOnScreen(position);
+                page.scrollBy(0, position[1] - top[1] - page.getHeight() / 3);
+            });
+            ui(() -> {
+                RadioButton free = (RadioButton) named("Free writing"), prompts = (RadioButton) named("Prompts");
+                expect(free.isChecked() && !prompts.isChecked(), "default free writing");
+                android.graphics.Rect left = new android.graphics.Rect(), right = new android.graphics.Rect();
+                expect(free.getGlobalVisibleRect(left) && prompts.getGlobalVisibleRect(right)
+                    && left.height() == free.getHeight() && right.height() == prompts.getHeight()
+                    && left.top == right.top, "both writing choices visible after scrolling " + left + " " + right);
+                expect(Math.abs(free.getWidth() - prompts.getWidth()) <= 1, "equal writing choice widths");
+            });
+            if (!verify) {
+                tap("Prompts");
+                ui(() -> expect(named("Optional reminders. Answer any that help.") != null, "optional questions"));
+                tap("Free writing");
+                expect(!store.contains(key) && !store.contains("draft/" + key), "switching creates no entry or draft");
+                type(body, "Synthetic walk");
+                tap("Next"); tap("Previous");
+                expect(journal.read(Period.DAY, day).length() == 1, "writing alone saves without prompts");
+                tap("Prompts");
+                type(question, "Synthetic answer");
+                tap("Free writing");
+                tap("Today");
+                tap("Log Mood"); type("Amount (/ 5)", "4"); tap("Save");
+                tap("Log Meal"); type("What did you have?", "Synthetic breakfast"); tap("Save");
+                type("What is my intention today?", "Synthetic intention");
+                tap("Add daily goal"); type("Daily goal", "Synthetic goal"); tap("Save");
+            }
+            JSONObject logged = journal.read(Period.DAY, day);
+            expect(value(logged, "Food", "Meal") == 1 && value(logged, "Food", "Snack") == 0,
+                "one breakfast without a snack");
+            expect(value(logged, "Mood", "") == 4, "waking mood saved separately");
+            ui(() -> expect("Synthetic intention".contentEquals(edit("What is my intention today?").getText())
+                && named("Synthetic goal") != null, "intention and goal preserved"));
+            ui(() -> expect("Synthetic walk".contentEquals(edit(body).getText()), "free writing preserved"));
+            tap("Prompts");
+            ui(() -> expect("Synthetic answer".contentEquals(edit(question).getText()), "answer preserved"));
+            tap("Next");
+            if (!verify) {
+                tap("Prompts");
+                type(question, "Just a prompt");
+                tap("Previous"); tap("Next");
+            }
+            ui(() -> expect(((RadioButton) named("Prompts")).isChecked()
+                && "Just a prompt".contentEquals(edit(question).getText()), "prompt-only day reopens on its answer"));
+            expect(!journal.read(Period.DAY, day.plusDays(1)).has("body"), "no free writing required");
+            expect(!store.contains("draft/" + key) && !store.contains("draft/" + next), "both entries saved");
+        } finally { ui(() -> app.finish()); }
+        expect(original.equals(data.notes.getAll()), "existing sandbox journal unchanged");
+    }
+
+    private void checkSaveRetry(Context c, boolean verify) throws Exception {
+        final String text = "Synthetic retry writing";
+        final String warning = "Save failed. Keep this page open and tap here to retry.";
+        final String field = "What’s on my mind?";
+        LocalDate day = LocalDate.now();
+        String key = Period.DAY.key(day);
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences store = c.getSharedPreferences("qa-save-retry", Context.MODE_PRIVATE);
+        String previous = new JSONObject().put("body", "Synthetic earlier writing").toString();
+        if (!verify) {
+            expect(store.edit().putString(key, previous).remove("draft/" + key).commit(), "seed isolated retry entry");
+        } else {
+            expect(!store.contains("draft/" + key), "retry left no draft on disk");
+            expect(text.equals(new JSONObject(store.getString(key, "{}")).optString("body")), "retry persisted after restart");
+        }
+        boolean[] failed = {false};
+        SharedPreferences notes = verify ? store : failFirstSave(store, "draft/" + key, failed);
+        launch();
+        try {
+            JournalData isolated = useTestJournal(c, notes);
+            if (!verify) {
+                ui(() -> expect("Synthetic earlier writing".contentEquals(edit(field).getText()), "original opened"));
+                type(field, text);
+                expect(failed[0] && isolated.hasDraft(Period.DAY, day), "failed save retained draft");
+                expect(previous.equals(store.getString(key, null)), "failed save preserved original");
+                ui(() -> {
+                    View retry = named(warning);
+                    expect(retry != null && retry.isShown() && retry.isClickable()
+                        && retry.getGlobalVisibleRect(new android.graphics.Rect()), "visible retry warning");
+                    expect(text.contentEquals(edit(field).getText()), "unsaved text still visible");
+                });
+                tap(warning);
+            }
+            ui(() -> expect(named("Saved on this phone") != null && named(warning) == null
+                && text.contentEquals(edit(field).getText()), "saved status and latest writing"));
+            expect(!isolated.hasDraft(Period.DAY, day) && text.equals(isolated.read(Period.DAY, day).getString("body")),
+                "retry saved latest text once");
+        } finally { ui(() -> app.finish()); }
+        expect(original.equals(data.notes.getAll()), "existing synthetic journal unchanged");
+    }
+
+    private void checkCalendarCell(LocalDate day, boolean saved) {
+        ui(() -> {
+            View cell = named(calendarLabel(day, saved));
+            String text = day.getDayOfMonth() + (saved ? "\n•" : "");
+            expect(cell instanceof Button && text.contentEquals(((Button) cell).getText()),
+                saved ? "saved neighbour has a dot" : "empty day has no dot");
+        });
+    }
+
+    // Two instrumentation launches exercise a process restart without reseeding the journal.
+    private void checkCalendarRestart(Context c, boolean verify) throws Exception {
+        String writing = "QA reflection outside recent range";
+        LocalDate saved = data.dates(Period.DAY).stream()
+            .filter(day -> writing.equals(data.read(Period.DAY, day).optString("body")))
+            .findFirst().orElseThrow(() -> new AssertionError("expected completed QA journal"));
+        LocalDate empty = saved.plusDays(saved.getDayOfMonth() == saved.lengthOfMonth() ? -1 : 1);
+        expect(!data.notes.contains(Period.DAY.key(empty)) && !data.hasDraft(Period.DAY, empty),
+            "no entry or draft for the empty day at launch");
+        String note = data.notes.getString(Period.DAY.key(saved), null);
+        expect(note != null && !data.hasDraft(Period.DAY, saved), "saved neighbour is intact");
+        String digest = Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(note.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        SharedPreferences baseline = c.getSharedPreferences("qa-calendar", Context.MODE_PRIVATE);
+        if (verify) {
+            expect(digest.equals(baseline.getString("digest", null)), "identical saved neighbour after restart");
+            expect(baseline.getInt("pid", -1) != android.os.Process.myPid(), "fresh app process");
+        } else {
+            expect(baseline.edit().remove("digest").remove("pid").commit(), "reset test marker");
+        }
+        Map<String, ?> before = new HashMap<>(data.notes.getAll());
+        launch();
+        tap("Menu"); tap("Calendar");
+        long months = java.time.temporal.ChronoUnit.MONTHS.between(LocalDate.now().withDayOfMonth(1), saved.withDayOfMonth(1));
+        for (long i = 0; i < Math.abs(months); i++) tap(months < 0 ? "Previous month" : "Next month");
+        checkCalendarCell(saved, true);
+        checkCalendarCell(empty, false);
+        tap(calendarLabel(empty, false));
+        ui(() -> expect(named("Empty entry") != null && edit("What’s on my mind?").length() == 0,
+            "empty daily page opens without writing"));
+        tap("Menu"); tap("Calendar");
+        checkCalendarCell(empty, false);
+        tap(calendarLabel(saved, true));
+        ui(() -> expect(writing.contentEquals(edit("What’s on my mind?").getText()), "neighbour reopens unchanged"));
+        ui(() -> app.finish());
+        expect(before.equals(data.notes.getAll()), "browsing preserved every journal entry and draft");
+        if (verify) {
+            expect(baseline.edit().remove("digest").remove("pid").commit(), "remove test marker");
+        } else {
+            expect(baseline.edit().putString("digest", digest).putInt("pid", android.os.Process.myPid()).commit(),
+                "record successful browse for restart check");
+        }
+    }
+
+    private void checkManageUsage() {
+        ActivityMonitor monitor = new ActivityMonitor() {
+            @Override public ActivityResult onStartActivity(Intent intent) {
+                expect(Intent.ACTION_VIEW.equals(intent.getAction())
+                    && "https://chatgpt.com/settings/usage".equals(intent.getDataString())
+                    && intent.getExtras() == null && intent.getClipData() == null, "only the fixed usage URL leaves the app");
+                return new ActivityResult(Activity.RESULT_CANCELED, null);
+            }
+        };
+        addMonitor(monitor);
+        try {
+            tap("Manage usage");
+            expect(monitor.getHits() == 1, "usage link intercepted without opening a browser");
+        } finally { removeMonitor(monitor); }
+    }
+
+    private void checkEvidence(String request, boolean finalReport) {
+        String instructions = request.substring(0, request.indexOf("\n\n"));
+        expect(instructions.contains("stated goals") && instructions.contains("conflicting evidence")
+            && instructions.contains("Missing logs are unknown") && instructions.contains("both measures recorded"),
+            "retain conflicting records and compare observed days only");
+        expect(instructions.contains("Never invent dates or numbers") && instructions.contains("diagnoses")
+            && instructions.contains("claims of cause"), "require evidence without medical or causal claims");
+        expect(instructions.contains("Avoid automatic agreement") == finalReport
+            && instructions.contains("one open question") == finalReport, "only the final response asks a question");
+    }
+
+    // Run after updating the offline sandbox over the completed suite.
     private void checkHistory(Context c) throws Exception {
         Map<String, ?> original = new HashMap<>(data.notes.getAll());
         SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
@@ -547,12 +1082,14 @@ public final class LiveChecks extends Instrumentation {
             plan.history = true;
             launch();
             ui(() -> app.chatFactory = () -> plan);
-            tap("Insights");
+            tap("Insights"); tap("AI summaries");
             awaitControl("Send entire journal");
+            checkManageUsage();
             expect(plan.sends == 0, "opening shortcut never sends");
             tap("Send entire journal");
             awaitControl("Saved summary");
-            expect(plan.sends == 1 && "synthetic-1".equals(plan.model), "two taps generate exactly one short request");
+            expect(plan.sends == 1 && "synthetic-1".equals(plan.model), "explicit send generates exactly one short request");
+            checkEvidence(plan.prompt, true);
             for (Period p : Period.values()) expect(plan.prompt.contains("Early "+p.label+" record"), "covers "+p.label);
             expect(plan.prompt.contains("QA daily action") && plan.prompt.contains("QA habit")
                 && plan.prompt.contains("QA reflection kept"), "includes goals, habits and recent writing");
@@ -563,7 +1100,7 @@ public final class LiveChecks extends Instrumentation {
                 && entry.getString("start").equals("2017-01-01") && !entry.has("prompt"), "archive coverage without source");
             tap("Close");
             tap("Close");
-            tap("Insights");
+            tap("Insights"); tap("AI summaries");
             awaitControl("Send entire journal");
             tap("Preview exact text");
             ui(() -> expect(aiPrompt().equals(plan.prompt), "exact same full history available for inspection"));
@@ -578,7 +1115,7 @@ public final class LiveChecks extends Instrumentation {
                 "large synthetic entry");
             AiSummarySource.Preview longPreview = AiSummarySource.create(data, LocalDate.now(), true, true, true);
             expect(longPreview.requests.count == 3, "two sections plus one synthesis");
-            tap("Insights");
+            tap("Insights"); tap("AI summaries");
             awaitControl("Send entire journal");
             ui(() -> expect(lookup(v -> v instanceof TextView && ((TextView)v).getText().toString()
                 .contains("3 ChatGPT requests")) != null, "request count visible before sending"));
@@ -591,14 +1128,46 @@ public final class LiveChecks extends Instrumentation {
             plan.failAt = 3;
             tap("Send entire journal");
             awaitControl(JournalChatGpt.explain("usage_unavailable"));
+            checkManageUsage();
             expect(archiveBefore.equals(ai.getString("summaries","")) && plan.sends == 3, "failed part leaves archive unchanged");
             tap("Send entire journal");
             awaitControl("Saved summary");
             expect(plan.sends == 6 && plan.sentParts.subList(3,5).equals(longPreview.requests.parts),
                 "explicit retry submits both previewed parts exactly");
+            for (String part : longPreview.requests.parts) {
+                checkEvidence(part, false);
+                expect(!part.contains("Review my Enchiridion journal."), "no report instructions embedded in records");
+            }
+            checkEvidence(plan.prompt, true);
             expect(plan.prompt.indexOf(TestPlan.REPLY) >= 0 && plan.prompt.lastIndexOf(TestPlan.REPLY) > plan.prompt.indexOf(TestPlan.REPLY),
                 "synthesis includes both section replies");
             expect(new JSONArray(ai.getString("summaries", "[]")).length() == 2, "one final record added");
+            String saved = ai.getString("summaries", "");
+            String restricted = JournalChatGpt.explain("plan_restricted");
+            expect(restricted.contains("restricted") && !restricted.contains("try again"), "access refusal has its own guidance");
+            expect(ChatGptPlanClient.httpFailure(ChatGptPlanProtocol.RESOURCE + "/responses", 429).code.equals("usage_unavailable")
+                && ChatGptPlanClient.httpFailure(ChatGptPlanProtocol.RESOURCE + "/models", 401).code.equals("sign_in_required"),
+                "limits and expired sign-in stay distinct");
+            tap("Close"); tap("Close");
+            plan.restrictModels = true;
+            tap("Insights"); tap("AI summaries");
+            awaitControl(restricted);
+            ui(() -> expect(!enabled("Load ChatGPT models") && !enabled("Send entire journal")
+                && enabled("View latest summary"), "model refusal prevents retry and keeps saved replies available"));
+            expect(plan.sends == 6, "restricted model lookup sends no entries");
+            tap("Close");
+            plan.restrictModels = false;
+            plan.restrictAt = 8;
+            tap("Insights"); tap("AI summaries");
+            awaitControl("Send entire journal");
+            tap("Send entire journal");
+            awaitControl(restricted);
+            ui(() -> expect(!enabled("Send entire journal") && !enabled("ChatGPT model") && enabled("Close"),
+                "restricted second part stops resending from this preview"));
+            tap("View latest summary");
+            awaitControl("Saved summary");
+            expect(plan.sends == 8 && saved.equals(ai.getString("summaries", "")), "no synthesis or partial reply after refusal");
+            expect(store.connected(id) && id.equals(store.activeId()), "access restriction keeps account connected");
             String longEntry = new String(new char[43999]).replace('\0','a') + "🌿" + new String(new char[410000]).replace('\0','z');
             JournalRequests large = new JournalRequests(longEntry);
             expect(large.parts.size() == 11 && large.count == 14, "bounded multi-stage requests");
@@ -608,7 +1177,10 @@ public final class LiveChecks extends Instrumentation {
                 recovered.append(part.substring(part.indexOf("\n\n")+2));
             }
             expect(longEntry.contentEquals(recovered), "preserve all long journal text");
-            String result = large.run((part, number) -> "part-"+number);
+            String result = large.run((part, number) -> {
+                checkEvidence(part, number == large.count);
+                return "part-"+number;
+            });
             expect(result.equals("part-14"), "only final synthesis returned");
             try {
                 large.run((part, number) -> { if (number == 2) throw new InterruptedException(); return "first"; });
@@ -657,6 +1229,58 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if ("verify-unreadable".equals(phase)) {
+                if (!sandbox) throw new AssertionError("unreadable test requires offline sandbox");
+                checkUnreadable(c);
+                result.putString("checks", "Passed "+steps+" unreadable entry checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("verify-insights".equals(phase)) {
+                if (!sandbox) throw new AssertionError("offline insights requires sandbox");
+                checkOfflineInsights(c);
+                result.putString("checks", "Passed "+steps+" offline insights checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("verify-charts".equals(phase)) {
+                if (!sandbox) throw new AssertionError("chart test requires offline sandbox");
+                checkChartCoverage(c);
+                result.putString("checks", "Passed "+steps+" chart checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("prepare-writing".equals(phase) || "verify-writing".equals(phase)) {
+                if (!sandbox) throw new AssertionError("writing test requires offline sandbox");
+                checkDailyWriting(c, "verify-writing".equals(phase));
+                result.putString("checks", "Passed "+steps+" "+phase+" checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("prepare-retry".equals(phase) || "verify-retry".equals(phase)) {
+                if (!sandbox) throw new AssertionError("retry test requires offline sandbox");
+                checkSaveRetry(c, "verify-retry".equals(phase));
+                result.putString("checks", "Passed "+steps+" "+phase+" checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("prepare-calendar".equals(phase) || "verify-calendar".equals(phase)) {
+                if (!sandbox) throw new AssertionError("calendar check requires offline sandbox");
+                checkCalendarRestart(c, "verify-calendar".equals(phase));
+                result.putString("checks", "Passed "+steps+" "+phase+" checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("verify-recovery".equals(phase)) {
+                if (!sandbox) throw new AssertionError("recovery requires offline sandbox");
+                checkUpdate(c);
+                checkRecovery(c, false);
+                checkRecovery(c, true);
+                checkUpdate(c);
+                result.putString("checks", "Passed "+steps+" recovery checks and UI actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (verifyHistory) {
                 if (!sandbox) throw new AssertionError("history requires offline sandbox");
                 checkUpdate(c);

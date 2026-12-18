@@ -2,17 +2,27 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
+Start with the [product vision](docs/PRODUCT-VISION.md) for the priorities behind daily writing, honest whole-journal insights and graphs.
+
 ## January MVP target
 
-The target for **1 January 2027** is a working Android and iPhone beta for invited testers, with direct ChatGPT connection. See the [delivery plan and acceptance gates](docs/MVP-PLAN.md) and [current testing evidence](docs/QA-2026-12-13.md). No additional spending is approved.
+The target for **1 January 2027** is a working Android and iPhone beta for invited testers, with direct ChatGPT connection. Prioritise the Android pilot while iPhone access is arranged. See the [delivery plan and acceptance gates](docs/MVP-PLAN.md) and [device test results](docs/QA-2026-12-17.md). No additional spending is approved.
 
 `node --test tests/chatgpt-plan.test.mjs` checks the direct-account protocol spike using synthetic identities and streams, without sign-in or live inference. It is not connected to the apps. On macOS, `bash scripts/Check-iOS.sh` runs Foundation checks and an unsigned simulator build with Xcode/XcodeGen. The manual `.github/workflows/ios-checks.yml` can use included compute in the private repository only after verifying an account-wide $0 hard Actions budget and available allowance. A simulator build does not provide iPhone tester distribution.
 
 ## Whole-journal insights
 
-Once connected, use **Insights → Send entire journal**. The preview shows the range through today, recorded days, reviews and any extra ChatGPT requests needed for longer journals. Expand **Preview exact text** to inspect each part. This option includes free writing, goals, guided answers, supported habits and weekly through yearly reviews. Structured social contact names and food descriptions are excluded. Names and sensitive details may still appear in your writing.
+In Android 0.19, **Insights** opens an offline overview. It counts daily entries from the first recorded day through the selected day or the end of the selected review period, capped at today. Choose a tracker or switch to **Last 7 days only**. Daily averages give each logged day equal weight. A dash means no log. Longer charts group dates and show the number of days logged in each group.
 
-Use **Insights → View latest summary** to reopen the newest reply. For a narrower selection use **Menu → AI summaries**. Its custom controls start with the last 30 days of habits.
+With Sleep and Energy enabled, choose **Compare sleep & energy**. The comparison uses total sleep and average energy recorded on the same date, with no assumption about when a night began. It shows the two groups, their median energy, exceptions and the underlying dates. **Last 7 days only** also applies to comparisons.
+
+With Exercise and Mood enabled, choose **Compare exercise & mood**. Each date contributes total exercise minutes and average mood out of five. An explicit zero counts. Days missing either log are excluded. The app highlights a difference when each group has at least three days and the medians differ by at least 15 minutes and half a mood point. These are descriptive cutoffs. The records alone cannot establish cause.
+
+In this build, tap **AI summaries** in the overview to reach the ChatGPT options below. The ChatGPT whole-journal preview runs through today even if you were viewing an earlier day. The older 0.18 build opens those options directly.
+
+Once connected, use **Insights → AI summaries → Send entire journal** on Android 0.19. The preview shows the range through today, recorded days, reviews and any extra ChatGPT requests needed for longer journals. Expand **Preview exact text** to inspect each part. This option includes free writing, goals, guided answers, supported habits and weekly through yearly reviews. Structured social contact names and food descriptions are excluded. Names and sensitive details may still appear in your writing.
+
+Use **Insights → AI summaries → View latest summary** on Android 0.19 to reopen the newest reply. For a narrower selection use **Menu → AI summaries**. Its custom controls start with the last 30 days of habits.
 
 ## Share a summary with a healthcare professional
 
@@ -20,7 +30,13 @@ Open **Menu → AI summaries → View summary → Share summary** or open your l
 
 The draft contains the selected reply, the saved date and the period covered when known. It omits the original prompt, separate journal entries, model and account details. The reply itself may repeat personal information or contain errors. Deleting the summary or withdrawing consent in Enchiridion cannot recall an external copy. The app does not automatically send anything to a clinician or maintain a contact list.
 
-## Android 0.15 private test
+## Android private test
+
+Each day starts with **Goals and intentions**, followed by **Quick log**, then **Daily reflection**. **Meal** and **Mood** come first within Quick log when enabled. Free writing and Prompts sit side by side in Daily reflection. Questions are optional. Switching views alone leaves a blank day empty. A day with only prompt answers reopens on **Prompts**. See the [tester guide](docs/TESTER-GUIDE.md).
+
+**Menu → Monthly** shows how many days contribute to each weekly bar. An exercise log of zero counts towards the average. A day with no exercise log is excluded.
+
+If **Editing paused** appears, the entry or draft could not be read. You can retry the read or open another date. A failed save stays marked for retry when Android recreates the page. Keep that page open and tap the warning until **Saved on this phone** appears. If storage is unavailable, closing the app may lose unsaved changes.
 
 The native Android app opens to today. The test application ID is `au.equinoxsolstice.enchiridion.privatebeta`. A fresh install starts with an empty journal. To preserve an existing test journal, update the same package using the same signing key. Never uninstall or clear the app to fix an update failure. Use Android 8.0 or later and synthetic entries during testing.
 
