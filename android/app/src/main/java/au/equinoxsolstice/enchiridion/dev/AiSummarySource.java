@@ -29,9 +29,29 @@ final class AiSummarySource {
         final LocalDate start, end;
         final int dayCount, reviewCount;
         final JournalRequests requests;
+        final String discovery;
+        final JournalQuestion question;
+        final boolean fictional;
 
-        private Preview(String records, LocalDate start, LocalDate end, int dayCount, int reviewCount) {
-            this.requests = new JournalRequests(records);
+        Preview(Discovery finding) { this(finding, false); }
+
+        Preview(Discovery finding, boolean example) {
+            fictional = example;
+            question = null;
+            requests = new JournalRequests(finding);
+            prompt = requests.prompt;
+            start = finding.start;
+            end = finding.end;
+            dayCount = finding.pairs.size();
+            reviewCount = 0;
+            discovery = (example ? "Fictional example · " : "") + finding.kind.title;
+        }
+
+        private Preview(String records, LocalDate start, LocalDate end, int dayCount, int reviewCount, JournalQuestion question) {
+            this.question = question;
+            fictional = false;
+            discovery = null;
+            this.requests = question == null ? new JournalRequests(records) : question.requests();
             this.prompt = requests.prompt;
             this.start = start;
             this.end = end;
@@ -44,11 +64,33 @@ final class AiSummarySource {
 
     static Preview create(JournalData data, LocalDate end, boolean fullHistory,
                           boolean includeHabits, boolean includeWriting) {
+        return selected(data, end, fullHistory ? 0 : 30, includeHabits, includeWriting, null, "");
+    }
+
+    static Preview question(JournalData data, LocalDate end, int days, boolean trackers, boolean writing,
+                            String question, String context) {
+        if (!trackers && !writing && !context.isEmpty()) {
+            JournalQuestion follow = new JournalQuestion(question, "Previous exchange only. No new entries.",
+                "No new records. Discuss the previous answer and its limitations only.", context);
+            return new Preview("", end, end, 0, 0, follow);
+        }
+        return selected(data, end, days, trackers, writing, question, context);
+    }
+
+    static Preview question(Discovery finding, String text) {
+        JournalQuestion question = new JournalQuestion(text, finding.kind.title + " · group statistics only",
+            finding.aggregateEvidence(), "");
+        return new Preview("", finding.start, finding.end, 0, 0, question);
+    }
+
+    private static Preview selected(JournalData data, LocalDate end, int days, boolean includeHabits,
+                                    boolean includeWriting, String question, String context) {
+        boolean fullHistory = days == 0;
         if (!includeHabits && !includeWriting) {
             throw new IllegalArgumentException("Choose habits, daily writing, or both.");
         }
 
-        LocalDate recentStart = end.minusDays(29);
+        LocalDate recentStart = fullHistory ? end : end.minusDays(days - 1L);
         LocalDate firstIncluded = null;
         JSONObject customHabits = includeHabits
             ? JournalData.parse(data.settings.getString("habits", "{}")) : new JSONObject();
@@ -77,7 +119,7 @@ final class AiSummarySource {
             count++;
         }
         int reviews = 0;
-        if (includeWriting && fullHistory) {
+        if (includeWriting && fullHistory && question == null) {
             for (JournalData.Period period : JournalData.Period.values()) {
                 if (period == JournalData.Period.DAY) continue;
                 for (LocalDate date : data.dates(period)) {
@@ -108,7 +150,11 @@ final class AiSummarySource {
             }
         }
         if (firstIncluded == null) throw new IllegalArgumentException("No journal records match this selection yet.");
-        return new Preview(records.toString(), fullHistory ? firstIncluded : recentStart, end, count, reviews);
+        LocalDate start = fullHistory ? firstIncluded : recentStart;
+        String categories = includeHabits ? (includeWriting ? "trackers and daily writing" : "trackers") : "daily writing";
+        String scope = start + " to " + end + " · " + categories + " · " + count + (count == 1 ? " recorded day" : " recorded days");
+        JournalQuestion ask = question == null ? null : new JournalQuestion(question, scope, records.toString(), context);
+        return new Preview(records.toString(), start, end, count, reviews, ask);
     }
 
     private static void goals(JSONObject note, JSONObject dest, String key, String label, Map<String, String> names) {

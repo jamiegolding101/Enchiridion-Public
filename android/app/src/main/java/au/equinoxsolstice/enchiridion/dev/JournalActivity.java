@@ -35,6 +35,7 @@ public final class JournalActivity extends Activity {
     private LocalDate date = LocalDate.now();
     private JSONObject note;
     private ScrollView screen;
+    private DailyBar dailyBar;
     private FrameLayout page;
     private JournalTour tourOverlay;
     private Dialog navigationDialog;
@@ -57,7 +58,7 @@ public final class JournalActivity extends Activity {
             period = Period.valueOf(state.getString("period"));
             date = LocalDate.parse(state.getString("date"));
         }
-        if (extraLock()) gate(); else open(period, date);
+        if (extraLock() || privacy().getBoolean("manualLock", false)) gate(); else open(period, date);
         JournalReminders.ensureScheduled(this);
     }
 
@@ -94,7 +95,19 @@ public final class JournalActivity extends Activity {
     private SharedPreferences privacy() { return getSharedPreferences("privacy", MODE_PRIVATE); }
     private boolean extraLock() { return privacy().getBoolean("locked", false); }
 
+    private void lockJournal() {
+        if (!getSystemService(KeyguardManager.class).isDeviceSecure()) {
+            message("Set up your phone screen lock first.");
+            return;
+        }
+        // Persist the one-off lock independently of the automatic lock preference.
+        boolean persisted = privacy().edit().putBoolean("manualLock", true).commit();
+        gate();
+        if (!persisted) message("Locked for this session only. Could not save the lock for restart.");
+    }
+
     private void gate() {
+        if (chat != null) chat.foreground(false);
         dismissTour();
         if (navigationDialog != null) navigationDialog.dismiss();
         for (Dialog dialog : new ArrayList<>(dialogs)) dialog.hide();
@@ -131,7 +144,18 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (request == 23 && result == RESULT_OK) {
+            if (locked) { page=null; screen=null; }
+            else open(period,date);
+            return;
+        }
         if (request != 2 || result != RESULT_OK) return;
+        if (!locked) return;
+        if (privacy().getBoolean("manualLock", false)
+                && !privacy().edit().remove("manualLock").commit()) {
+            message("Could not save the unlock. Please try again.");
+            return;
+        }
         locked = false;
         if (chat != null) chat.foreground(resumed);
         if (page != null && screen != null) setContentView(page);
@@ -172,15 +196,20 @@ public final class JournalActivity extends Activity {
     }
 
     private void open(Period target, LocalDate anchor) {
+        open(target, anchor, null);
+    }
+
+    private void open(Period target, LocalDate anchor, JournalSearch.Hit hit) {
         if (dirty && !save()) return;
         try { note = data.read(target, anchor); }
         catch (UnreadableEntry error) { note = null; }
         period = target;
         date = anchor;
-        promptsSelected = null;
+        promptsSelected = hit == null ? null : Boolean.valueOf(hit.prompt());
         dirty = note != null && data.hasDraft(period, date);
         draw();
         if (dirty) save();
+        if (hit != null && note != null) positionMatch(hit);
         if (note != null && period == Period.DAY && !data.settings.getBoolean("tourSeen", false)) tour(0);
     }
 
@@ -188,13 +217,15 @@ public final class JournalActivity extends Activity {
         if (note == null) return false;
         dirty = !data.save(period, date, note);
         status.setText(dirty ? SAVE_PENDING : "Saved on this phone");
+        if (dailyBar != null) dailyBar.saved(dirty, true);
         return !dirty;
     }
 
     private void refresh() {
         int offset = screen.getScrollY();
         draw();
-        screen.post(() -> screen.scrollTo(0, offset));
+        ScrollView target = screen;
+        target.post(() -> target.scrollTo(0, offset));
     }
 
     private void update() { save(); refresh(); }
@@ -211,7 +242,7 @@ public final class JournalActivity extends Activity {
         parent.addView(view);
         return view;
     }
-    private TextView label(LinearLayout parent, String text, int size, boolean bold) {
+    private TextView label(LinearLayout parent, CharSequence text, int size, boolean bold) {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextSize(size);
@@ -298,11 +329,23 @@ public final class JournalActivity extends Activity {
         layout.addView(field, new LinearLayout.LayoutParams(-1, -2));
         return field;
     }
-    private void writing(LinearLayout card, String key, String title, int lines) {
-        label(card, title, 16, true).setPadding(0, dp(9), 0, dp(5));
+    private EditText writing(LinearLayout card, String key, String title, int lines) {
+        if (period == Period.DAY || !key.equals("body")) {
+            label(card, title, 16, true).setPadding(0, dp(9), 0, dp(5));
+        } else card.setPadding(0, dp(12), 0, 0);
         EditText input = input(card, "Write here", false);
+        input.setTag("writing/" + key);
         input.setContentDescription(title);
         input.setMinLines(lines);
+        input.setLineSpacing(dp(2), 1.06f);
+        input.setMinimumHeight(dp(48));
+        input.setImeOptions(input.getImeOptions() | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setOnFocusChangeListener((v, focused) -> {
+            if (dailyBar == null || page == null || v.getRootView() != page.getRootView()) return;
+            dailyBar.editing(focused);
+            if (focused) dailyBar.saved(dirty, data.notes.contains(period.key(date)));
+        });
         input.setText(note.optString(key));
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
@@ -312,9 +355,19 @@ public final class JournalActivity extends Activity {
                 save();
             }
         });
+        return input;
     }
+    private void finishWriting() {
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+            .hideSoftInputFromWindow(screen.getWindowToken(), 0);
+        fields.requestFocus();
+        if (dailyBar != null) dailyBar.editing(false);
+        if (dirty && !save()) message("Save failed. Keep the journal open and retry.");
+    }
+
     private void draw() {
         dismissTour();
+        dailyBar = null;
         Arrays.fill(tourAnchors, null);
         page = new FrameLayout(this);
         screen = new ScrollView(this);
@@ -324,17 +377,50 @@ public final class JournalActivity extends Activity {
         fields.setPadding(dp(16), dp(10), dp(16), dp(28));
         fields.setFocusableInTouchMode(true);
         screen.addView(fields);
-        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+        LinearLayout stack = column();
+        stack.setBackgroundColor(PAPER);
+        stack.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1));
+        scrollInsets(stack, screen);
+        page.addView(stack, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(page);
+        drawContent();
+        if (note != null) {
+            dailyBar = new DailyBar(this, screen, tourAnchors, period, this::finishWriting, () -> { if (dirty) save(); });
+            stack.addView(dailyBar, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private void scrollInsets(LinearLayout stack, ScrollView journal) {
+        stack.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left, top, right, bottom;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets pad = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                view.setPadding(pad.left, pad.top, pad.right, pad.bottom);
-            } else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                left = pad.left; top = pad.top; right = pad.right; bottom = pad.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft(); top = insets.getSystemWindowInsetTop();
+                right = insets.getSystemWindowInsetRight(); bottom = insets.getSystemWindowInsetBottom();
+            }
+            boolean barShown = stack.getChildCount() > 1 && stack.getChildAt(1).getVisibility() == View.VISIBLE;
+            journal.setPadding(left, top, right, barShown ? 0 : bottom);
+            stack.setPadding(0, 0, 0, barShown ? bottom : 0);
+            if (barShown) {
+                View bar = stack.getChildAt(1);
+                bar.setPadding(left + dp(6), dp(6), right + dp(6), dp(6));
+                View focused = journal.findFocus();
+                if (focused instanceof EditText) {
+                    EditText editor = (EditText) focused;
+                    editor.post(() -> {
+                        if (editor.isFocused() && editor.getSelectionStart() >= 0)
+                            editor.bringPointIntoView(editor.getSelectionStart());
+                    });
+                }
+            }
             return insets;
         });
-        page.addView(screen, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(page);
+    }
+
+    private void drawContent() {
         LinearLayout header = row(fields);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.enchiridion_mark);
@@ -348,7 +434,28 @@ public final class JournalActivity extends Activity {
         header.addView(menu);
         tourAnchors[4] = menu;
         tourAnchors[3] = menu;
-        TextView dateTitle = label(fields, period.title(date), 30, false);
+        boolean daily = period == Period.DAY;
+        boolean otherYear = daily && date.getYear() != LocalDate.now().getYear();
+        String heading = period.title(date) + (otherYear ? " " + date.getYear() : "");
+        TextView dateTitle = label(fields, heading, otherYear ? 25 : 30, false);
+        if (daily) {
+            dateTitle.setContentDescription("Open daily calendar, " + heading);
+            // Keep the full spoken date. Abbreviate only when the actual font needs it.
+            String compact = date.format(DateTimeFormatter.ofPattern(otherYear ? "EEE, d MMM uuuu" : "EEE, d MMM"));
+            String shortest = date.format(DateTimeFormatter.ofPattern(otherYear ? "d MMM uuuu" : "d MMM"));
+            dateTitle.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int room = v.getWidth() - dateTitle.getCompoundPaddingLeft() - dateTitle.getCompoundPaddingRight();
+                String display = dateTitle.getPaint().measureText(heading) <= room ? heading
+                    : dateTitle.getPaint().measureText(compact) <= room ? compact : shortest;
+                if (!display.contentEquals(dateTitle.getText())) dateTitle.setText(display);
+            });
+            dateTitle.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, android.R.drawable.ic_menu_today, 0);
+            dateTitle.setCompoundDrawableTintList(ColorStateList.valueOf(GREEN));
+            dateTitle.setCompoundDrawablePadding(dp(6));
+            dateTitle.setMinHeight(dp(48));
+            dateTitle.setGravity(Gravity.CENTER_VERTICAL);
+            dateTitle.setOnClickListener(v -> calendar());
+        }
         dateTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
         dateTitle.setPadding(0, dp(10), 0, dp(2));
         if (Build.VERSION.SDK_INT >= 28) dateTitle.setAccessibilityHeading(true);
@@ -387,61 +494,172 @@ public final class JournalActivity extends Activity {
     }
 
     private void calendar() {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setTitle("Journal calendar");
         LinearLayout content = column();
-        content.setPadding(dp(8), dp(4), dp(8), dp(8));
+        content.setPadding(dp(10), dp(12), dp(10), dp(10));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Daily calendar")
-            .setView(scroll).setNegativeButton("Close", null).create();
+        dialog.setContentView(scroll);
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawable(surface(0xfff3f8f4, EDGE, 1, 21));
+        window.setLayout(Math.min(dp(510), page.getWidth() - dp(12)), -2);
         navigationDialog = dialog;
         calendarMonth(content, date.withDayOfMonth(1), dialog);
         showDialog(dialog);
     }
 
-    private void calendarMonth(LinearLayout content, LocalDate month, Dialog dialog) {
+    private void calendarHeader(LinearLayout content, String unit, String title, Runnable back,
+                                Runnable choose, Runnable next) {
         content.removeAllViews();
         LinearLayout bar = row(content);
-        Button previous = actionButton("‹");
-        previous.setContentDescription("Previous month");
-        previous.setOnClickListener(view -> calendarMonth(content, month.minusMonths(1), dialog));
-        bar.addView(previous);
-        String monthName = month.format(DateTimeFormatter.ofPattern("MMMM uuuu"));
-        TextView heading = label(bar, monthName, 18, true);
-        heading.setGravity(Gravity.CENTER);
-        heading.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        Button next = actionButton("›");
-        next.setContentDescription("Next month");
-        next.setOnClickListener(view -> calendarMonth(content, month.plusMonths(1), dialog));
-        bar.addView(next);
+        Button left = actionButton("‹"), right = actionButton("›");
+        left.setContentDescription("Previous " + unit);
+        right.setContentDescription("Next " + unit);
+        left.setOnClickListener(v -> back.run());
+        right.setOnClickListener(v -> next.run());
+        left.setTextSize(22);
+        right.setTextSize(22);
+        bar.addView(left, new LinearLayout.LayoutParams(dp(48), -2));
+        Button heading = button(bar, title, choose);
+        heading.setTextSize(16);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setContentDescription(unit.equals("month") ? "Choose month and year" : "Return to calendar");
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        bar.addView(right, new LinearLayout.LayoutParams(dp(48), -2));
+    }
+
+    private int calendarColour(Period kind) {
+        switch (kind) {
+            case WEEK: return 0xff355c81;
+            case MONTH: return 0xff695281;
+            case QUARTER: return 0xff894522;
+            case YEAR: return 0xff17636b;
+            default: return GREEN;
+        }
+    }
+
+    private void calendarTile(LinearLayout line, Period kind, String title, String spoken,
+                              boolean saved, boolean current, Runnable openEntry) {
+        int tint = calendarColour(kind);
+        boolean compact = kind == Period.DAY || kind == Period.WEEK;
+        Button tile = actionButton(title);
+        tile.setContentDescription(spoken);
+        tile.setOnClickListener(view -> openEntry.run());
+        tile.setSelected(current);
+        tile.setTextSize(compact ? 14 : 13);
+        tile.setTextColor(saved ? 0xffffffff : tint);
+        tile.setPadding(0, dp(2), 0, dp(2));
+        tile.setIncludeFontPadding(false);
+        if (current) tile.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        int light = kind == Period.DAY ? 0xfff3f8f4 : 0x12000000 | (tint & 0xffffff);
+        int edge = current ? (saved ? 0xffb0e1bf : tint) : (saved ? tint : light);
+        GradientDrawable fill = surface(saved ? tint : light, edge, current ? 2 : 0, 12);
+        tile.setBackground(new android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(0x35347862), fill, null));
+        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -1, 1);
+        cell.setMargins(dp(1), dp(1), dp(1), dp(1));
+        line.addView(tile, cell);
+    }
+
+    private void calendarReview(LinearLayout row, Period kind, LocalDate anchor, String caption, Dialog dialog) {
+        boolean saved = data.hasEntry(kind, anchor);
+        String description = kind.label + " review, " + kind.title(anchor) + (saved ? ", entry saved" : ", empty");
+        String text = kind == Period.WEEK ? caption + (saved ? "\n•" : "")
+            : kind.label + "\n" + caption + (saved ? " •" : "");
+        calendarTile(row, kind, text, description, saved, false, () -> { dialog.dismiss(); open(kind, anchor); });
+    }
+
+    private void calendarMonth(LinearLayout content, LocalDate month, Dialog dialog) {
+        String monthName = Period.MONTH.title(month);
+        calendarHeader(content, "month", monthName + "  ▾",
+            () -> calendarMonth(content, month.minusMonths(1), dialog),
+            () -> calendarYear(content, month, dialog),
+            () -> calendarMonth(content, month.plusMonths(1), dialog));
         LinearLayout weekdays = row(content);
         for (DayOfWeek weekday : DayOfWeek.values()) {
-            TextView day = label(weekdays,
-                weekday.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()), 13, true);
+            String name = weekday.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault());
+            TextView day = label(weekdays, name, 12, true);
+            day.setPadding(0, dp(7), 0, dp(4));
+            day.setTextColor(MUTED);
             day.setGravity(Gravity.CENTER);
             day.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         }
-        int offset = month.getDayOfWeek().getValue() - 1;
-        for (int n = 1 - offset; n <= month.lengthOfMonth();) {
+        LocalDate firstWeek = Period.WEEK.start(month);
+        LocalDate end = month.plusMonths(1);
+        for (LocalDate monday = firstWeek; monday.isBefore(end); monday = monday.plusWeeks(1)) {
             LinearLayout week = row(content);
-            for (int col = 0; col < 7; col++, n++) {
-                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
-                if (n < 1 || n > month.lengthOfMonth()) {
-                    week.addView(new Space(this), cell);
+            for (int col = 0; col < 7; col++) {
+                LocalDate day = monday.plusDays(col);
+                if (day.isBefore(month) || !day.isBefore(end)) {
+                    // Match the buttons' height policy. A wrap-content Space collapses partial weeks.
+                    LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(0, -1, 1);
+                    gap.setMargins(dp(1), 0, dp(1), 0);
+                    week.addView(new Space(this), gap);
                     continue;
                 }
-                LocalDate day = month.withDayOfMonth(n);
-                boolean saved = data.hasDailyEntry(day);
-                Button pick = actionButton(Integer.toString(n) + (saved ? "\n•" : ""));
-                pick.setPadding(0, dp(2), 0, dp(2));
-                pick.setSelected(day.equals(date));
-                if (day.equals(date)) pick.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                pick.setContentDescription(day.format(DateTimeFormatter.ofPattern("EEEE d MMMM uuuu"))
-                    + (saved ? ", entry saved" : ", empty"));
-                pick.setOnClickListener(view -> { dialog.dismiss(); open(Period.DAY, day); });
-                week.addView(pick, cell);
+                boolean saved = data.hasEntry(Period.DAY, day);
+                boolean event = false;
+                if (saved) {
+                    try { event = array(data.read(Period.DAY, day), "milestones").length() > 0; }
+                    catch (UnreadableEntry ignored) { /* Keep the recorded marker. */ }
+                }
+                String spoken = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM uuuu"))
+                    + (saved ? ", entry saved" : ", empty") + (event ? ", milestone" : "");
+                calendarTile(week, Period.DAY, day.getDayOfMonth() + (event ? "\n★" : saved ? "\n•" : ""), spoken,
+                    saved, day.equals(date), () -> { dialog.dismiss(); open(Period.DAY, day); });
             }
         }
-        label(content, "•  Saved daily entry", 14, false).setPadding(dp(4), dp(6), 0, 0);
+        LinearLayout key = row(content);
+        key.setPadding(dp(3), dp(9), dp(3), dp(4));
+        TextView weeks = label(key, "Weekly reviews", 14, true);
+        weeks.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        label(key, "• Entry recorded", 12, false).setTextColor(MUTED);
+        LinearLayout numbers = row(content);
+        for (LocalDate monday = firstWeek; monday.isBefore(end); monday = monday.plusWeeks(1)) {
+            // A shared week must open the same review from either month, keeping the browsed month in view.
+            LocalDate anchor = monday.isBefore(month) ? month : monday;
+            calendarReview(numbers, Period.WEEK, anchor, "W" + Period.WEEK.weekNumber(anchor), dialog);
+        }
+        LinearLayout longer = row(content);
+        longer.setPadding(0, dp(6), 0, dp(7));
+        calendarReview(longer, Period.MONTH, month, month.format(DateTimeFormatter.ofPattern("MMM")), dialog);
+        calendarReview(longer, Period.QUARTER, month, Period.QUARTER.title(month).split(" · ")[0], dialog);
+        calendarReview(longer, Period.YEAR, month, Period.YEAR.title(month), dialog);
+        LinearLayout actions = row(content);
+        button(actions, "Jump to date", () -> {
+            LocalDate initial = month.equals(date.withDayOfMonth(1)) ? date : month;
+            DatePickerDialog picker = new DatePickerDialog(this, (view, year, monthIndex, day) -> {
+                dialog.dismiss();
+                open(Period.DAY, LocalDate.of(year, monthIndex + 1, day));
+            }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
+            picker.setButton(DialogInterface.BUTTON_POSITIVE, "Open day", picker);
+            picker.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", picker);
+            showDialog(picker);
+        });
+        button(actions, "Go to today", () -> { dialog.dismiss(); open(Period.DAY, LocalDate.now()); });
+        button(actions, "Close", dialog::dismiss);
+    }
+
+    private void calendarYear(LinearLayout content, LocalDate selected, Dialog dialog) {
+        calendarHeader(content, "year", Period.YEAR.title(selected) + "  ▴",
+            () -> calendarYear(content, selected.minusYears(1), dialog),
+            () -> calendarMonth(content, selected, dialog),
+            () -> calendarYear(content, selected.plusYears(1), dialog));
+        label(content, "• Monthly entry recorded", 14, false).setPadding(dp(5), dp(10), 0, dp(8));
+        for (int start = 1; start <= 12; start += 3) {
+            LinearLayout months = row(content);
+            for (int col = 0; col < 3; col++) {
+                LocalDate month = selected.withMonth(start + col);
+                boolean saved = data.hasEntry(Period.MONTH, month);
+                String title = month.format(DateTimeFormatter.ofPattern("MMM")) + (saved ? " •" : "");
+                String spoken = Period.MONTH.title(month) + (saved ? ", monthly entry saved" : ", empty");
+                calendarTile(months, Period.MONTH, title, spoken, saved, month.equals(selected),
+                    () -> calendarMonth(content, month, dialog));
+            }
+        }
+        button(content, "Back to calendar", () -> calendarMonth(content, selected, dialog));
     }
 
     private LinearLayout form() {
@@ -465,7 +683,9 @@ public final class JournalActivity extends Activity {
     }
 
     private void editDialog(String title, LinearLayout form, EditText focus, Consumer<AlertDialog> submit, Runnable remove) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(form)
+        ScrollView editor = new ScrollView(this);
+        editor.addView(form);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(editor)
             .setNegativeButton("Cancel", null).setPositiveButton("Save", null);
         if (remove != null) builder.setNeutralButton("Remove", (dialog, which) ->
             showDialog(new AlertDialog.Builder(this).setMessage("Remove this log?")
@@ -473,10 +693,12 @@ public final class JournalActivity extends Activity {
                 .setPositiveButton("Remove", (confirmation, action) -> remove.run()).create()));
         AlertDialog dialog = builder.create();
         focus.requestFocus();
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         showDialog(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> submit.accept(dialog));
-        focus.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        focus.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         focus.setOnEditorActionListener((view, event, key) -> {
             if (event != EditorInfo.IME_ACTION_DONE) return false;
             submit.accept(dialog);
@@ -492,6 +714,10 @@ public final class JournalActivity extends Activity {
 
     private void dailyGoals() {
         LinearLayout plan = tourSection(0, "🎯 Goals and intentions");
+        for (JSONObject event : objects(array(note, "milestones")))
+            button(plan, "★  " + event.optString("title"), () -> {
+                if (!dirty || save()) milestoneDetail(null, date, event);
+            });
         writing(plan, "intention", "What is my intention today?", 1);
         if (note.opt("goals") instanceof String) writing(plan, "goals", "Earlier goals for today", 2);
         List<JSONObject> weekly, tasks;
@@ -561,7 +787,11 @@ public final class JournalActivity extends Activity {
             {"support", "What support, rest or boundary did I need?"},
             {"tomorrow", "What did today teach me about what would help tomorrow?"}
         };
-        LinearLayout card = tourSection(2, "Daily reflection");
+        reflection("Daily reflection", "What’s on my mind?", "Write here", questions);
+    }
+
+    private void reflection(String title, String bodyLabel, String hint, String[][] questions) {
+        LinearLayout card = tourSection(2, title);
         RadioGroup modes = new RadioGroup(this);
         modes.setOrientation(LinearLayout.HORIZONTAL);
         card.addView(modes, new LinearLayout.LayoutParams(-1, -2));
@@ -570,7 +800,19 @@ public final class JournalActivity extends Activity {
         LinearLayout journal = column(), reminders = column();
         card.addView(journal);
         card.addView(reminders);
-        writing(journal, "body", "What’s on my mind?", 4);
+        EditText body = writing(journal, "body", bodyLabel, 4);
+        body.setHint(hint);
+        // Give the last card a full reading area so Reflect can scroll past the trackers.
+        // A soft keyboard must not shrink the editor around the insertion point.
+        ScrollView viewport = screen;
+        int endPadding = fields.getPaddingBottom();
+        viewport.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (body.isFocused() && r - l == or - ol && b - t < ob - ot) return;
+            int available = viewport.getHeight() - viewport.getPaddingTop() - viewport.getPaddingBottom();
+            int space = available - journal.getTop() - body.getTop() - card.getPaddingBottom() - endPadding;
+            int minimum = Math.max(dp(48), space);
+            if (body.getMinimumHeight() != minimum) body.setMinimumHeight(minimum);
+        });
         label(reminders, "Optional reminders. Answer any that help.", 15, false)
             .setPadding(0, dp(12), 0, dp(4));
         guided(reminders, questions);
@@ -681,24 +923,24 @@ public final class JournalActivity extends Activity {
     }
 
     private void weekly() {
-        LinearLayout goals = section("This week’s goals");
+        LinearLayout goals = tourSection(0, "This week’s goals");
         try { weeklyGoals(goals); }
         catch (UnreadableEntry error) { label(goals, error.getMessage() + " Weekly goals are unavailable.", 15, false); }
-        charts(Period.WEEK);
-        LinearLayout review = section("🪞 Weekly reflection");
         String plan = "";
         try { plan = data.read(Period.WEEK, date.minusWeeks(1)).optString("plan"); }
-        catch (UnreadableEntry error) { label(review, error.getMessage(), 15, false); }
+        catch (UnreadableEntry error) { label(goals, error.getMessage(), 15, false); }
         if (!plan.isEmpty()) {
-            label(review, "Last week’s improvement plan", 15, true);
-            label(review, plan, 16, false);
+            label(goals, "Last week’s plan", 15, true);
+            label(goals, plan, 16, false);
         }
-        guided(review, new String[][] {
+        charts(Period.WEEK);
+        reflection("Weekly reflection", "Reflection on the past week",
+            "What helped this week? What would I try next week?", new String[][] {
+            {"plan", "What will I put into practice next week?"},
             {"improved", "Did I improve?"}, {"how", "How did I improve?"},
             {"amount", "How much improvement did I notice?"}, {"further", "How could I improve further?"},
-            {"better", "How could I have done better this week?"}, {"plan", "What will I put into practice next week?"}
+            {"better", "How could I have done better this week?"}
         });
-        writing(review, "body", "Reflection on the past week", 4);
         LinearLayout next = section("Goals for next week");
         LocalDate nextWeek = Period.WEEK.shift(date, 1);
         List<JSONObject> intentions;
@@ -720,7 +962,7 @@ public final class JournalActivity extends Activity {
     }
 
     private void monthly() {
-        LinearLayout plan = section("🌱 Monthly intentions");
+        LinearLayout plan = tourSection(0, "🌱 Monthly intentions");
         List<JSONObject> intentions = objects(array(note, "intentions"));
         for (JSONObject intention : intentions) check(plan, intention, "", "intentionsDone");
         button(plan, "Add intention", () -> goalEditor("intentions", "Monthly intention", "", Collections.emptyList(), null));
@@ -742,15 +984,14 @@ public final class JournalActivity extends Activity {
         LinearLayout links = section("Weekly reviews");
         for (LocalDate week = Period.WEEK.start(Period.MONTH.start(date));
              week.isBefore(Period.MONTH.shift(date, 1)); week = week.plusWeeks(1)) {
-            reviewLink(links, Period.WEEK, week, "body", "how", "better", "plan");
+            reviewLink(links, Period.WEEK, week, "body", "plan", "improved", "how", "amount", "further", "better");
         }
         charts(Period.MONTH);
-        LinearLayout review = section("🪞 Monthly reflection");
-        guided(review, new String[][] {
+        reflection("Monthly reflection", "Reflection on the month",
+            "Which weeks felt different? What changed in my routine?", new String[][] {
             {"monthReview", "What progress did I make on my goals this month?"},
             {"differences", "What might explain the differences between weeks?"}, {"mitigate", "What could I change to help?"}
         });
-        writing(review, "body", "Reflection on the month", 4);
     }
 
     private void monthlyWeeklyGoals(LinearLayout card) {
@@ -800,28 +1041,30 @@ public final class JournalActivity extends Activity {
     }
 
     private void quarterly() {
-        LinearLayout links = section("Review these three months");
+        LinearLayout links = tourSection(0, "Review these three months");
         for (int index = 0; index < 3; index++) {
             LocalDate month = Period.QUARTER.start(date).plusMonths(index);
-            button(links, Period.MONTH.title(month), () -> open(Period.MONTH, month));
+            reviewLink(links, Period.MONTH, month, "body", "monthReview", "differences", "mitigate");
         }
-        LinearLayout review = section("🪞 Quarterly reflection");
-        writing(review, "quarterReview", "What stands out across these three months?", 2);
-        writing(review, "body", "Reflection on the quarter", 4);
+        charts(Period.QUARTER);
+        reflection("Quarterly reflection", "Reflection on the quarter",
+            "Looking across three months, which changes lasted?", new String[][] {
+            {"quarterReview", "What stands out across these three months?"}
+        });
     }
 
     private void yearly() {
-        LinearLayout links = section("Quarterly reviews");
+        LinearLayout links = tourSection(0, "Quarterly reviews");
         for (int index = 0; index < 4; index++) {
             LocalDate quarter = Period.YEAR.start(date).plusMonths(index * 3L);
-            reviewLink(links, Period.QUARTER, quarter, "quarterReview", "body");
+            reviewLink(links, Period.QUARTER, quarter, "body", "quarterReview");
         }
-        LinearLayout review = section("🪞 Yearly reflection");
-        guided(review, new String[][] {
+        charts(Period.YEAR);
+        reflection("Yearly reflection", "Reflection on the year",
+            "What were my turning points this year? What do I want to carry forward?", new String[][] {
             {"best", "What mattered most this year?"}, {"learnt", "What did I learn about what supported me?"},
             {"next", "What would I like to carry into next year?"}
         });
-        writing(review, "body", "Reflection on the year", 4);
     }
 
     private void reviewLink(LinearLayout card, Period period, LocalDate anchor, String... keys) {
@@ -838,7 +1081,7 @@ public final class JournalActivity extends Activity {
             preview.setPadding(dp(8), 0, dp(8), dp(8));
             return;
         }
-        label(card, "No reflection yet", 14, false).setPadding(dp(8), 0, dp(8), dp(8));
+
     }
 
     private JSONObject habits() { return parse(data.settings.getString("habits", "{}")); }
@@ -883,8 +1126,14 @@ public final class JournalActivity extends Activity {
             String key = item.first, name = item.second;
             if (index % columns == 0) line = row(card);
             Runnable log = key.equals("Socialising") ? this::socialEditor
+                : key.equals("Mood") ? this::quickMood
                 : () -> record(key, -1, key.equals("Food") ? name : "");
             Button tile = button(line, name, log);
+            if (key.equals("Mood") || (key.equals("Food") && name.equals("Meal"))) {
+                tile.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x2419634f), focusSurface(0xfff5f9f2, 0xff719984, 13), null));
+                tile.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            }
             tile.getLayoutParams().height = LinearLayout.LayoutParams.MATCH_PARENT;
             tile.setMinHeight(dp(52));
             tile.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -1003,6 +1252,72 @@ public final class JournalActivity extends Activity {
         });
     }
 
+    private void quickMood() {
+        LinearLayout panel = form();
+        label(panel, "Tap a rating to save it.", 16, false);
+        LinearLayout labels = row(panel);
+        TextView low = label(labels, "1 · Low", 14, true);
+        low.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        label(labels, "5 · High", 14, true);
+        labels.setPadding(dp(3), dp(16), dp(3), dp(5));
+        LinearLayout choices = row(panel);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("How is your mood?")
+            .setView(panel).setNegativeButton("Cancel", null).create();
+        for (int n = 1; n <= 5; n++) {
+            String score = String.valueOf(n);
+            Button choice = button(choices, score, () -> {
+                if (!dialog.isShowing() || locked) return;
+                dialog.dismiss();
+                JSONObject entry = new JSONObject();
+                put(entry, "value", score);
+                put(entry, "unit", unit("Mood"));
+                appendRecord("Mood", array(note, "Mood"), entry);
+                update();
+            });
+            choice.setPadding(0, dp(6), 0, dp(6));
+            choice.setTextSize(18);
+            choice.setMinHeight(dp(54));
+            choice.setContentDescription("Save mood " + score + " out of 5");
+        }
+        showDialog(dialog);
+    }
+
+    // Stay on this device. Never suggest food from later dates, snacks or damaged records.
+    private void recentMeals(LinearLayout panel, EditText field) {
+        List<String> meals = new ArrayList<>();
+        for (int offset = 0; offset < 7 && meals.size() < 2; offset++) {
+            JSONObject day;
+            try { day = offset == 0 ? note : data.read(Period.DAY, date.minusDays(offset)); }
+            catch (UnreadableEntry unavailable) { continue; }
+            JSONArray food = array(day, "Food");
+            for (int i = food.length() - 1; i >= 0 && meals.size() < 2; i--) {
+                JSONObject entry = food.optJSONObject(i);
+                if (entry == null || !"Meal".equals(entry.optString("kind", "Meal"))) continue;
+                String value = entry.optString("value").trim();
+                if (!value.isEmpty() && meals.stream().noneMatch(value::equalsIgnoreCase)) meals.add(value);
+            }
+        }
+        if (meals.isEmpty()) return;
+        label(panel, "Recent meals · tap to fill", 14, true).setPadding(0, dp(12), 0, dp(3));
+        for (String meal : meals) {
+            Button recent = button(panel, meal, () -> {
+                field.setText(meal);
+                field.requestFocus();
+                field.setSelection(field.length());
+            });
+            recent.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            recent.setContentDescription("Use recent meal: " + meal);
+            recent.setMaxLines(1);
+            recent.setEllipsize(TextUtils.TruncateAt.END);
+        }
+    }
+
+    private void appendRecord(String key, JSONArray records, JSONObject entry) {
+        put(entry, "time", LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")));
+        records.put(entry);
+        put(note, key, records);
+    }
+
     private void record(String key, int index, String kind) {
         JSONArray records = array(note, key);
         JSONObject old = records.optJSONObject(index);
@@ -1010,6 +1325,7 @@ public final class JournalActivity extends Activity {
         String unit = old == null ? unit(key) : old.optString("unit", unit(key));
         LinearLayout form = form();
         EditText field = input(form, food ? "What did you have?" : "Amount (" + unit + ")", true);
+        if (food && old == null && "Meal".equals(kind)) recentMeals(form, field);
         if (!food) numeric(field, false);
         if (old != null) {
             field.setText(old.optString("value"));
@@ -1031,11 +1347,8 @@ public final class JournalActivity extends Activity {
             put(record, "value", text);
             if (food) put(record, "kind", foodKind == null ? kind : foodKind.getSelectedItem());
             else put(record, "unit", unit);
-            if (old == null) {
-                put(record, "time", LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")));
-                records.put(record);
-            }
-            put(note, key, records);
+            if (old == null) appendRecord(key, records, record);
+            else put(note, key, records);
             dialog.dismiss();
             update();
         }, old == null ? null : () -> {
@@ -1063,37 +1376,91 @@ public final class JournalActivity extends Activity {
         return key.equals("Water") ? value / waterFactor(waterUnit()) : value;
     }
 
-    private void charts(Period review) {
-        List<String> keys = trackers(false);
-        if (keys.isEmpty()) return;
-        LinearLayout legend = section(review == Period.WEEK ? "Compare days" : "Compare weeks");
-        label(legend, "✓ Target met   ○ Target missed   — No log", 15, false);
-        if (review == Period.MONTH) {
-            label(legend, "Averages use logged days only. Meals and snacks show totals. Both count days with any food log. Social contact shows the share of Yes answers.", 14, false);
-        }
+    private String reviewTracker;
 
+    private void charts(Period review) {
+        Period bucket = review == Period.YEAR ? Period.QUARTER : review == Period.QUARTER ? Period.MONTH
+            : review == Period.MONTH ? Period.WEEK : Period.DAY;
+        String title = bucket == Period.DAY ? "Compare days" : bucket == Period.WEEK ? "Compare weeks"
+            : bucket == Period.MONTH ? "Compare months" : "Compare quarters";
+        LinearLayout card = tourSection(1, title);
+        List<String> keys = trackers(false);
+        if (keys.isEmpty()) {
+            button(card, "Choose trackers", this::trackerMenu);
+            return;
+        }
         List<LocalDate> dates = new ArrayList<>();
         List<List<JSONObject>> groups = new ArrayList<>();
+        Set<String> logged = new HashSet<>();
         LocalDate end = review.shift(date, 1);
         for (LocalDate day = review.start(date); day.isBefore(end); day = day.plusDays(1)) {
-            if (dates.isEmpty() || review == Period.WEEK || day.getDayOfWeek() == DayOfWeek.MONDAY) {
+            // Start the first partial week on the first of the month, not the previous Monday.
+            if (dates.isEmpty() || bucket.start(day).equals(day)) {
                 dates.add(day);
                 groups.add(new ArrayList<>());
             }
-            try { groups.get(groups.size() - 1).add(data.read(Period.DAY, day)); }
-            catch (UnreadableEntry error) {
-                label(legend, error.getMessage() + " Charts are unavailable for this period.", 15, true);
-                return;
+            JSONObject readings = new JSONObject();
+            if (data.notes.contains(Period.DAY.key(day)) || data.hasDraft(Period.DAY, day)) {
+                try {
+                    JSONObject entry = data.read(Period.DAY, day);
+                    // Retain tracking fields only while switching between charts.
+                    for (String key : keys) {
+                        if (!Double.isFinite(value(entry, key, "Meal"))) continue;
+                        logged.add(key);
+                        put(readings, key, entry.opt(key));
+                        if (key.equals("Socialising")) put(readings, "social", entry.opt("social"));
+                    }
+                } catch (UnreadableEntry error) {
+                    label(card, error.getMessage() + " Charts are unavailable for this period.", 15, true);
+                    return;
+                }
             }
+            groups.get(groups.size() - 1).add(readings);
         }
-        for (String key : keys) {
-            LinearLayout chart = section(trackerName(key));
-            if (key.equals("Food")) {
-                series(chart, key, "Meal", review, dates, groups);
-                series(chart, key, "Snack", review, dates, groups);
-            } else if (key.equals("Socialising")) socialChart(chart, review, dates, groups);
-            else series(chart, key, "", review, dates, groups);
+        if (logged.isEmpty()) {
+            label(card, "No tracking logs for this period yet.", 15, false);
+            return;
         }
+        keys.removeIf(key -> !logged.contains(key));
+        String[] names = new String[keys.size()];
+        for (int i = 0; i < keys.size(); i++) names[i] = trackerName(keys.get(i));
+        Spinner metric = picker(card, "Review tracker", names);
+        int initial = keys.indexOf(reviewTracker);
+        if (initial < 0) initial = Math.max(0, keys.indexOf("Mood"));
+        metric.setSelection(initial);
+        LinearLayout chart = column();
+        card.addView(chart);
+        showReviewChart(chart, keys.get(initial), review, dates, groups);
+        metric.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onNothingSelected(AdapterView<?> parent) {}
+            public void onItemSelected(AdapterView<?> parent, View view, int index, long id) {
+                String key = keys.get(index);
+                if (key.equals(chart.getTag()) || page == null || metric.getRootView() != page.getRootView()) return;
+                reviewTracker = key;
+                showReviewChart(chart, key, review, dates, groups);
+            }
+        });
+    }
+
+    private void showReviewChart(LinearLayout chart, String key, Period review,
+                                 List<LocalDate> dates, List<List<JSONObject>> groups) {
+        chart.removeAllViews();
+        chart.setTag(key);
+        boolean food = key.equals("Food"), social = key.equals("Socialising");
+        if (review != Period.WEEK) {
+            String method = food ? "Totals on days with food logs." : social ? "Yes responses out of days logged."
+                : "Daily average on logged days only.";
+            label(chart, method + "  — No log", 14, false).setTextColor(MUTED);
+        } else {
+            boolean targets = !social && (Double.isFinite(target(key, food ? "Meal" : ""))
+                || (food && Double.isFinite(target(key, "Snack"))));
+            label(chart, targets ? "✓ Target met   ○ Target missed   — No log" : "— No log", 14, false).setTextColor(MUTED);
+        }
+        if (food) {
+            series(chart, key, "Meal", review, dates, groups);
+            series(chart, key, "Snack", review, dates, groups);
+        } else if (social) socialChart(chart, review, dates, groups);
+        else series(chart, key, "", review, dates, groups);
     }
 
     private void series(LinearLayout chart, String key, String kind, Period review,
@@ -1118,7 +1485,7 @@ public final class JournalActivity extends Activity {
             String detail = point.logged == 0 ? "—" : format(displayValue(key, point.amount)) + unit;
             if (review == Period.WEEK && point.logged > 0 && hasTarget) detail += point.met == 1 ? "  ✓" : "  ○";
             chartRow(chart, captions.get(index), columnWidth, detail, point.amount / Math.max(max, Double.MIN_NORMAL));
-            if (review == Period.MONTH) chartCoverage(chart, point, hasTarget);
+            if (review != Period.WEEK) chartCoverage(chart, point, hasTarget);
         }
     }
 
@@ -1126,6 +1493,8 @@ public final class JournalActivity extends Activity {
         List<String> captions = new ArrayList<>();
         for (LocalDate day : dates) {
             String title = review == Period.WEEK ? day.format(DateTimeFormatter.ofPattern("EEE d"))
+                : review == Period.QUARTER ? day.format(DateTimeFormatter.ofPattern("MMM"))
+                : review == Period.YEAR ? Period.QUARTER.title(day).split(" · ")[0]
                 : Period.WEEK.title(day).split(" · ")[0];
             captions.add(title.replace(' ', '\u00a0'));
         }
@@ -1176,7 +1545,7 @@ public final class JournalActivity extends Activity {
             String detail = point.logged == 0 ? "—" : review == Period.WEEK ? (point.total == 1 ? "Yes" : "No")
                 : (int) point.total + "/" + point.logged + " yes";
             chartRow(chart, captions.get(index), width, detail, point.amount);
-            if (review == Period.MONTH) chartCoverage(chart, point, false);
+            if (review != Period.WEEK) chartCoverage(chart, point, false);
         }
         Map<String, Integer> recurring = socialContacts(groups);
         if (!recurring.isEmpty()) {
@@ -1184,6 +1553,469 @@ public final class JournalActivity extends Activity {
             recurring.forEach((name, count) -> label(chart, name + " · " + count + " days", 14, false));
             label(chart, "Who else would I like to spend time with?", 14, false);
         }
+    }
+
+    private static final DateTimeFormatter EVENT_DATE = DateTimeFormatter.ofPattern("d MMM uuuu");
+
+    private void milestones() {
+        if (dirty && !save()) return;
+        LinearLayout list = form();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        AlertDialog timeline = new AlertDialog.Builder(this).setTitle("Milestones").setView(scroll)
+            .setNegativeButton("Close", null).create();
+        accent(button(list, "Add milestone", () -> milestoneEditor(timeline, date, null, null)));
+        TextView state = label(list, "Looking on this phone…", 14, false);
+        state.setTextColor(MUTED);
+        state.setPadding(0, dp(8), 0, dp(8));
+        showDialog(timeline);
+        JournalData source = data;
+        INSIGHT_WORK.execute(() -> {
+            List<Pair<LocalDate, JSONObject>> events = new ArrayList<>();
+            int skipped = 0;
+            List<LocalDate> days = source.dates(Period.DAY);
+            Collections.reverse(days);
+            for (LocalDate day : days) {
+                try {
+                    for (JSONObject item : objects(array(source.read(Period.DAY, day), "milestones")))
+                        events.add(Pair.create(day, item));
+                } catch (UnreadableEntry ex) { skipped++; }
+            }
+            String statusLine = events.isEmpty() ? "Mark a change in your life, like starting a job or moving house."
+                : "Newest first  ·  On this phone";
+            String caption = skipped == 0 ? statusLine : statusLine + "\nDays that couldn’t be read: " + skipped;
+            runOnUiThread(() -> {
+                if (!dialogs.contains(timeline) || isDestroyed()) return;
+                state.setText(caption);
+                milestonePage(list, timeline, events, 0);
+            });
+        });
+    }
+
+    private void milestonePage(LinearLayout list, Dialog timeline, List<Pair<LocalDate, JSONObject>> events, int start) {
+        int end = Math.min(events.size(), start + 25);
+        for (int i = start; i < end; i++) {
+            Pair<LocalDate, JSONObject> event = events.get(i);
+            label(list, "★  " + event.first.format(EVENT_DATE), 14, true).setTextColor(GREEN);
+            Button link = button(list, event.second.optString("title"),
+                () -> milestoneDetail(timeline, event.first, event.second));
+            link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        }
+        if (end < events.size()) {
+            Button more = button(list, "Show earlier milestones", () -> {});
+            more.setOnClickListener(v -> { list.removeView(more); milestonePage(list, timeline, events, end); });
+        }
+    }
+
+    private void milestoneEditor(Dialog timeline, LocalDate initial, Dialog parent, JSONObject previous) {
+        LinearLayout content = form();
+        LocalDate[] selected = {initial};
+        Button when = button(content, initial.format(EVENT_DATE), () -> {});
+        when.setContentDescription("Milestone date");
+        when.setOnClickListener(v -> {
+            LocalDate start = selected[0];
+            DatePickerDialog picker = new DatePickerDialog(this, (view, y, m, d) -> {
+                selected[0] = LocalDate.of(y, m + 1, d);
+                when.setText(selected[0].format(EVENT_DATE));
+            }, start.getYear(), start.getMonthValue() - 1, start.getDayOfMonth());
+            picker.setButton(DialogInterface.BUTTON_POSITIVE, "Set date", picker);
+            showDialog(picker);
+        });
+        EditText title = input(content, "Milestone title", true);
+        EditText detail = input(content, "Optional note", false);
+        for (EditText field : new EditText[]{title, detail}) {
+            field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            field.setSaveEnabled(false);
+        }
+        label(content, "Saved with this day. Not included in AI summaries.", 14, false).setTextColor(MUTED);
+        if (previous != null) {
+            when.setEnabled(false);
+            title.setText(previous.optString("title"));
+            detail.setText(previous.optString("note"));
+        }
+        String id = previous == null ? UUID.randomUUID().toString() : previous.optString("id");
+        editDialog(previous == null ? "Add milestone" : "Edit milestone", content, title, editor -> {
+            String text = title.getText().toString().trim();
+            if (text.isEmpty()) { title.setError("Give this milestone a title"); return; }
+            JSONObject event = new JSONObject();
+            put(event, "id", id);
+            put(event, "title", text);
+            put(event, "note", detail.getText().toString().trim());
+            if (!saveMilestone(selected[0], event, false)) return;
+            editor.dismiss();
+            if (parent != null) parent.dismiss();
+            if (timeline != null) { timeline.dismiss(); milestones(); }
+        });
+    }
+
+    private boolean saveMilestone(LocalDate day, JSONObject event, boolean remove) {
+        if (locked || event.optString("id").isEmpty()) return false;
+        JSONObject record;
+        try { record = data.read(Period.DAY, day); }
+        catch (UnreadableEntry ex) { message(ex.getMessage()); return false; }
+        if (record.has("milestones") && record.optJSONArray("milestones") == null) {
+            message("Milestones could not be read. The day was left unchanged."); return false;
+        }
+        JSONArray events = array(record, "milestones");
+        for (int i = events.length() - 1; i >= 0; i--) {
+            JSONObject old = events.optJSONObject(i);
+            if (old != null && old.optString("id").equals(event.optString("id"))) events.remove(i);
+        }
+        if (!remove) events.put(event);
+        if (events.length() == 0) record.remove("milestones");
+        else put(record, "milestones", events);
+        boolean ok = data.save(Period.DAY, day, record);
+        if (period == Period.DAY && date.equals(day)) {
+            note = record;
+            dirty = !ok;
+            refresh();
+        }
+        if (!ok) message("Couldn’t finish saving. Keep this open and try again.");
+        return ok;
+    }
+
+    private void milestoneDetail(Dialog timeline, LocalDate day, JSONObject event) {
+        LinearLayout content = form();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog detail = new AlertDialog.Builder(this).setTitle(day.format(EVENT_DATE)).setView(scroll)
+            .setNegativeButton("Back", null).create();
+        label(content, event.optString("title"), 19, true).setTextColor(GREEN);
+        if (!event.optString("note").isEmpty()) label(content, event.optString("note"), 15, false);
+        milestoneComparison(content, day);
+        button(content, "Open day", () -> {
+            detail.dismiss();
+            if (timeline != null) timeline.dismiss();
+            open(Period.DAY, day);
+        });
+        button(content, "Edit milestone", () -> milestoneEditor(timeline, day, detail, event));
+        button(content, "Remove milestone", () -> showDialog(new AlertDialog.Builder(this)
+            .setMessage("Remove just this milestone? Your other writing and logs will stay on this day.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Remove", (confirmation, ignored) -> {
+                if (!saveMilestone(day, event, true)) return;
+                detail.dismiss();
+                if (timeline != null) { timeline.dismiss(); milestones(); }
+            }).create()));
+        showDialog(detail);
+    }
+
+    private void milestoneComparison(LinearLayout content, LocalDate day) {
+        label(content, "Before & after", 17, true).setPadding(0, dp(12), 0, 0);
+        String[] keys = {"Sleep", "Mood", "Energy", "Exercise"};
+        Spinner tracker = picker(content, "Milestone tracker", keys);
+        LinearLayout windows = row(content);
+        Button week = button(windows, "7 days", () -> {});
+        Button month = button(windows, "30 days", () -> {});
+        LinearLayout results = column();
+        content.addView(results);
+        int[] days = {7};
+        Runnable update = () -> {
+            results.removeAllViews();
+            for (Button button : new Button[]{week, month}) {
+                boolean selected = (days[0] == 7) == (button == week);
+                button.setSelected(selected);
+                button.setTextColor(selected ? 0xffffffff : GREEN);
+                button.setBackground(surface(selected ? GREEN : WASH, GREEN, 1, 13));
+            }
+            String key = keys[Math.max(0, tracker.getSelectedItemPosition())];
+            milestoneAverages(results, day, key, days[0]);
+        };
+        week.setOnClickListener(v -> { days[0] = 7; update.run(); });
+        month.setOnClickListener(v -> { days[0] = 30; update.run(); });
+        tracker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) { update.run(); }
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        update.run();
+    }
+
+    private void milestoneAverages(LinearLayout results, LocalDate day, String key, int days) {
+        LocalDate today = LocalDate.now();
+        NavigableMap<LocalDate, Double> values = new TreeMap<>();
+        int unreadable = 0;
+        for (int offset = -days; offset <= days; offset++) {
+            LocalDate at = day.plusDays(offset);
+            if (offset == 0 || at.isAfter(today)) continue;
+            try {
+                double amount = value(data.read(Period.DAY, at), key, "");
+                if (Double.isFinite(amount)) values.put(at, amount);
+            } catch (UnreadableEntry ex) { unreadable++; }
+        }
+        boolean complete = !day.plusDays(days).isAfter(today);
+        boolean sparse = false;
+        for (boolean after : new boolean[]{false, true}) {
+            LocalDate start = after ? day.plusDays(1) : day.minusDays(days);
+            LocalDate end = after ? day.plusDays(days) : day.minusDays(1);
+            LinearLayout box = column();
+            box.setBackground(surface(after ? 0xffdeede2 : 0xffedf1eb, 0xffd6e4db, 1, 14));
+            box.setPadding(dp(12), dp(8), dp(12), dp(8));
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+            layout.topMargin = dp(6);
+            results.addView(box, layout);
+            label(box, after ? "After" : "Before", 14, true).setTextColor(GREEN);
+            if (start.isAfter(today)) {
+                label(box, "Starts " + start.format(EVENT_DATE), 14, false);
+                continue;
+            }
+            OfflineInsights.Span span = new OfflineInsights.Span(start, end.isAfter(today) ? today : end, values);
+            dateLabel(box, span, EVENT_DATE);
+            label(box, span.logged > 0 ? insightValue(key, span.average) : "No logs", 18, true);
+            label(box, span.logged + " of " + span.days + (span.days == 1 ? " day logged" : " days logged"), 14, false)
+                .setTextColor(MUTED);
+            if (span.logged * 2 < days) sparse = true;
+        }
+        if (!complete || sparse) label(results, complete ? "Too few logged days to compare" : "Waiting for the full date range", 14, true);
+        if (unreadable > 0) label(results, "Days that couldn’t be read: " + unreadable, 14, false);
+        label(results, "Averages use logged days only, excluding the milestone day. A difference doesn’t tell us what caused it.", 13, false)
+            .setTextColor(MUTED);
+    }
+
+    private void searchJournal() {
+        if (!dirty || save()) new SearchPanel().show();
+    }
+
+    private final class SearchPanel {
+        final Dialog dialog = new Dialog(JournalActivity.this, android.R.style.Theme_Material_Light_NoActionBar);
+        final LinearLayout sheet = column(), content = column(), results = column();
+        final ScrollView scroll = new ScrollView(JournalActivity.this);
+        EditText query;
+        TextView statusLine;
+        java.util.concurrent.FutureTask<Void> pending;
+        int generation;
+        Spinner type;
+        Button dateToggle, fromButton, toButton;
+        LinearLayout dates;
+        LocalDate from, to;
+        boolean submitted;
+        int chosen;
+
+        void filters() {
+            LinearLayout row = row(content);
+            row.setPadding(0, dp(7), 0, 0);
+            String[] names = new String[Period.values().length + 1];
+            names[0] = "All entries";
+            for (Period p : Period.values()) names[p.ordinal() + 1] = p.label;
+            type = picker(row, "Entry type", names);
+            type.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
+            type.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                public void onNothingSelected(AdapterView<?> parent) {}
+                public void onItemSelected(AdapterView<?> parent, View v, int index, long id) {
+                    if (chosen == index) return;
+                    chosen = index;
+                    if (submitted) submit();
+                }
+            });
+            dateToggle = actionButton("Dates");
+            row.addView(dateToggle);
+            dates = column();
+            content.addView(dates);
+            dates.setVisibility(View.GONE);
+            dateToggle.setOnClickListener(v -> {
+                boolean expand = dates.getVisibility() != View.VISIBLE;
+                dates.setVisibility(expand ? View.VISIBLE : View.GONE);
+                dateToggle.setText(expand ? "Hide dates" : from != null || to != null ? "Dates •" : "Dates");
+            });
+            LinearLayout range = row(dates);
+            fromButton = button(range, "From", () -> chooseDate(true));
+            toButton = button(range, "To", () -> chooseDate(false));
+            fromButton.setContentDescription("From date");
+            toButton.setContentDescription("To date");
+            button(dates, "Clear dates", () -> { from = null; to = null; refreshRange(); });
+            label(dates, "Includes reviews that overlap these dates.", 13, false).setTextColor(MUTED);
+        }
+
+        void chooseDate(boolean start) {
+            LocalDate initial = start ? from : to;
+            if (initial == null) initial = start ? to : from;
+            if (initial == null) initial = date;
+            DatePickerDialog picker = new DatePickerDialog(JournalActivity.this, (view, year, month, day) -> {
+                if (locked || !dialog.isShowing()) return;
+                LocalDate selected = LocalDate.of(year, month + 1, day);
+                if (start) from = selected; else to = selected;
+                refreshRange();
+            }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
+            picker.setButton(DialogInterface.BUTTON_POSITIVE, "Set date", picker);
+            showDialog(picker);
+        }
+
+        void refreshRange() {
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("d MMM uuuu");
+            fromButton.setText(from == null ? "From" : "From\n" + from.format(fmt));
+            toButton.setText(to == null ? "To" : "To\n" + to.format(fmt));
+            if (submitted) submit();
+        }
+
+
+
+        void show() {
+            navigationDialog = dialog;
+            sheet.setBackgroundColor(0xfff6f9f4);
+            sheet.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets p = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                    v.setPadding(p.left, p.top, p.right, p.bottom);
+                } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                return insets;
+            });
+            LinearLayout top = row(sheet);
+            top.setPadding(dp(18), dp(6), dp(14), dp(6));
+            TextView title = label(top, "Search journal", 23, true);
+            title.setTypeface(Typeface.SERIF, Typeface.BOLD);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            Button close = actionButton("Close");
+            close.setOnClickListener(v -> dialog.dismiss());
+            top.addView(close);
+            scroll.addView(content);
+            content.setPadding(dp(16), dp(6), dp(16), dp(22));
+            sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            LinearLayout line = row(content);
+            query = input(line, "Word or phrase", true);
+            query.setContentDescription("Search journal");
+            query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            query.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            query.setSaveEnabled(false);
+            query.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            query.setMinimumHeight(dp(50));
+            Button find = actionButton("Find");
+            accent(find);
+            find.setOnClickListener(v -> submit());
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.leftMargin = dp(8);
+            line.addView(find, params);
+            filters();
+            statusLine = label(content, "", 14, false);
+            statusLine.setPadding(dp(2), dp(14), dp(2), dp(7));
+            statusLine.setTextColor(MUTED);
+            statusLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            content.addView(results);
+            reset();
+            query.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void afterTextChanged(Editable s) { submitted = false; reset(); }
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            });
+            query.setOnEditorActionListener((v, action, event) -> {
+                if (action != EditorInfo.IME_ACTION_SEARCH && action != EditorInfo.IME_NULL) return false;
+                submit(); return true;
+            });
+            dialog.setContentView(sheet);
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            showDialog(dialog);
+            dialog.setOnDismissListener(ignored -> {
+                dialogs.remove(dialog);
+                if (navigationDialog == dialog) navigationDialog = null;
+                reset();
+            });
+        }
+
+        void reset() {
+            generation++;
+            if (pending != null) pending.cancel(true);
+            pending = null;
+            results.removeAllViews();
+            statusLine.setText("Search your writing, goals, food and social logs on this phone.");
+        }
+
+        void submit() {
+            reset();
+            String phrase = query.getText().toString().trim();
+            submitted = !phrase.isEmpty();
+            LocalDate first = from, last = to;
+            if (first != null && last != null && first.isAfter(last)) {
+                statusLine.setText("From must be on or before To."); return;
+            }
+            int index = type.getSelectedItemPosition();
+            Period filter = index <= 0 ? null : Period.values()[index - 1];
+            if (phrase.isEmpty()) { statusLine.setText("Enter a word or phrase."); return; }
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(query.getWindowToken(), 0);
+            statusLine.setText("Searching on this phone…");
+            int run = generation;
+            JournalData source = data;
+            pending = new java.util.concurrent.FutureTask<>(() -> {
+                try {
+                    JournalSearch search = new JournalSearch(phrase);
+                    search.scan(source, filter, first, last);
+                    if (!Thread.currentThread().isInterrupted()) runOnUiThread(() -> {
+                        if (active(run)) display(search, 0);
+                    });
+                } catch (RuntimeException failure) {
+                    runOnUiThread(() -> {
+                        if (active(run)) statusLine.setText("Search couldn’t finish. Please try again.");
+                    });
+                }
+                return null;
+            });
+            INSIGHT_WORK.execute(pending);
+        }
+
+        boolean active(int run) { return run == generation && !locked && dialog.isShowing() && !isDestroyed(); }
+
+        void display(JournalSearch search, int start) {
+            results.removeAllViews();
+            int count = search.hits.size(), end = Math.min(start + 20, count);
+            statusLine.setText(count == 0 ? "No matching entries" : count == 1 ? "1 entry" : count + " entries");
+            if (search.unreadable > 0) {
+                String warning = search.unreadable == 1 ? "1 entry couldn’t be read." : search.unreadable + " entries couldn’t be read.";
+                label(results, warning, 14, true).setTextColor(0xff873522);
+            }
+            if (count > 20) {
+                LinearLayout pages = row(results);
+                button(pages, "Previous", () -> display(search, start - 20)).setEnabled(start > 0);
+                label(pages, (start + 1) + "–" + end, 14, true);
+                button(pages, "Next", () -> display(search, end)).setEnabled(end < count);
+            }
+            for (int i = start; i < end; i++) result(search, search.hits.get(i));
+            scroll.scrollTo(0, 0);
+        }
+
+        void result(JournalSearch search, JournalSearch.Hit hit) {
+            LinearLayout card = column();
+            card.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x2419634f),
+                focusSurface(0xffffffff, 0xffcadbcf, 15), null));
+            card.setPadding(dp(14), dp(10), dp(14), dp(12));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.bottomMargin = dp(8);
+            results.addView(card, params);
+            TextView heading = label(card, hit.heading(), 14, true);
+            heading.setTextColor(calendarColour(hit.period));
+            TextView passage = label(card, "", 15, false);
+            passage.setPadding(0, dp(4), 0, 0);
+            SpannableString text = new SpannableString(hit.excerpt);
+            java.util.regex.Matcher matches = search.phrase.matcher(hit.excerpt);
+            while (matches.find()) text.setSpan(new android.text.style.BackgroundColorSpan(0xffffe296),
+                matches.start(), matches.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            passage.setText(text);
+            card.setFocusable(true);
+            card.setOnClickListener(v -> {
+                dialog.dismiss();
+                open(hit.period, hit.date, hit);
+            });
+            heading.setOnClickListener(v -> card.performClick());
+            heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            card.setContentDescription(hit.heading() + ". " + hit.excerpt);
+        }
+    }
+
+    private void positionMatch(JournalSearch.Hit hit) {
+        ScrollView viewport = screen;
+        View target = hit.field.isEmpty() ? null : fields.findViewWithTag("writing/" + hit.field);
+        if (target == null) return;
+        target.post(() -> {
+            if (screen != viewport || !target.isAttachedToWindow() || locked || !target.isShown()) return;
+            EditText editor = (EditText)target;
+            if (editor.getLayout() == null) return;
+            int line = editor.getLayout().getLineForOffset(Math.min(hit.offset, editor.length()));
+            android.graphics.Rect rect = new android.graphics.Rect();
+            viewport.offsetDescendantRectToMyCoords(editor, rect);
+            int top = rect.top + editor.getLayout().getLineTop(line);
+            viewport.scrollTo(0, Math.max(0, top - viewport.getPaddingTop() - dp(74)));
+        });
     }
 
     private void menu() {
@@ -1196,7 +2028,11 @@ public final class JournalActivity extends Activity {
         panel.setPadding(dp(16), dp(16), dp(16), dp(24));
         scroll.addView(panel);
         label(panel, "Journal", 22, true);
+        drawerAction(panel, drawer, "Lock Journal", this::lockJournal);
         drawerAction(panel, drawer, "Calendar", this::calendar);
+        drawerAction(panel, drawer, "Search", this::searchJournal);
+        drawerAction(panel, drawer, "Milestones", this::milestones);
+        drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
         drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
         for (Period target : Period.values()) {
             Button item = button(panel, target.label, () -> { drawer.dismiss(); open(target, date); });
@@ -1213,6 +2049,10 @@ public final class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Add a custom habit", this::addHabit);
         drawerAction(panel, drawer, "Journal reminders", this::reminderSettings);
         drawerAction(panel, drawer, "App lock", this::lockSettings);
+        drawerAction(panel, drawer, "Backup & recovery", () -> {
+            if (dirty && !save()) return;
+            startActivityForResult(new Intent(this, BackupActivity.class), 23);
+        });
         drawer.setContentView(scroll);
         Window window = drawer.getWindow();
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(PAPER));
@@ -1244,12 +2084,41 @@ public final class JournalActivity extends Activity {
     private void offlineInsights() {
         LocalDate last = period.shift(date, 1).minusDays(1);
         LocalDate end = last.isAfter(LocalDate.now()) ? LocalDate.now() : last;
-        LinearLayout content = form();
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout sheet = column();
+        sheet.setBackgroundColor(0xfff6f9f4);
+        sheet.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets p = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(p.left, p.top, p.right, p.bottom);
+            } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout top = row(sheet);
+        top.setPadding(dp(18), dp(6), dp(14), dp(6));
+        TextView title = label(top, "Insights", 25, true);
+        title.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Button close = actionButton("Close");
+        close.setOnClickListener(v -> dialog.dismiss());
+        top.addView(close);
+        LinearLayout content = column();
         ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(16), dp(4), dp(16), dp(12));
         scroll.addView(content);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Insights").setView(scroll)
-            .setNegativeButton("Close", null)
-            .setNeutralButton("AI summaries", (d, which) -> aiSummaries(null, true)).create();
+        sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout footer = row(sheet);
+        footer.setPadding(dp(16), dp(6), dp(14), dp(6));
+        footer.setBackgroundColor(0xffe6efe6);
+        TextView local = label(footer, "On this phone\nNo data shared", 13, false);
+        local.setTextColor(GREEN);
+        local.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Button ai = button(footer, "AI summaries", () -> { dialog.dismiss(); aiSummaries(null, true); });
+        ai.setTextSize(14);
+        ai.setPadding(dp(4), dp(5), dp(4), dp(5));
+        dialog.setContentView(sheet);
         label(content, "Reading daily entries on this phone…", 15, false);
         showDialog(dialog);
         JournalData journal = data;
@@ -1273,9 +2142,8 @@ public final class JournalActivity extends Activity {
     }
 
     private void showInsights(LinearLayout content, OfflineInsights overview) {
-        DateTimeFormatter fullDate = DateTimeFormatter.ofPattern("d MMM uuuu");
         content.removeAllViews();
-        label(content, "On this phone  ·  No data shared", 14, true).setTextColor(GREEN);
+        DateTimeFormatter fullDate = DateTimeFormatter.ofPattern("d MMM uuuu");
         if (overview.days.isEmpty()) {
             label(content, "No daily entries through " + overview.end.format(fullDate), 19, true);
             label(content, "Try logging a meal or your mood in Quick log. You can also start with a few lines of writing.", 16, false);
@@ -1283,73 +2151,486 @@ public final class JournalActivity extends Activity {
         }
         List<String> keys = new ArrayList<>(overview.series.keySet());
         String[] names = keys.stream().map(k -> k.equals("Food") ? "Meals & snacks" : trackerName(k)).toArray(String[]::new);
-        Spinner metric = picker(content, "Insight tracker", names);
-        metric.setVisibility(keys.isEmpty() ? View.GONE : View.VISIBLE);
-        CheckBox recent = checkbox(content, "Last 7 days only", false);
-        recent.setMinHeight(dp(48));
-        for (ComparisonType type : ComparisonType.values()) {
-            if (data.settings.getBoolean("enabled/" + type.durationKey, true)
-                && data.settings.getBoolean("enabled/" + type.ratingKey, true)) {
-                String title = type == ComparisonType.EXERCISE ? "Compare exercise & mood" : "Compare sleep & energy";
-                button(content, title, () -> showComparison(overview,
-                    recent.isChecked() ? overview.end.minusDays(6) : overview.days.first(), type));
-            }
-        }
+        int[] window = {0};
+        LinearLayout periods = row(content);
+        periods.setBackground(surface(0xffe0ede3, 0xffe0ede3, 0, 16));
+        LinearLayout tools = row(content);
+        tools.setVisibility(keys.isEmpty() ? View.GONE : View.VISIBLE);
+        Spinner metric = picker(tools, "Insight tracker", names);
+        metric.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        metric.setMinimumHeight(dp(54));
+        Button previous = actionButton("Compare");
+        previous.setTextSize(14);
+        previous.setVisibility(View.GONE);
+        tools.addView(previous);
         LinearLayout report = column();
         content.addView(report);
         Runnable render = () -> {
             report.removeAllViews();
-            LocalDate start = recent.isChecked() ? overview.end.minusDays(6) : overview.days.first();
+            LocalDate start = window[0] == 0 ? overview.days.first() : overview.end.minusDays(window[0] - 1);
+            previous.setVisibility(window[0] == 0 ? View.GONE : View.VISIBLE);
             int count = overview.days.tailSet(start, true).size();
+            button(report, "Discoveries", () -> discoveries(overview, start));
             LinearLayout header = column();
-            header.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 18));
+            header.setBackground(surface(0xffdeede2, 0xffc6ded0, 1, 18));
             header.setPadding(dp(14), dp(12), dp(14), dp(12));
             report.addView(header);
             label(header, start.format(fullDate) + " – " + overview.end.format(fullDate), 14, true).setTextColor(GREEN);
-            label(header, count + (count == 1 ? " daily entry" : " daily entries"), 21, true);
             if (keys.isEmpty()) {
+                label(header, count + (count == 1 ? " daily entry" : " daily entries"), 20, true);
                 label(header, "Your writing counts here. Log a tracker in Quick log to see a chart.", 15, false);
                 return;
             }
             String key = keys.get(Math.max(0, metric.getSelectedItemPosition()));
-            NavigableMap<LocalDate, Double> values = overview.series.get(key).tailMap(start, true);
+            NavigableMap<LocalDate, Double> series = overview.series.get(key);
+            NavigableMap<LocalDate, Double> values = series.subMap(start, true, overview.end, true);
             OfflineInsights.Span range = new OfflineInsights.Span(start, overview.end, values);
-            label(header, range.logged + " of " + range.days + (range.days == 1 ? " day logged" : " days logged"), 15, false);
-            if (values.isEmpty()) {
-                label(header, "No logs in this period. Switch to your full history to see earlier records.", 15, false);
-                return;
+            if (!values.isEmpty()) {
+                String mean = insightValue(key, range.average);
+                label(header, key.equals("Socialising") ? "Yes on " + mean + " of check-ins" : "Daily average  ·  " + mean, 19, true)
+                    .setPadding(0, dp(5), 0, dp(4));
             }
-            String mean = insightValue(key, range.average);
-            label(header, key.equals("Socialising") ? "Yes on " + mean + " of check-ins" : "Daily average  ·  " + mean, 17, true);
-            Map.Entry<LocalDate, Double> low = Collections.min(values.entrySet(), Map.Entry.comparingByValue());
-            Map.Entry<LocalDate, Double> high = Collections.max(values.entrySet(), Map.Entry.comparingByValue());
-            String observation;
-            if (range.logged == 1) observation = "Only " + low.getKey().format(fullDate) + " has a log. Too early to compare days.";
-            else if (low.getValue().equals(high.getValue())) observation = "Every logged day had the same value.";
-            else observation = "Daily values ranged from " + insightValue(key, low.getValue()) + " on " + low.getKey().format(fullDate)
-                + " to " + insightValue(key, high.getValue()) + " on " + high.getKey().format(fullDate) + ".";
-            label(report, observation, 15, false).setPadding(0, dp(12), 0, dp(8));
-            boolean grouped = range.days > 7;
-            label(report, grouped ? "Averages by period" : "Daily values", 16, true);
-            label(report, "— No log. Missing days are excluded.", 14, false).setTextColor(MUTED);
-            double max = Math.max(scale(key), high.getValue());
-            if (key.equals("Socialising")) max = 1;
-            List<OfflineInsights.Span> bars = range.bars(values);
-            DateTimeFormatter stamp = SHORT_DATE;
-            int width = chartLabelWidth(bars.stream().map(b -> b.start.format(stamp)).collect(java.util.stream.Collectors.toList()));
-            for (OfflineInsights.Span bar : bars) {
-                if (grouped) label(report, bar.start.format(fullDate) + " – " + bar.end.format(fullDate)
-                    + "  ·  " + bar.logged + "/" + bar.days + " days", 13, false).setPadding(0, dp(8), 0, 0);
-                chartRow(report, grouped ? "" : bar.start.format(stamp), grouped ? 0 : width,
-                    bar.logged == 0 ? "—" : insightValue(key, bar.average), bar.average / Math.max(max, 1e-9));
+            label(header, InsightBars.coverage(range), 15, false);
+            label(header, count + (count == 1 ? " daily entry" : " daily entries"), 14, false).setTextColor(MUTED);
+            if (values.isEmpty()) {
+                label(report, "No logs for this tracker in this period. Choose All for earlier records.", 15, false)
+                    .setPadding(0, dp(12), 0, dp(10));
+            } else {
+                insightGraph(report, key, range, values, fullDate);
+            }
+            if (window[0] != 0) {
+                previous.setContentDescription("Compare previous " + window[0] + " days");
+                previous.setOnClickListener(v -> comparePeriods(key, range, series, fullDate));
+            }
+            for (ComparisonType type : ComparisonType.values()) {
+                if (data.settings.getBoolean("enabled/" + type.durationKey, true)
+                    && data.settings.getBoolean("enabled/" + type.ratingKey, true)) {
+                    String title = type == ComparisonType.EXERCISE ? "Compare exercise & mood" : "Compare sleep & energy";
+                    button(report, title, () -> showComparison(overview, start, type));
+                }
             }
         };
+        for (int days : new int[]{7, 30, 0}) {
+            Button tab = button(periods, days == 0 ? "All" : days + " days", () -> {});
+            tab.setPadding(dp(2), dp(5), dp(2), dp(5));
+            tab.setTextSize(14);
+            tab.setContentDescription(days == 0 ? "Full history" : "Last " + days + " days only");
+            tab.setSelected(days == 0);
+            int[][] states = {{android.R.attr.state_selected}, {}};
+            tab.setTextColor(new ColorStateList(states, new int[]{0xffffffff, GREEN}));
+            GradientDrawable fill = surface(0, 0, 0, 13);
+            fill.setColor(new ColorStateList(states, new int[]{GREEN, 0x00000000}));
+            tab.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x2519634f), fill, null));
+            tab.setOnClickListener(v -> {
+                if (window[0] == days) return;
+                window[0] = days;
+                for (int i = 0; i < periods.getChildCount(); i++) periods.getChildAt(i).setSelected(periods.getChildAt(i) == tab);
+                render.run();
+            });
+        }
         metric.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { render.run(); }
             public void onNothingSelected(AdapterView<?> parent) {}
         });
-        recent.setOnCheckedChangeListener((view, checked) -> render.run());
         render.run();
+    }
+
+    private void insightGraph(LinearLayout report, String key, OfflineInsights.Span range,
+                              NavigableMap<LocalDate, Double> values, DateTimeFormatter fullDate) {
+        Map.Entry<LocalDate, Double> low = Collections.min(values.entrySet(), Map.Entry.comparingByValue());
+        Map.Entry<LocalDate, Double> high = Collections.max(values.entrySet(), Map.Entry.comparingByValue());
+        String observation;
+        if (range.logged == 1) observation = "Only " + low.getKey().format(fullDate) + " has a log. Too early to compare days.";
+        else if (low.getValue().equals(high.getValue())) observation = "Every logged day had the same value.";
+        else observation = "Daily values ranged from " + insightValue(key, low.getValue()) + " on " + low.getKey().format(fullDate)
+            + " to " + insightValue(key, high.getValue()) + " on " + high.getKey().format(fullDate) + ".";
+        boolean grouped = range.days > 7;
+        label(report, grouped ? "Averages by period" : "Daily values", 17, true).setPadding(0, dp(14), 0, 0);
+        label(report, "Tap for details.  —  No log", 14, false).setTextColor(MUTED);
+        double max = key.equals("Socialising") ? 1 : Math.max(scale(key), high.getValue());
+        report.addView(new InsightBars(this, range.bars(values), max,
+            n -> insightValue(key, n), bar -> inspectBar(key, bar, values, fullDate)));
+        label(report, observation, 15, false).setPadding(0, dp(10), 0, dp(14));
+    }
+
+    private void inspectBar(String key, OfflineInsights.Span bar, NavigableMap<LocalDate, Double> values,
+                            DateTimeFormatter stamp) {
+        LinearLayout details = form();
+        dateLabel(details, bar, stamp);
+        label(details, InsightBars.coverage(bar), 16, false);
+        long missed = bar.days - bar.logged;
+        if (missed > 0) label(details, missed + (missed == 1 ? " day without a log" : " days without a log"), 14, false);
+        if (bar.logged == 0) {
+            label(details, "No readings in this period.", 16, true).setPadding(0, dp(12), 0, 0);
+            label(details, "Missing days are unknown, not zero.", 15, false);
+        } else {
+            if (bar.days > 1) label(details, "Average of logged days  ·  " + insightValue(key, bar.average), 16, true)
+                .setPadding(0, dp(12), 0, 0);
+            String method = key.equals("Mood") || key.equals("Energy") ? "Multiple ratings on one day are averaged."
+                : key.equals("Socialising") ? "A yes counts as 100%, a no as 0%."
+                : key.equals("Food") ? "Meals and snacks are counted together." : "Multiple readings on one day are added together.";
+            label(details, method + " Missing days are excluded.", 14, false).setPadding(0, dp(6), 0, dp(10));
+            LinearLayout records = column();
+            details.addView(records);
+            Iterator<Map.Entry<LocalDate, Double>> days = values.subMap(bar.start, true, bar.end, true)
+                .descendingMap().entrySet().iterator();
+            Button more = button(details, "Show earlier dates", () -> {});
+            Runnable pageRows = () -> {
+                for (int n = 0; n < 7 && days.hasNext(); n++) {
+                    Map.Entry<LocalDate, Double> item = days.next();
+                    label(records, item.getKey().format(stamp) + "  ·  " + insightValue(key, item.getValue()), 15, false)
+                        .setPadding(0, dp(5), 0, dp(5));
+                }
+                more.setVisibility(days.hasNext() ? View.VISIBLE : View.GONE);
+            };
+            more.setOnClickListener(v -> pageRows.run());
+            pageRows.run();
+        }
+        insightDetail(key, details);
+    }
+
+    private void comparePeriods(String key, OfflineInsights.Span now, NavigableMap<LocalDate, Double> series,
+                                DateTimeFormatter stamp) {
+        OfflineInsights.Span before = new OfflineInsights.Span(now.start.minusDays(now.days),
+            now.start.minusDays(1), series);
+        LinearLayout content = form();
+        boolean sparse = before.logged * 2 < before.days || now.logged * 2 < now.days;
+        String heading = sparse ? "Too few logged days to compare" : "Average on logged days";
+        label(content, heading, 18, true).setPadding(0, 0, 0, dp(10));
+        double max = Math.max(scale(key), Math.max(before.logged > 0 ? before.average : 0,
+            now.logged > 0 ? now.average : 0));
+        if (key.equals("Socialising")) max = 1;
+        for (OfflineInsights.Span period : new OfflineInsights.Span[]{now, before}) {
+            LinearLayout group = column();
+            group.setPadding(dp(12), dp(10), dp(12), dp(10));
+            group.setBackground(surface(period == now ? 0xffdeede2 : 0xffedf1eb, 0xffd6e4db, 1, 14));
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+            layout.bottomMargin = dp(8);
+            content.addView(group, layout);
+            label(group, period == now ? "Selected period" : "Previous period", 14, true).setTextColor(GREEN);
+            dateLabel(group, period, stamp);
+            label(group, InsightBars.coverage(period), 14, false).setTextColor(MUTED);
+            if (period.logged == 0) label(group, "No logs", 16, true);
+            else if (sparse) label(group, insightValue(key, period.average), 17, true);
+            else chartRow(group, "", 0, insightValue(key, period.average), period.average / Math.max(max, 1e-9));
+        }
+        label(content, sparse ? "These are averages of recorded days only. To compare, log at least half the days in each period."
+            : "Each logged day counts once. Missing days are left out, so differences may reflect when you logged.", 14, false);
+        insightDetail(key, content);
+    }
+
+    private void dateLabel(LinearLayout parent, OfflineInsights.Span span, DateTimeFormatter stamp) {
+        String full = InsightBars.dates(span, stamp);
+        String dates = span.days > 1 && span.start.getYear() == span.end.getYear()
+            ? span.start.format(SHORT_DATE) + " – " + span.end.format(stamp) : full;
+        TextView date = label(parent, dates, 14, true);
+        date.setTextColor(GREEN);
+        date.setContentDescription(full);
+    }
+
+    private void insightDetail(String key, LinearLayout content) {
+        ScrollView list = new ScrollView(this);
+        list.addView(content);
+        String title = key.equals("Food") ? "Meals & snacks" : trackerName(key);
+        AlertDialog detail = new AlertDialog.Builder(this).setTitle(title).setView(list)
+            .setNegativeButton("Back to chart", null).create();
+        showDialog(detail);
+        detail.getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false);
+    }
+
+    private AlertDialog discoverySheet(String title, LinearLayout content, String back) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        return showDialog(new AlertDialog.Builder(this).setTitle(title).setView(scroll)
+            .setNegativeButton(back, null).create());
+    }
+
+    private void discoveries(OfflineInsights overview, LocalDate start) {
+        LinearLayout list = form();
+        TextView dates = label(list, start.format(EVENT_DATE) + " – " + overview.end.format(EVENT_DATE), 14, true);
+        dates.setTextColor(GREEN);
+        TextView state = label(list, "Checking recorded days on this phone…", 15, false);
+        state.setPadding(0, dp(6), 0, dp(8));
+        AlertDialog panel = discoverySheet("Discoveries", list, "Back");
+        List<Discovery.Kind> kinds = new ArrayList<>();
+        for (Discovery.Kind kind : Discovery.Kind.values()) {
+            if (data.settings.getBoolean("enabled/" + kind.input, true)
+                && data.settings.getBoolean("enabled/" + kind.outcome, true)) kinds.add(kind);
+        }
+        INSIGHT_WORK.execute(() -> {
+            List<Discovery> checks = new ArrayList<>();
+            for (Discovery.Kind kind : kinds) {
+                checks.add(new Discovery(kind, start, overview.end,
+                    overview.series.getOrDefault(kind.input, Collections.emptyNavigableMap()),
+                    overview.series.getOrDefault(kind.outcome, Collections.emptyNavigableMap())));
+            }
+            runOnUiThread(() -> {
+                if (!dialogs.contains(panel) || isDestroyed() || isFinishing()) return;
+                boolean found = checks.stream().anyMatch(check -> check.direction != 0);
+                state.setText(found ? "Possible patterns · Tap to inspect" : "No clear pattern yet");
+                for (Discovery check : checks) {
+                    if (check.direction == 0) continue;
+                    Button result = button(list, check.headline(), () -> discoveryEvidence(check));
+                    result.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                    label(list, pairCount(check), 14, false).setTextColor(MUTED);
+                }
+                if (checks.isEmpty()) label(list, "Enable a pair of trackers in Trackers and targets to look for patterns.", 15, false);
+                if (!found && !checks.isEmpty()) label(list, "Try a longer period. Missing logs aren’t treated as zero.", 15, false);
+                for (Discovery check : checks) {
+                    if (check.direction != 0) continue;
+                    button(list, check.kind.title, () -> discoveryEvidence(check));
+                    label(list, check.headline() + " · " + check.pairs.size() + " matched", 13, false).setTextColor(MUTED);
+                }
+                NavigableSet<LocalDate> datesWithEvents = overview.events.tailSet(start, true);
+                if (!datesWithEvents.isEmpty()) {
+                    LinearLayout datesList = disclosure(list, "Around milestones", "Hide milestones");
+                    label(datesList, "Compare the week on either side. Only complete windows in this selection are shown.", 14, false);
+                    for (LocalDate event : datesWithEvents.descendingSet()) {
+                        if (event.minusDays(7).isBefore(start) || event.plusDays(7).isAfter(overview.end)) continue;
+                        button(datesList, "★  " + event.format(EVENT_DATE), () -> discoveryEvent(overview, event));
+                    }
+                    if (datesList.getChildCount() == 1) label(datesList, "No milestone has a full week on both sides here.", 14, true);
+                }
+                label(list, "These are comparisons of your logs, not evidence of cause. Nothing is sent automatically.", 13, false)
+                    .setPadding(0, dp(12), 0, dp(10));
+            });
+        });
+    }
+
+    private void discoveryEvent(OfflineInsights overview, LocalDate day) {
+        LinearLayout content = form();
+        label(content, "Daily averages · milestone day excluded", 15, true).setTextColor(GREEN);
+        label(content, day.minusDays(7).format(EVENT_DATE) + " – " + day.minusDays(1).format(EVENT_DATE)
+            + " versus " + day.plusDays(1).format(EVENT_DATE) + " – " + day.plusDays(7).format(EVENT_DATE), 14, false);
+        int count = 0;
+        for (String key : new String[]{"Sleep", "Mood", "Energy", "Exercise"}) {
+            NavigableMap<LocalDate, Double> series = overview.series.get(key);
+            if (series == null) continue;
+            OfflineInsights.Span before = new OfflineInsights.Span(day.minusDays(7), day.minusDays(1), series);
+            OfflineInsights.Span after = new OfflineInsights.Span(day.plusDays(1), day.plusDays(7), series);
+            if (before.logged + after.logged == 0) continue;
+            count++;
+            label(content, key, 16, true).setPadding(0, dp(12), 0, dp(4));
+            for (OfflineInsights.Span span : new OfflineInsights.Span[]{before, after}) {
+                label(content, (span == before ? "Before" : "After") + " · " + span.logged + "/7 days · "
+                    + (span.logged == 0 ? "No logs" : insightValue(key, span.average)), 14, false);
+            }
+            if (before.logged < 4 || after.logged < 4) label(content, "Too few logged days to compare", 13, true);
+        }
+        if (count == 0) label(content, "No sleep, mood, energy or exercise logs in either week.", 15, false);
+        label(content, "Missing days are excluded. Changes may have other explanations. This view stays on your phone.", 14, false);
+        discoverySheet("★  " + day.format(EVENT_DATE), content, "Back");
+    }
+
+    private String pairCount(Discovery check) {
+        return check.pairs.size() + " of " + check.possible + (check.possible == 1 ? " possible pair" : " possible pairs");
+    }
+
+    private String pairText(Discovery check, Discovery.Pair pair) {
+        String first = check.kind == Discovery.Kind.CONTACT ? (pair.amount == 1 ? "Contact: yes" : "Contact: no")
+            : insightValue(check.kind.input, pair.amount);
+        return pair.day.format(EVENT_DATE) + " · " + first + (check.kind.lag == 1 ? "\n→ " + pair.day.plusDays(1).format(EVENT_DATE) : "")
+            + " · " + insightValue(check.kind.outcome, pair.rating);
+    }
+
+    private void discoveryEvidence(Discovery check) {
+        LinearLayout content = form();
+        label(content, check.start.format(EVENT_DATE) + " – " + check.end.format(EVENT_DATE), 14, true).setTextColor(GREEN);
+        label(content, check.headline(), 18, true);
+        label(content, pairCount(check), 15, false).setTextColor(MUTED);
+        AlertDialog detail = discoverySheet(check.kind.title, content, "Back");
+        if (check.enough) {
+            LinearLayout chart = column();
+            chart.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 15));
+            chart.setPadding(dp(12), dp(8), dp(12), dp(8));
+            content.addView(chart);
+            label(chart, "Median " + check.kind.outcome.toLowerCase(Locale.ROOT), 15, true);
+            for (boolean upper : new boolean[]{false, true}) {
+                List<Discovery.Pair> group = upper ? check.high : check.low;
+                double value = upper ? check.highMedian : check.lowMedian;
+                String title = check.groupName(upper);
+                if (check.kind != Discovery.Kind.CONTACT) {
+                    double min = group.get(0).amount, max = group.get(group.size()-1).amount;
+                    title += " · " + format(min) + (min == max ? "" : "–" + format(max)) + (check.kind == Discovery.Kind.SLEEP ? " h" : " min");
+                }
+                label(chart, title + " · " + group.size() + " days", 14, true);
+                chartRow(chart, "", 0, insightValue(check.kind.outcome, value), value / scale(check.kind.outcome));
+            }
+            if (check.exception) {
+                label(content, "An exception", 16, true).setPadding(0, dp(8), 0, 0);
+                label(content, pairText(check, check.lowExample), 14, false);
+                label(content, pairText(check, check.highExample), 14, false).setPadding(0, dp(5), 0, dp(4));
+            }
+        } else {
+            label(content, "At least three matches in each group are needed. " + (check.kind.lag == 0
+                ? "Log sleep and mood on the same date." : "Log " + check.kind.input.toLowerCase(Locale.ROOT)
+                    + " and then " + check.kind.outcome.toLowerCase(Locale.ROOT) + " the very next day."), 15, false);
+        }
+        label(content, "Each match counts once. Gaps are unknown. A pattern doesn’t explain its cause.", 14, false);
+        if (!check.pairs.isEmpty()) {
+            LinearLayout records = disclosure(content, "Show matching dates", "Hide matching dates");
+            discoveryRows(records, check, check.pairs.size());
+        }
+        LinearLayout method = disclosure(content, "How this works", "Hide explanation");
+        label(method, (check.kind == Discovery.Kind.CONTACT ? "Only explicit yes and no logs are compared. "
+            : "Daily totals are split as evenly as possible without separating ties. Group medians must differ by at least "
+                + format(check.kind.inputGap) + (check.kind == Discovery.Kind.SLEEP ? " hours. " : " minutes. "))
+            + "The daily rating is the average of that day’s logs. Its group median (middle value) must differ by at least "
+            + format(check.kind.ratingGap) + " points. These are rough guides, not a statistical test.", 14, false);
+        if (check.direction != 0) button(content, "Preview AI interpretation", () -> discoveryPreview(detail, check));
+        if (check.direction != 0) button(content, "Ask about this discovery", () -> askJournal(check, null));
+    }
+
+    private void discoveryRows(LinearLayout rows, Discovery check, int end) {
+        int first = Math.max(0, end - 7);
+        for (int i = end - 1; i >= first; i--)
+            label(rows, pairText(check, check.pairs.get(i)), 14, false).setPadding(0, dp(6), 0, dp(6));
+        if (first > 0) {
+            Button more = button(rows, "Earlier matches", () -> {});
+            more.setOnClickListener(v -> { rows.removeView(more); discoveryRows(rows, check, first); });
+        }
+    }
+
+    private void askJournal(Discovery finding, JSONObject previous) {
+        if (locked || (dirty && !save())) return;
+        LinearLayout content = form();
+        boolean follow = previous != null;
+        if (finding != null) label(content, finding.headline(), 16, true).setTextColor(GREEN);
+        if (follow) label(content, previous.optString("question"), 15, true).setTextColor(GREEN);
+        EditText question = input(content, "Your question", false);
+        question.setMinLines(2);
+        question.setMaxLines(5);
+        question.setSaveEnabled(false);
+        question.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        question.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        LinearLayout ideas = disclosure(content, "Suggested questions", "Hide suggestions");
+        String[] suggestions = finding != null || follow
+            ? new String[]{"What might I be overlooking?", "What would help me check this pattern?", "What should I ask at my appointment?"}
+            : new String[]{"How has my sleep changed?", "When was my energy highest?", "What should I ask at my appointment?"};
+        for (String idea : suggestions) button(ideas, idea, () -> {
+            question.setText(idea); question.setSelection(idea.length());
+        });
+        CheckBox prior = follow ? checkbox(content, "Include previous question and reply", true) : null;
+        LinearLayout scope = column();
+        content.addView(scope);
+        Spinner range = picker(scope, "Question period", new String[]{"Last 7 days", "Last 30 days", "All daily entries"});
+        range.setSelection(1);
+        CheckBox trackers = checkbox(scope, "Include trackers", !follow);
+        CheckBox writing = checkbox(scope, "Include daily writing", false);
+        for (CheckBox choice : new CheckBox[]{trackers,writing,prior}) if (choice != null) choice.setMinHeight(dp(48));
+        if (finding != null) scope.setVisibility(View.GONE);
+        TextView privacy = label(content, "", 14, false);
+        privacy.setTextColor(MUTED);
+        Runnable explain = () -> {
+            range.setEnabled(trackers.isChecked() || writing.isChecked());
+            privacy.setText(finding != null ? "Just this comparison and your question. No dates or individual entries."
+                : writing.isChecked() ? "Includes free writing, prompts and daily goals. Check for personal details before sending."
+                : trackers.isChecked() ? "Enabled tracker totals through today, including custom tracker names. No journal writing."
+                : "No new entries selected.");
+        };
+        explain.run();
+        trackers.setOnCheckedChangeListener((v, selected) -> explain.run());
+        writing.setOnCheckedChangeListener((v, selected) -> explain.run());
+        Button preview = button(content, "Preview question", () -> {});
+        accent(preview);
+        AlertDialog editor = discoverySheet(follow ? "Ask a follow-up" : "Ask My Journal", content, "Close");
+        if (!follow && finding == null) {
+            button(content, "Try a fictional example", () -> questionPreview(editor,
+                new AiSummarySource.Preview(JournalQuestion.example(), true)));
+        }
+        preview.setOnClickListener(v -> {
+            String text = question.getText().toString().trim();
+            if (text.isEmpty()) { question.setError("Enter a question first"); return; }
+            boolean withLogs = trackers.isChecked(), withWriting = writing.isChecked();
+            int days = new int[]{7,30,0}[range.getSelectedItemPosition()];
+            String context = prior != null && prior.isChecked() ? previous.optString("question") + "\n" + previous.optString("text") : "";
+            if (finding == null && !withLogs && !withWriting && context.isEmpty()) {
+                message("Choose what to include first."); return;
+            }
+            android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            keyboard.hideSoftInputFromWindow(question.getWindowToken(), 0);
+            preview.setEnabled(false);
+            JournalData source = data;
+            INSIGHT_WORK.execute(() -> {
+                try {
+                    AiSummarySource.Preview selection = finding == null
+                        ? AiSummarySource.question(source, LocalDate.now(), days, withLogs, withWriting, text, context)
+                        : AiSummarySource.question(finding, text);
+                    runOnUiThread(() -> {
+                        preview.setEnabled(true);
+                        if (editor.isShowing() && resumed && !locked) questionPreview(editor, selection);
+                    });
+                } catch (RuntimeException failure) {
+                    String warning = failure.getClass() == IllegalArgumentException.class ? failure.getMessage()
+                        : "Couldn’t read this selection. Nothing was sent.";
+                    runOnUiThread(() -> {
+                        preview.setEnabled(true);
+                        if (editor.isShowing() && resumed && !locked) message(warning);
+                    });
+                }
+            });
+        });
+    }
+
+    private void questionPreview(AlertDialog editor, AiSummarySource.Preview preview) {
+        if (!resumed || locked || !editor.isShowing()) return;
+        LinearLayout content = form();
+        boolean demo = preview.fictional;
+        label(content, demo ? "Fictional example · no journal entries" : preview.question.text, 17, true).setTextColor(GREEN);
+        if (demo) label(content, "Exercise and next-day energy in six fictional pairs. Your own question and records are not used.", 15, false);
+        else {
+            label(content, preview.question.scope, 14, true);
+            if (!preview.question.context.isEmpty()) label(content, "Includes the previous question and answer.", 14, true);
+        }
+        label(content, "One request to OpenAI using your ChatGPT plan. Check the text before sending. Saved in AI summaries on this phone.", 14, false);
+        LinearLayout text = disclosure(content, "Preview exact text", "Hide exact text");
+        TextView exact = label(text, preview.prompt, 14, false);
+        exact.setTag("ai-prompt-preview");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(demo ? "Test ChatGPT" : "Check your question")
+            .setView(scroll).setNegativeButton("Close", null).create();
+        if (!aiSettings().getBoolean("enabled", false)) {
+            label(content, "AI is off. Nothing has been sent.", 15, true);
+            label(content, "Use Menu → AI summaries to opt in and connect ChatGPT.", 14, false);
+        } else {
+            try {
+                if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
+                chat.foreground(resumed && !locked);
+                if (chat.store.activeId().isEmpty()) label(content, "Connect ChatGPT under Menu → AI summaries first.", 15, true);
+                else directControls(content, editor, dialog, preview, false);
+            } catch (Exception error) { label(content, "ChatGPT is unavailable. Nothing was sent.", 15, true); }
+        }
+        showDialog(dialog);
+        dialog.setOnDismissListener(ignored -> { dialogs.remove(dialog); if (chat != null) chat.cancel(); });
+    }
+
+    private void discoveryPreview(AlertDialog detail, Discovery check) {
+        if (locked || !resumed || !detail.isShowing()) return;
+        AiSummarySource.Preview preview = new AiSummarySource.Preview(check);
+        LinearLayout content = form();
+        label(content, "Only this comparison", 17, true).setTextColor(GREEN);
+        label(content, "Sending shares the text below with OpenAI. No journal writing, dates, individual logs or milestone details are included. A reply is saved in AI summaries.", 14, false);
+        TextView exact = label(content, preview.prompt, 14, false);
+        exact.setTag("ai-prompt-preview");
+        exact.setPadding(0, dp(10), 0, dp(10));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("AI interpretation").setView(scroll)
+            .setNegativeButton("Close", null).create();
+        if (!aiSettings().getBoolean("enabled", false)) {
+            label(content, "AI is off. Nothing has been sent.", 15, true);
+            label(content, "To opt in, use Menu → AI summaries, then return to this comparison.", 14, false);
+        } else {
+            try {
+                if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
+                chat.foreground(resumed && !locked);
+                if (chat.store.activeId().isEmpty()) label(content, "Connect ChatGPT in Menu → AI summaries first.", 15, true);
+                else directControls(content, detail, dialog, preview, false);
+            } catch (Exception error) { label(content, "ChatGPT is unavailable. Nothing has been sent.", 15, true); }
+        }
+        showDialog(dialog);
+        dialog.setOnDismissListener(ignored -> { dialogs.remove(dialog); if (chat != null) chat.cancel(); });
     }
 
     private void showComparison(OfflineInsights overview, LocalDate start, ComparisonType type) {
@@ -1360,14 +2641,11 @@ public final class JournalActivity extends Activity {
         String scaleText = format(scale(type.ratingKey));
         DateTimeFormatter stamp = DateTimeFormatter.ofPattern("d MMM uuuu");
         LinearLayout content = form();
-        label(content, start.format(stamp) + " – " + overview.end.format(stamp), 15, true).setTextColor(GREEN);
+        label(content, start.format(stamp) + " – " + overview.end.format(stamp), 14, true).setTextColor(GREEN);
         int n = comparison.pairs.size();
         label(content, n + (n == 1 ? " day with both logs" : " days with both logs"), 21, true);
-        label(content, comparison.durationOnly + " " + duration + " only  ·  " + comparison.ratingOnly + " " + rating + " only", 14, false);
-        label(content, exercise
-            ? "Only matching dates count. Exercise minutes are added up and mood ratings are averaged out of 5. A recorded zero counts. A missing log is unknown."
-            : "Only matching dates count. Sleep is total hours logged that day. Energy is the day’s average out of 10.", 14, false)
-            .setPadding(0, dp(6), 0, dp(12));
+        label(content, comparison.durationOnly + " " + duration + " only  ·  " + comparison.ratingOnly + " " + rating + " only", 14, false)
+            .setPadding(0, 0, 0, dp(10));
 
         LinearLayout summary = column();
         summary.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 18));
@@ -1385,7 +2663,7 @@ public final class JournalActivity extends Activity {
             label(summary, finding, 17, true);
             comparisonGroup(summary, type, exercise ? "Less exercise" : "Shorter", comparison.shorter, comparison.shortRating);
             comparisonGroup(summary, type, exercise ? "More exercise" : "Longer", comparison.longer, comparison.longRating);
-            label(summary, "Bars show median " + rating + " out of " + scaleText + ". This comparison can’t tell you what caused a difference.", 14, false);
+            label(summary, "Median " + rating + " out of " + scaleText + ". This doesn’t establish a cause.", 14, false);
             if (comparison.hasException()) {
                 label(content, comparison.direction == 0 ? "Two days to compare" : "An exception", 17, true)
                     .setPadding(0, dp(14), 0, dp(4));
@@ -1394,10 +2672,10 @@ public final class JournalActivity extends Activity {
             }
         }
         if (n > 0) {
-            label(content, "Matching dates", 17, true).setPadding(0, dp(14), 0, dp(4));
+            LinearLayout matching = disclosure(content, "Show matching dates", "Hide matching dates");
             LinearLayout records = column();
-            content.addView(records);
-            Button more = button(content, "Show earlier dates", () -> {});
+            matching.addView(records);
+            Button more = button(matching, "Show earlier dates", () -> {});
             Runnable page = () -> {
                 int first = n - 1 - records.getChildCount();
                 for (int i = first; i >= 0 && i > first - 7; i--)
@@ -1407,14 +2685,31 @@ public final class JournalActivity extends Activity {
             more.setOnClickListener(v -> page.run());
             page.run();
         }
-        label(content, "How this works", 16, true).setPadding(0, dp(14), 0, dp(4));
-        label(content, "Days are split as evenly as possible by " + (exercise ? "exercise minutes" : "hours slept") + ". Equal durations stay together. The median is the middle value, or the average of the two middle values. "
+        LinearLayout method = disclosure(content, "How this works", "Hide explanation");
+        label(method, exercise
+            ? "Only matching dates count. Exercise minutes are added up and mood ratings are averaged out of 5. A recorded zero counts. A missing log is unknown."
+            : "Only matching dates count. Sleep is total hours logged that day. Energy is the day’s average out of 10.", 14, false)
+            .setPadding(0, dp(6), 0, dp(12));
+        label(method, "Days are split as evenly as possible by " + (exercise ? "exercise minutes" : "hours slept") + ". Equal durations stay together. The median is the middle value, or the average of the two middle values. "
             + "This view calls out a difference only with at least three days per group and medians at least "
             + format(type.durationGap * (exercise ? 1 : 60)) + " minutes and " + format(type.ratingGap) + " " + rating + " point apart. "
             + "These are rough guides. A few days can change the result.", 14, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         showDialog(new AlertDialog.Builder(this).setTitle(exercise ? "Exercise & mood" : "Sleep & energy").setView(scroll).setNegativeButton("Close", null).create());
+    }
+
+    private LinearLayout disclosure(LinearLayout parent, String show, String hide) {
+        LinearLayout details = column();
+        details.setVisibility(View.GONE);
+        Button toggle = button(parent, show, () -> {});
+        toggle.setOnClickListener(v -> {
+            boolean open = details.getVisibility() != View.VISIBLE;
+            details.setVisibility(open ? View.VISIBLE : View.GONE);
+            toggle.setText(open ? hide : show);
+        });
+        parent.addView(details);
+        return details;
     }
 
     private void comparisonGroup(LinearLayout parent, ComparisonType type, String title, List<OfflineInsights.Reading> group, double rating) {
@@ -1505,6 +2800,11 @@ public final class JournalActivity extends Activity {
 
     private String summaryDetails(JSONObject summary) {
         String date = summary.optString("date");
+        if (summary.has("question")) return "Ask My Journal · " + date + " · " + summary.optString("model")
+            + "\n" + summary.optString("scope") + (summary.optBoolean("followUp") ? " · with previous exchange" : "");
+        if (summary.optBoolean("fictional")) return "Fictional example · " + date + " · " + summary.optString("model");
+        if (summary.has("discovery")) date = "Discovery · " + summary.optString("discovery")
+            + " · " + summary.optInt("matches") + " pairs\n" + date;
         if (!summary.has("model")) return date;
         return date + " · " + summary.optString("model") + "\n" + summary.optString("start") + " to " + summary.optString("end");
     }
@@ -1682,7 +2982,17 @@ public final class JournalActivity extends Activity {
                             put(entry, "date", LocalDate.now().toString());
                             put(entry, "start", preview.start.toString()); put(entry, "end", preview.end.toString());
                             put(entry, "text", reply); put(entry, "model", choices.slugs.get(index));
-                            put(entry, "days", preview.dayCount); put(entry, "reviews", preview.reviewCount);
+                            if (preview.question != null) {
+                                put(entry, "question", preview.question.text);
+                                put(entry, "scope", preview.question.scope);
+                                put(entry, "followUp", !preview.question.context.isEmpty());
+                            } else if (preview.discovery != null) {
+                                if (preview.fictional) put(entry, "fictional", true);
+                                put(entry, "discovery", preview.discovery);
+                                put(entry, "matches", preview.dayCount);
+                            } else {
+                                put(entry, "days", preview.dayCount); put(entry, "reviews", preview.reviewCount);
+                            }
                             put(entry, "whole", quick);
                             summaries.put(entry);
                             if (!aiSettings().edit().putString("model/" + id, choices.slugs.get(index)).putString("summaries", summaries.toString()).commit())
@@ -1865,11 +3175,29 @@ public final class JournalActivity extends Activity {
         label(content, summaryDetails(summary), 14, true);
         if (summary.has("days")) label(content, (summary.optBoolean("whole") ? "Entire journal · " : "")
             + summary.optInt("days") + " days · " + summary.optInt("reviews") + " reviews", 15, true);
-        Button share = button(content, "Share summary", () -> reviewSummaryCopy(summary, position));
-        share.setTextColor(ColorStateList.valueOf(0xffffffff));
-        share.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
-            surface(GREEN, GREEN, 1, 13), null));
-        label(content, summary.optString("text"), 16, false);
+        if (summary.has("question")) {
+            label(content, summary.optString("question"), 18, true).setTextColor(GREEN);
+            for (Map.Entry<String,String> part : JournalQuestion.sections(summary.optString("text")).entrySet()) {
+                String heading = part.getKey();
+                if (heading.equals("Answer") || heading.equals("Key findings")) {
+                    label(content, heading, 15, true).setPadding(0, dp(10), 0, dp(2));
+                    label(content, ReplyText.render(part.getValue()), 16, false);
+                } else {
+                    LinearLayout section = disclosure(content, heading, "Hide " + heading.toLowerCase(Locale.ROOT));
+                    label(section, ReplyText.render(part.getValue()), 15, false);
+                }
+            }
+            accent(button(content, "Ask a follow-up", () -> askJournal(null, summary)));
+        } else if (summary.optBoolean("fictional")) {
+            label(content, "Fictional data only. This is not a finding about you.", 15, true);
+            label(content, ReplyText.render(summary.optString("text")), 16, false);
+        } else {
+            Button share = button(content, "Share summary", () -> reviewSummaryCopy(summary, position));
+            share.setTextColor(ColorStateList.valueOf(0xffffffff));
+            share.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+                surface(GREEN, GREEN, 1, 13), null));
+            label(content, ReplyText.render(summary.optString("text")), 16, false);
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         showDialog(new AlertDialog.Builder(this).setTitle("Saved summary").setView(scroll)
@@ -2085,7 +3413,7 @@ public final class JournalActivity extends Activity {
             "Set an intention and add checkable goals. Unfinished daily goals carry forward.",
             "Tap a tracker to log it. Your entries appear underneath. Tap an entry to edit it.",
             "Choose Free writing or Prompts below Quick log. Switch whenever you like. Every question is optional.",
-            "Open Menu to switch journals or choose Calendar to open a daily entry. A dot marks a saved day.",
+            "Open Calendar to choose a day or review. A dot marks an entry. Tap the month heading to browse other years.",
             "Would you like to change the default water measurement or add a habit?"
         };
         View anchor = tourAnchors[step] == null ? tourAnchors[0] : tourAnchors[step];
@@ -2096,6 +3424,7 @@ public final class JournalActivity extends Activity {
             last ? "Set up" : "Next", last ? () -> { closeTour(); tourSetup(); } : () -> tour(step + 1),
             last ? "Keep settings" : "Skip");
         screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        if (dailyBar != null) { dailyBar.setVisibility(View.GONE); page.requestApplyInsets(); }
         page.addView(tourOverlay, new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -2105,6 +3434,7 @@ public final class JournalActivity extends Activity {
             ((ViewGroup) tourOverlay.getParent()).removeView(tourOverlay);
         }
         if (screen != null) screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if (dailyBar != null) { dailyBar.setVisibility(View.VISIBLE); page.requestApplyInsets(); }
         tourOverlay = null;
     }
 

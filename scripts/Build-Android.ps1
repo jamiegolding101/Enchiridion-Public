@@ -48,6 +48,9 @@ if ($JournalQA -or $UpgradeQA) {
     $manifest = $manifest.Replace('<category android:name="android.intent.category.LAUNCHER"/>','')
     $manifest = $manifest.Replace('android:exported="true"', 'android:exported="false"')
     if ($manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
+    if ($JournalQA) {
+        $manifest = $manifest.Replace('</application>', '<provider android:name=".BackupTestDocument" android:authorities="au.equinoxsolstice.enchiridion.journalqa.backup" android:exported="false"/></application>')
+    }
     $runner = if ($UpgradeQA) { 'UpgradeChecks' } else { 'LiveChecks' }
     $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.' + $runner + '" android:targetPackage="' + $package + '"/></manifest>'))
 }
@@ -73,6 +76,7 @@ Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.'
 Invoke-Tool "$Jdk\bin\java.exe" @('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
     '--output',"$out\dex","$out\classes.jar")
 Copy-Item -LiteralPath "$out\resources.apk" -Destination "$out\combined.apk" -Force
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::Open("$out\combined.apk", [IO.Compression.ZipArchiveMode]::Update)
 try {

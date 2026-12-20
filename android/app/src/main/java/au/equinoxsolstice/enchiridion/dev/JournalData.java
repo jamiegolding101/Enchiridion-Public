@@ -47,10 +47,12 @@ final class JournalData {
             }
         }
 
+        int weekNumber(LocalDate date) { return date.get(WEEKS.weekOfWeekBasedYear()); }
+
         String title(LocalDate date) {
             switch (this) {
                 case WEEK:
-                    return "Week " + date.get(WEEKS.weekOfWeekBasedYear())
+                    return "Week " + weekNumber(date)
                         + " · " + date.get(WEEKS.weekBasedYear());
                 case MONTH: return date.format(DateTimeFormatter.ofPattern("MMMM uuuu"));
                 case QUARTER: return "Q" + ((date.getMonthValue() - 1) / 3 + 1) + " · " + date.getYear();
@@ -132,10 +134,10 @@ final class JournalData {
         return false;
     }
 
-    boolean hasDailyEntry(LocalDate date) {
-        if (!notes.contains(Period.DAY.key(date)) && !hasDraft(Period.DAY, date)) return false;
+    boolean hasEntry(Period period, LocalDate date) {
+        if (!notes.contains(period.key(date)) && !hasDraft(period, date)) return false;
         try {
-            return hasContent(read(Period.DAY, date));
+            return hasContent(read(period, date));
         } catch (IllegalArgumentException unreadable) {
             return true; // Keep an existing unreadable entry discoverable.
         }

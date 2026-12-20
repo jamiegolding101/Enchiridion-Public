@@ -25,6 +25,18 @@ final class JournalRequests {
     final String prompt;
     final List<String> parts = new ArrayList<>();
     final int count;
+    JournalRequests(JournalQuestion question) {
+        prompt = question.prompt();
+        parts.add(prompt);
+        count = 1;
+    }
+
+    JournalRequests(Discovery finding) {
+        prompt = finding.interpretation();
+        parts.add(prompt);
+        count = 1;
+    }
+
     JournalRequests(String records) {
         prompt = REVIEW + records;
         if (prompt.length() <= 48_000) parts.add(prompt);

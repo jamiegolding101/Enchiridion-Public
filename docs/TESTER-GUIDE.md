@@ -1,6 +1,6 @@
-# Enchiridion 0.21 | Android private beta
+# Enchiridion 0.31.1 | Android private beta
 
-Use made-up entries while testing. Your journal is stored on this device. There is no full-journal backup or restore in this beta. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
+Use made-up entries while testing. Your journal is stored on this device. Android supports manual encrypted backups under **Menu → Backup & recovery**. Keep the recovery key separate from the file. Check the backup before relying on it. There is no automatic cloud recovery. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
 
 ## Install or update
 
