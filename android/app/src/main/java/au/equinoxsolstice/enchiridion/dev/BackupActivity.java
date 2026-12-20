@@ -192,8 +192,10 @@ public final class BackupActivity extends Activity {
             copy.checkTarget(journal,settings,summaries);
             text("Restore these records and tracker settings on this phone? Existing entries won’t be replaced.",16);
             action("Restore on this phone",true,()->{
-                new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage(copy.description())
-                    .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->restore(copy)).show();
+                AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage(copy.description())
+                    .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->restore(copy)).create();
+                confirm.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                confirm.show();
             });
         } catch(Exception conflict) {
             text("This journal has different entries, tracker settings or summaries. Restore on a fresh journal instead. Nothing changed.",16);
@@ -201,10 +203,11 @@ public final class BackupActivity extends Activity {
         action("Done",false,this::finish);
     }
     private void restore(JournalBackup copy){
-        work("Restoring… Keep the app open.",()->{
-            copy.restore(journal,settings,summaries);
-            return ()->{setResult(RESULT_OK);Toast.makeText(this,"Journal restored",Toast.LENGTH_LONG).show();finish();};
-        },"Restore did not finish. Keep the file and retry with the same backup. Do not clear your journal.");
+        if (busy || closed || isFinishing()) return;
+        busy=true;
+        RestoreSession.start(this,WORK,copy,journal,settings,summaries);
+        // The journal owns the progress screen, lock boundary and final acknowledgement.
+        finish();
     }
     private void work(String message,Callable<Runnable> task,String failure) {
         busy=true;page(message);

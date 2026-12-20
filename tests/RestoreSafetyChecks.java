@@ -1,0 +1,154 @@
+package au.equinoxsolstice.enchiridion.dev;
+
+import android.content.SharedPreferences;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Host only. Uses android.jar interfaces and org.json, no Android device storage. */
+public final class RestoreSafetyChecks {
+    static final String DAY = JournalData.Period.DAY.key(LocalDate.of(2024,2,29));
+    static final String ENTRY = "{\"body\":\"Synthetic backup\"}";
+    static final String EDIT = "{\"body\":\"Newer writing\"}";
+    static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
+    static class Store {
+        final Map<String,Object> values = new ConcurrentHashMap<>();
+        Runnable after = () -> {};
+        final Map<String,Object> disk=new HashMap<>();
+        boolean fail;
+        int commits;
+        final SharedPreferences prefs = (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{SharedPreferences.class}, (self, method, args) -> {
+                switch (method.getName()) {
+                    case "getAll": return new HashMap<>(values);
+                    case "getString": return values.getOrDefault(args[0],args[1]);
+                    case "contains": return values.containsKey(args[0]);
+                    case "edit": return editor();
+                    default: throw new AssertionError(method.getName());
+                }
+            });
+        Object editor() {
+            Map<String,Object> changes = new HashMap<>();
+            return Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{SharedPreferences.Editor.class},
+                (self, method, args) -> {
+                    switch(method.getName()) {
+                        case "putBoolean": case "putString": changes.put((String)args[0], args[1]); return self;
+                        case "remove": changes.put((String)args[0],null); return self;
+                        case "commit":
+                            changes.forEach((k,v) -> { if(v==null) values.remove(k); else values.put(k,v); });
+                            commits++;
+                            boolean saved=!fail;
+                            if (saved) { disk.clear(); disk.putAll(values); }
+                            after.run(); return saved;
+                        default: throw new AssertionError(method.getName());
+                    }
+                });
+        }
+    }
+    static JournalBackup fixture() throws Exception {
+        Store notes=new Store(), prefs=new Store(), ai=new Store();
+        notes.values.put(DAY,ENTRY); prefs.values.put("enabled/Sleep",true);
+        notes.values.put(JournalData.Period.DAY.key(LocalDate.of(2024,2,28)),ENTRY);
+        ai.values.put("summaries","[{\"date\":\"2024-02-29\",\"text\":\"Synthetic\"}]");
+        return JournalBackup.capture(notes.prefs,prefs.prefs,ai.prefs);
+    }
+    static void failedWrite(int stage) throws Exception {
+        Store n=new Store(), s=new Store(), a=new Store();
+        Store[] stores={s,a,n};
+        s.values.put("reminderTime","08:30");
+        a.values.put("summaries","[]");
+        String other=JournalData.Period.DAY.key(LocalDate.of(2024,2,28));
+        n.values.put(other,ENTRY);
+        for (Store store:stores) store.disk.putAll(store.values);
+        stores[stage].fail=true;
+        JournalBackup copy=fixture();
+        try {
+            copy.restore(n.prefs,s.prefs,a.prefs);
+            throw new AssertionError("failed stage reported success: "+stage);
+        } catch (JournalBackup.Conflict wrong) { throw new AssertionError("unexpected conflict",wrong); }
+        catch (IOException expected) { }
+        for (int i=0;i<stores.length;i++) {
+            Store store=stores[i];
+            check(store.values.equals(store.disk),"failed stage left unsaved values visible: "+stage);
+            if (i>stage) check(store.commits==0,"continued after failed stage "+stage);
+            store.values.clear(); store.values.putAll(store.disk);
+        }
+        check(ENTRY.equals(n.values.get(other)) && "08:30".equals(s.values.get("reminderTime")),"existing values after restart");
+        stores[stage].fail=false;
+        copy.restore(n.prefs,s.prefs,a.prefs);
+        check(ENTRY.equals(n.disk.get(DAY)) && ENTRY.equals(n.disk.get(other)) && Boolean.TRUE.equals(s.disk.get("enabled/Sleep"))
+            && !"[]".equals(a.disk.get("summaries")),"retry persisted the missing records");
+        n.values.put(DAY,EDIT);
+        try {copy.restore(n.prefs,s.prefs,a.prefs);throw new AssertionError("retry overwrote later edits");}
+        catch(JournalBackup.Conflict expected) { }
+        check(EDIT.equals(n.values.get(DAY)),"retry preserved later edit");
+    }
+    static void matchingMemory() throws Exception {
+        JournalBackup copy=fixture();
+        Store notes=new Store(), settings=new Store(), ai=new Store();
+        copy.restore(notes.prefs,settings.prefs,ai.prefs);
+        for (Store store:new Store[]{settings,ai,notes}) {
+            Map<String,Object> expected=new HashMap<>(store.values);
+            store.disk.clear();
+            store.fail=true;
+            try {
+                copy.restore(notes.prefs,settings.prefs,ai.prefs);
+                throw new AssertionError("unconfirmed matching memory reported complete");
+            } catch (JournalBackup.Conflict wrong) { throw new AssertionError(wrong); }
+            catch (IOException expectedFailure) { }
+            check(expected.equals(store.values) && store.disk.isEmpty(),"failed confirmation preserved matching keys");
+            store.fail=false;
+            copy.restore(notes.prefs,settings.prefs,ai.prefs);
+            check(expected.equals(store.disk),"matching memory flushed on retry");
+        }
+        System.out.println("PASS: matching memory requires durable confirmation in all three stores");
+    }
+    static void missingAfterCommit() throws Exception {
+        Store notes=new Store(), settings=new Store(), ai=new Store();
+        settings.after=()->settings.values.remove("enabled/Sleep");
+        try {
+            fixture().restore(notes.prefs,settings.prefs,ai.prefs);
+            throw new AssertionError("missing restored setting reported as complete");
+        } catch (JournalBackup.Conflict expected) { }
+        check(notes.commits==0 && ai.commits==0,"stop after setting removed");
+        settings.after=()->{};
+        ai.after=()->ai.values.put("summaries","[]");
+        try {
+            fixture().restore(notes.prefs,settings.prefs,ai.prefs);
+            throw new AssertionError("missing summary reported as complete");
+        } catch (JournalBackup.Conflict expected) { }
+        check(notes.commits==0,"stop after summary removed");
+        ai.after=()->{};
+        notes.after=()->notes.values.remove(DAY);
+        try {
+            fixture().restore(notes.prefs,settings.prefs,ai.prefs);
+            throw new AssertionError("missing date reported as complete");
+        } catch (JournalBackup.Conflict expected) { }
+        System.out.println("PASS: a lost write at any stage never reports success");
+    }
+    public static void main(String[] args) throws Exception {
+        matchingMemory();
+        missingAfterCommit();
+        for(int i=0;i<3;i++) failedWrite(i);
+        System.out.println("PASS: failed commits, restart, safe retry at all three stores");
+        JournalBackup backup=fixture();
+        Store notes=new Store(), prefs=new Store(), ai=new Store();
+        prefs.after=()->notes.values.put(DAY,EDIT);
+        boolean stopped=false;
+        try { backup.restore(notes.prefs,prefs.prefs,ai.prefs); }
+        catch(JournalBackup.Conflict expected) { stopped=true; }
+        check(EDIT.equals(notes.values.get(DAY)),"restore replaced writing added after initial validation");
+        check(ai.values.isEmpty(),"conflict must stop subsequent stages");
+        check(stopped,"late conflict was not reported");
+        Store target=new Store(), late=new Store();
+        late.after=()->target.values.put("draft/"+DAY,EDIT);
+        try {
+            backup.restore(target.prefs,new Store().prefs,late.prefs);
+            throw new AssertionError("new draft did not stop restore");
+        } catch (JournalBackup.Conflict expected) { }
+        check(EDIT.equals(target.values.get("draft/"+DAY)) && !target.values.containsKey(DAY),"new draft preserved alone");
+        System.out.println("PASS: late entry and draft conflicts preserved");
+    }
+}

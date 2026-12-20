@@ -1,6 +1,21 @@
-# Enchiridion 0.31.1 | Android private beta
+# Enchiridion 0.32 | Android private beta candidate
 
-Use made-up entries while testing. Your journal is stored on this device. Android supports manual encrypted backups under **Menu → Backup & recovery**. Keep the recovery key separate from the file. Check the backup before relying on it. There is no automatic cloud recovery. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
+## Prepare for an appointment (Android)
+
+Use **Menu → Prepare for appointment**. Enter the practitioner type, purpose and your priorities. Choose only the trackers you want, or none. The default is the last 30 days including today. For a visit in the previous 90 days, select its date to compare days after it through today with an equal period ending on the visit. Clear the date in the picker to reset. Missing days do not count towards averages.
+
+Tap **Review report** and edit the temporary copy. No journal writing, tracker notes or AI replies are added. Anything you type here can be shared. Cancel the preview to return to the form; cancelling the form discards it. **Choose app** hands the edited text to Android and closes the form, even if you cancel in the chooser. Use an agreed secure channel and check the recipient. This is plain text, not a protected PDF or revocable link.
+
+
+Use made-up entries while testing. Your journal is stored on this device. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
+
+## Check a backup safely (Android)
+
+Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Losing both can make it unreadable. There is no automatic cloud backup.
+
+To check a file, select **Check or restore a backup**, verify it, read the date and counts, then choose **Done**. This does not change your entries. Never clear a working journal to test a restore.
+
+Restore testing is for a separate, empty test journal only. This candidate pauses editing while it restores. If you see **Restore incomplete**, keep the file. Some records may already be there. Retry with the same file before adding new entries. **Restore stopped** means the journal differs from the backup. Don’t delete anything to get past that warning. Tell the organiser what happened, without sending your journal, password or key.
 
 ## Install or update
 

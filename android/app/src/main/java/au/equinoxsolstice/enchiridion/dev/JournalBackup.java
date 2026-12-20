@@ -75,27 +75,71 @@ final class JournalBackup {
     }
     // Only add absent values to an empty or partially restored journal. Check ALL stores before writing.
     // An interruption can be retried with the same file; no existing entries are removed.
+    private enum Stage { BEFORE, SETTINGS, SUMMARIES, JOURNAL }
     void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) throws Exception {
-        for(Map.Entry<String,?> pair:journal.getAll().entrySet())
+        checkTarget(journal,prefs,ai,Stage.BEFORE);
+    }
+    private void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai, Stage stage) throws Exception {
+        // Pending stores may be partial. Completed stores must now match in both directions.
+        Map<String,?> saved=journal.getAll();
+        for(Map.Entry<String,?> pair:saved.entrySet())
             if (!pair.getValue().equals(notes.opt(pair.getKey()))) throw new Conflict();
-        for(Map.Entry<String,?> pair:prefs.getAll().entrySet())
-            if (setting(pair.getKey()) && !pair.getValue().equals(settings.opt(pair.getKey()))) throw new Conflict();
+        if (stage==Stage.JOURNAL && saved.size()!=notes.length()) throw new Conflict();
+        int matched=0;
+        for(Map.Entry<String,?> pair:prefs.getAll().entrySet()) {
+            if (!setting(pair.getKey())) continue;
+            if (!pair.getValue().equals(settings.opt(pair.getKey()))) throw new Conflict();
+            matched++;
+        }
+        if (stage!=Stage.BEFORE && matched!=settings.length()) throw new Conflict();
         String existing=ai.getString("summaries","[]");
-        if (!existing.equals("[]") && !existing.equals(summaries.toString())) throw new Conflict();
+        boolean pending=stage==Stage.BEFORE || stage==Stage.SETTINGS;
+        if (!(pending && existing.equals("[]")) && !existing.equals(summaries.toString())) throw new Conflict();
     }
     private static void writeValues(SharedPreferences prefs,JSONObject values) throws Exception {
+        Map<String,?> before=prefs.getAll();
         SharedPreferences.Editor edit=prefs.edit();
+        List<String> added=new ArrayList<>();
         for(Iterator<String> it=values.keys();it.hasNext();) {
             String k=it.next(); Object value=values.get(k);
+            if (value.equals(before.get(k))) continue;
+            if (before.containsKey(k) && !("summaries".equals(k) && "[]".equals(before.get(k)))) throw new Conflict();
+            added.add(k);
             if (value instanceof Boolean) edit.putBoolean(k,(Boolean)value);
             else edit.putString(k,(String)value);
         }
-        if(!edit.commit()) throw new IOException();
+        // Even an empty commit confirms pending in-memory changes reached disk.
+        boolean saved=false;
+        try {
+            saved=edit.commit();
+            if (!saved) throw new IOException();
+        } finally {
+            // A failed Android commit may still publish its changes in memory.
+            // Undo just this batch, not earlier durable stages or a newer edit.
+            if (!saved && !added.isEmpty()) {
+                Map<String,?> current=prefs.getAll();
+                SharedPreferences.Editor undo=prefs.edit();
+                for (String k:added) {
+                    if (!values.get(k).equals(current.get(k))) continue;
+                    if (before.containsKey(k)) undo.putString(k,(String)before.get(k)); // empty summaries
+                    else undo.remove(k);
+                }
+                if (!undo.commit()) throw new IOException("Restore write not confirmed");
+            }
+        }
     }
     void restore(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) throws Exception {
-        checkTarget(journal,prefs,ai);
-        writeValues(prefs,settings);
-        if(summaries.length()>0 && !ai.edit().putString("summaries",summaries.toString()).commit()) throw new IOException();
-        writeValues(journal,notes);
+        if (!JournalData.writing.compareAndSet(false,true)) throw new Conflict();
+        try {
+            checkTarget(journal,prefs,ai);
+            writeValues(prefs,settings);
+            checkTarget(journal,prefs,ai,Stage.SETTINGS);
+            JSONObject pending=new JSONObject();
+            if (summaries.length()>0) pending.put("summaries",summaries.toString());
+            writeValues(ai,pending);
+            checkTarget(journal,prefs,ai,Stage.SUMMARIES);
+            writeValues(journal,notes);
+            checkTarget(journal,prefs,ai,Stage.JOURNAL);
+        } finally { JournalData.writing.set(false); }
     }
 }

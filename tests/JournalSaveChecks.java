@@ -102,7 +102,7 @@ public final class JournalSaveChecks {
                 check(expected.getMessage().contains(period.title(day)) && !expected.getMessage().contains("synthetic"),
                     "report only the affected period");
             }
-            if (period == Period.DAY) check(data.hasDailyEntry(day), "unreadable day keeps its calendar marker");
+            check(data.hasEntry(period, day), "unreadable period keeps its calendar marker");
             check(storage.memory.equals(before) && storage.disk.equals(before), "all copies survive reopening");
         }
     }

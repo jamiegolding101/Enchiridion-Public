@@ -100,7 +100,7 @@ public final class LiveChecks extends Instrumentation {
     }
     private void renderFixture(String frame, String control) {
         boolean daily = ("daily-layout".equals(phase) || "review-flow".equals(phase)) && control == null;
-        boolean insights = ("ask-journal".equals(phase) || "discoveries".equals(phase) || "milestones".equals(phase) || "search-filters".equals(phase) || "journal-search".equals(phase) || "insight-windows".equals(phase) || "calendar-periods".equals(phase)) && control != null;
+        boolean insights = ("appointment".equals(phase) || "ask-journal".equals(phase) || "discoveries".equals(phase) || "milestones".equals(phase) || "search-filters".equals(phase) || "journal-search".equals(phase) || "insight-windows".equals(phase) || "calendar-periods".equals(phase)) && control != null;
         if ((!daily && !insights) || !getTargetContext().getPackageName().equals("au.equinoxsolstice.enchiridion.journalqa")) throw new AssertionError();
         waitForIdleSync();
         ui(()->{
@@ -283,6 +283,11 @@ public final class LiveChecks extends Instrumentation {
         tap("Cancel");
         tap("Share summary");
         ui(() -> expect(edit("Summary to share").getText().toString().endsWith(reply), "cancel discards share edits"));
+        checkEditedExport();
+        ui(() -> expect(named(reply) != null, "sharing leaves saved reply unchanged"));
+    }
+
+    private void checkEditedExport() {
         ActivityMonitor monitor = new ActivityMonitor() {
             @Override public ActivityResult onStartActivity(Intent intent) {
                 if (!Intent.ACTION_CHOOSER.equals(intent.getAction())) return null;
@@ -304,7 +309,6 @@ public final class LiveChecks extends Instrumentation {
             tap("Choose app");
             expect(monitor.getHits() == 1, "system chooser intercepted once without sharing externally");
         } finally { removeMonitor(monitor); }
-        ui(() -> expect(named(reply) != null, "sharing leaves saved reply unchanged"));
     }
 
     private void checkAiSummariesFlow() throws JSONException {
@@ -694,6 +698,174 @@ public final class LiveChecks extends Instrumentation {
         });
         tap("Today");
         return isolated;
+    }
+
+    // Wrap only isolated sandbox stores. Pause after a real settings commit, or
+    // reject a notes commit before it reaches disk; never change the user's files.
+    private SharedPreferences interceptCommit(SharedPreferences store, Runnable after, boolean fail) {
+        return (SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{SharedPreferences.class},
+            (proxy,method,args)->{
+                if (!method.getName().equals("edit")) return method.invoke(store,args);
+                SharedPreferences.Editor edit=store.edit();
+                return Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{SharedPreferences.Editor.class},
+                    (editor,action,values)->{
+                        boolean committing=action.getName().equals("commit");
+                        if (committing && fail) return false;
+                        Object result=action.invoke(edit,values);
+                        if (committing) after.run();
+                        return result==edit ? editor : result;
+                    });
+            });
+    }
+
+    private void checkRestoreWithUnsavedWriting(Context c) throws Exception {
+        SharedPreferences store=BackupChecks.store(c,"unsaved-before-restore");
+        String body="What’s on my mind?", sample="Unsaved synthetic text";
+        ActivityMonitor blocked=addMonitor(BackupActivity.class.getName(),new ActivityResult(Activity.RESULT_CANCELED,null),true);
+        try {
+            launch(); useTestJournal(c,interceptCommit(store,()->{},true));
+            type(body,sample);
+            tap("Menu"); tap("Backup & recovery");
+            ui(()->{
+                expect(blocked.getHits()==0 && RestoreSession.state(c)==null,"failed save blocks backup entry");
+                expect(edit(body)!=null && sample.contentEquals(edit(body).getText()),"failed save leaves writing intact");
+                expect(named("Save failed. Keep this page open and tap here to retry.")!=null,"visible retry before leaving");
+            });
+        } finally {
+            removeMonitor(blocked);
+            if (app!=null) ui(()->app.finish());
+        }
+    }
+
+    private void checkRestoreReturn(Context c, boolean fail) throws Exception {
+        SharedPreferences privacy=c.getSharedPreferences("privacy",Context.MODE_PRIVATE);
+        expect(!privacy.getBoolean("locked",false) && !privacy.getBoolean("manualLock",false),"unlocked QA fixture");
+        SharedPreferences notes=BackupChecks.store(c,"return-notes"), settings=BackupChecks.store(c,"return-settings");
+        SharedPreferences source=BackupChecks.store(c,"return-source"), options=BackupChecks.store(c,"return-options");
+        SharedPreferences ai=BackupChecks.store(c,"return-ai");
+        LocalDate day=LocalDate.now(); String key=Period.DAY.key(day), body="What’s on my mind?";
+        expect(source.edit().putString(key,new JSONObject().put("body","Restored sample").toString()).commit(),"restore note fixture");
+        expect(options.edit().putBoolean("enabled/Sleep",true).commit(),"restore setting fixture");
+        JournalBackup copy=JournalBackup.capture(source,options,ai);
+        CountDownLatch reached=new CountDownLatch(1), release=new CountDownLatch(1);
+        SharedPreferences paused=interceptCommit(settings,()->{
+            reached.countDown();
+            try { if (!release.await(45,TimeUnit.SECONDS)) throw new IllegalStateException("QA restore timeout"); }
+            catch(InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
+        },false);
+        ActivityMonitor monitor=addMonitor(BackupActivity.class.getName(),null,false);
+        try {
+            launch(); JournalData target=useTestJournal(c,notes);
+            expect(privacy.edit().putBoolean("locked",true).commit(),"enable QA lock");
+            tap("Menu"); tap("Backup & recovery");
+            BackupActivity backup=(BackupActivity)waitForMonitorWithTimeout(monitor,5000);
+            expect(backup!=null,"backup opened");
+            awaitBackupView("Create encrypted backup");
+            // Inject only the verified preview; backup-ui covers the picker and secrets.
+            ui(()->{
+                try {
+                    Object[] stores={fail?interceptCommit(notes,()->{},true):notes,paused,ai};
+                    int i=0;
+                    for (String name:new String[]{"journal","settings","summaries"}) {
+                        java.lang.reflect.Field f=BackupActivity.class.getDeclaredField(name);
+                        f.setAccessible(true); f.set(backup,stores[i++]);
+                    }
+                    java.lang.reflect.Method preview=BackupActivity.class.getDeclaredMethod("preview",JournalBackup.class);
+                    preview.setAccessible(true); preview.invoke(backup,copy);
+                } catch (ReflectiveOperationException e) {throw new AssertionError(e);}
+            });
+            tap("Restore on this phone"); tap("Restore");
+            expect(reached.await(8,TimeUnit.SECONDS) && settings.contains("enabled/Sleep") && !notes.contains(key),"paused after durable first stage");
+            ui(()->expect(app.moveTaskToBack(true),"background during restore"));
+            c.startActivity(new Intent(c,JournalActivity.class).setAction(JournalReminders.OPEN)
+                .putExtra("period","DAY").putExtra("date",day.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            awaitBackupView("Unlock Enchiridion");
+            ui(()->{
+                app.onActivityResult(2,Activity.RESULT_CANCELED,null);
+                expect(named("Unlock Enchiridion")!=null && edit(body)==null,"cancel keeps journal locked");
+                app.onActivityResult(2,Activity.RESULT_OK,null);
+                expect(edit(body)==null && named("Menu")==null && named("Restoring journal…")!=null,"no editor during unfinished restore");
+            });
+            expect(!target.save(Period.DAY,day,new JSONObject().put("body","Overlapping edit")) && notes.getAll().isEmpty(),"store rejects overlapping edit");
+            ui(()->callActivityOnStop(app));
+            release.countDown();
+            // Wait for the actual completion while the lock is still up, not just a
+            // scheduling turn immediately after unblocking the worker.
+            boolean[] complete={false};
+            for (int i=0;i<100 && !complete[0];i++) {
+                ui(()->complete[0]=RestoreSession.state(c)!=RestoreSession.State.RUNNING);
+                if (!complete[0]) SystemClock.sleep(50);
+            }
+            expect(complete[0],"restore finished behind lock");
+            String title=fail?"Restore incomplete":"Journal restored";
+            ui(()->{
+                expect(named("Unlock Enchiridion")!=null && named(title)==null,"outcome not exposed on lock screen");
+                app.onActivityResult(2,Activity.RESULT_OK,null);
+            });
+            awaitBackupView(title);
+            ui(()->expect(edit(body)==null && named("Open journal")!=null,"outcome before editing"));
+            tap("Open journal");
+            ui(()->expect(edit(body)!=null && (fail?"":"Restored sample").contentEquals(edit(body).getText()),"reload committed data, not old editor"));
+            expect(notes.contains(key)!=fail,"on-disk outcome");
+            type(body,"After restore");tap("Today");
+            expect(target.read(Period.DAY,day).optString("body").equals("After restore"),"editing resumes after outcome");
+        } finally {
+            release.countDown(); removeMonitor(monitor);
+            privacy.edit().putBoolean("locked",false).commit();
+            ui(()->app.finish());
+        }
+    }
+
+    // Two instrumentation processes. The first ends with the worker still
+    // blocked after a durable settings write. The next reads only persisted state.
+    private void checkInterruptedRestore(Context c, boolean verify) throws Exception {
+        SharedPreferences privacy=c.getSharedPreferences("privacy",Context.MODE_PRIVATE);
+        expect(!privacy.getBoolean("locked",false) && !privacy.getBoolean("manualLock",false),"unlocked QA fixture");
+        SharedPreferences meta=c.getSharedPreferences("qa-restore-process",Context.MODE_PRIVATE);
+        SharedPreferences notes=c.getSharedPreferences("qa-restore-notes",Context.MODE_PRIVATE);
+        SharedPreferences options=c.getSharedPreferences("qa-restore-options",Context.MODE_PRIVATE);
+        SharedPreferences ai=BackupChecks.store(c,"interrupt-ai");
+        SharedPreferences source=BackupChecks.store(c,"interrupt-source"), settings=BackupChecks.store(c,"interrupt-settings");
+        String day=Period.DAY.key(LocalDate.of(2024,2,29));
+        expect(source.edit().putString(day,new JSONObject().put("body","Restart sample").toString()).commit(),"interrupted note fixture");
+        expect(settings.edit().putBoolean("enabled/Mood",true).commit(),"interrupted settings fixture");
+        JournalBackup copy=JournalBackup.capture(source,settings,ai);
+        if (!verify) {
+            ui(()->expect(RestoreSession.state(c)==null,"no pending QA recovery"));
+            expect(notes.edit().remove(day).commit() && options.edit().remove("enabled/Mood").commit(),"prepare isolated target");
+            expect(meta.edit().putInt("pid",android.os.Process.myPid()).remove("timeout").commit(),"record initial QA process");
+            CountDownLatch reached=new CountDownLatch(1);
+            SharedPreferences paused=interceptCommit(options,()->{
+                reached.countDown();
+                try { new CountDownLatch(1).await(90,TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                meta.edit().putBoolean("timeout",true).commit();
+                throw new IllegalStateException("interruption phase did not terminate");
+            },false);
+            ui(()->RestoreSession.start(c,task->new Thread(task).start(),copy,notes,paused,ai));
+            expect(reached.await(8,TimeUnit.SECONDS) && options.contains("enabled/Mood") && !notes.contains(day),"held after first write");
+            return;
+        }
+        int prior=meta.getInt("pid",-1);
+        expect(prior>0 && prior!=android.os.Process.myPid() && !meta.contains("timeout"),"fresh process, not a worker timeout");
+        expect(options.getBoolean("enabled/Mood",false) && !notes.contains(day),"partial restore persisted without completion");
+        try {
+            expect(privacy.edit().putBoolean("locked",true).commit(),"enable QA lock");
+            launch(); awaitBackupView("Unlock Enchiridion");
+            ui(()->{
+                expect(named("Restore incomplete")==null && named("Menu")==null,"status hidden until unlock");
+                app.onActivityResult(2,Activity.RESULT_OK,null);
+            });
+            awaitBackupView("Restore incomplete");
+            expect(!notes.contains(day),"no automatic retry");
+            tap("Open journal"); checkHeader();
+            ui(()->expect(RestoreSession.state(c)==null,"acknowledged status cleared"));
+            copy.restore(notes,options,ai);
+            expect(notes.getAll().equals(source.getAll()) && options.getAll().equals(settings.getAll()),"same-file retry restored missing data");
+        } finally {
+            privacy.edit().putBoolean("locked",false).commit();
+            if (app!=null) ui(()->app.finish());
+        }
     }
 
     private void checkUnreadable(Context c) throws Exception {
@@ -1098,6 +1270,43 @@ public final class LiveChecks extends Instrumentation {
             store.clear(id);
             ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
         }
+    }
+
+    private void appointment(Context c) throws Exception {
+        SharedPreferences notes=c.getSharedPreferences("qa-visit-032",Context.MODE_PRIVATE);
+        expect(notes.edit().clear().commit(),"isolate appointment");
+        launch();
+        try {
+            JournalData journal=useTestJournal(c,notes);
+            LocalDate today=LocalDate.now();
+            for(int i:new int[]{0,2,3,5}) {
+                JSONObject day=new JSONObject().put("body","Private writing")
+                    .put("Sleep",new JSONArray().put(new JSONObject().put("value",i<3?8:6).put("note","Private note")))
+                    .put("Exercise",new JSONArray().put(new JSONObject().put("value",0)));
+                expect(journal.save(Period.DAY,today.minusDays(i),day),"seed visit");
+            }
+            Map<String,?> before=new HashMap<>(notes.getAll());
+            tap("Menu"); tap("Prepare for appointment");
+            type("Practitioner type","GP"); type("Visit purpose","Review rest"); type("My priorities","Morning fatigue");
+            tap("Include Sleep"); searchDate("Previous visit",today.minusDays(3));
+            renderFixture("visit","Review report"); tap("Review report");
+            awaitControl("Summary to share");
+            ui(()->{
+                EditText field=edit("Summary to share"); String text=field.getText().toString();
+                expect(!field.isSaveEnabled() && text.contains("GP") && text.contains("Morning fatigue") && text.contains("Review rest"),"patient priorities");
+                expect(text.contains("8 hours") && text.contains("6 hours") && text.contains("2/3") && !text.contains("Exercise") && !text.contains("Private"),"equal windows, gaps and scope");
+            });
+            renderFixture("report","Choose app"); type("Summary to share","Discard me"); tap("Cancel"); tap("Cancel");
+            tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","Physio"); type("Visit purpose","Walks"); type("My priorities","Pacing");
+            tap("Include Exercise"); tap("Review report"); awaitControl("Summary to share");
+            ui(()->{
+                String text=edit("Summary to share").getText().toString();
+                expect(text.contains("Physio") && text.contains("0 min") && text.contains("4/30") && !text.contains("Before")
+                    && !text.contains("Morning fatigue") && !text.contains("Sleep") && !text.contains("Discard me"),"fresh report without baseline");
+            });
+            checkEditedExport();
+            expect(before.equals(notes.getAll()),"reports leave journal untouched");
+        } finally { if(app!=null) ui(()->app.finish()); }
     }
 
     private void milestones(Context c) throws Exception {
@@ -2020,6 +2229,20 @@ public final class LiveChecks extends Instrumentation {
                 result.putString("checks","Passed "+steps+" date navigation checks and UI actions");
                 finish(Activity.RESULT_OK,result); return;
             }
+            if ("prepare-restore-interrupt".equals(phase) || "verify-restore-interrupt".equals(phase)) {
+                if (!sandbox) throw new AssertionError("offline only");
+                checkInterruptedRestore(c,"verify-restore-interrupt".equals(phase));
+                result.putString("checks","Passed "+steps+" "+phase+" checks and UI actions");
+                finish(Activity.RESULT_OK,result); return;
+            }
+            if ("restore-return".equals(phase)) {
+                if (!sandbox) throw new AssertionError("offline only");
+                checkRestoreWithUnsavedWriting(c);
+                checkRestoreReturn(c,false);
+                checkRestoreReturn(c,true);
+                result.putString("checks","Passed "+steps+" restore return, lock and write checks");
+                finish(Activity.RESULT_OK,result); return;
+            }
             if ("backup".equals(phase)) {
                 if (!sandbox) throw new AssertionError("backup checks require offline sandbox");
                 BackupChecks.run(c);
@@ -2074,6 +2297,15 @@ public final class LiveChecks extends Instrumentation {
                     tap("Check or restore a backup");awaitBackupView("Verify file");
                     type("Password or recovery key",secret[0]);tap("Use my recovery key");tap("Verify file");
                     awaitBackupView("Backup verified");
+                    tap("Restore on this phone"); awaitBackupView("Restore this backup?");
+                    ui(()->{
+                        View dialog=named("Restore this backup?").getRootView();
+                        expect(dialog!=named("Backup verified").getRootView(),"separate confirmation window");
+                        WindowManager.LayoutParams params=(WindowManager.LayoutParams)dialog.getLayoutParams();
+                        expect((params.flags & WindowManager.LayoutParams.FLAG_SECURE)!=0,"restore confirmation blocks capture");
+                    });
+                    tap("Cancel"); awaitBackupView("Restore on this phone");
+                    ui(()->expect(named("Restore this backup?")==null,"cancel closes the confirmation"));
                     expect(new java.io.File(c.getCacheDir(),"qa-roundtrip.enc").delete(),"remove synthetic document");
 
                 } finally { removeMonitor(monitor); }
@@ -2097,6 +2329,12 @@ public final class LiveChecks extends Instrumentation {
                 discoveries(c);
                 result.putString("checks", "Passed "+steps+" discovery checks and UI actions");
                 finish(Activity.RESULT_OK,result); return;
+            }
+            if ("appointment".equals(phase)) {
+                if (!sandbox) throw new AssertionError("requires offline sandbox");
+                appointment(c);
+                result.putString("checks", "Passed "+steps+" appointment checks and UI actions");
+                finish(Activity.RESULT_OK, result); return;
             }
             if ("milestones".equals(phase)) {
                 if (!sandbox) throw new AssertionError("requires offline sandbox");

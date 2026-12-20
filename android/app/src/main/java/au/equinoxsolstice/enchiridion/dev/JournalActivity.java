@@ -125,14 +125,63 @@ public final class JournalActivity extends Activity {
         setContentView(layout);
     }
 
+    private final Runnable restoreFinished = () -> {
+        if (resumed && !locked && !isFinishing()) showRestoreState();
+    };
+
+    private boolean showRestoreState() {
+        RestoreSession.State state = RestoreSession.state(this);
+        if (state == null) return false;
+        // Never reattach an editor from before a restore, including after authentication.
+        if (chat != null) chat.cancel();
+        dismissDialogs();
+        dismissTour();
+        page = null;
+        screen = null;
+        LinearLayout stack = column(), panel = column();
+        stack.setBackgroundColor(PAPER);
+        panel.setGravity(Gravity.CENTER_VERTICAL);
+        panel.setPadding(dp(24), dp(24), dp(24), dp(24));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(panel);
+        stack.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+        scrollInsets(stack, scroll);
+        if (state == RestoreSession.State.RUNNING) {
+            label(panel, "Restoring journal…", 26, true);
+            label(panel, "Keep the app open. You can edit again when the restore finishes.", 17, false);
+        } else {
+            if (state == RestoreSession.State.COMPLETE) {
+                label(panel, "Journal restored", 26, true);
+                label(panel, "Check your entries and keep your backup file safe.", 17, false);
+            } else {
+                boolean conflict = state == RestoreSession.State.CONFLICT;
+                label(panel, conflict ? "Restore stopped" : "Restore incomplete", 26, true);
+                label(panel, conflict ? "The journal changed. We stopped to protect your records."
+                    : "We couldn’t confirm the full restore. To retry, choose the same file in Backup & recovery.", 17, false);
+                label(panel, "Some items may already be restored. Keep the file and don’t clear your journal.", 17, false);
+            }
+            button(panel, "Open journal", () -> {
+                if (locked || !resumed || RestoreSession.state(this) == RestoreSession.State.RUNNING) return;
+                if (!RestoreSession.acknowledge(this)) message("This notice may appear again next time.");
+                open(period, date);
+            });
+        }
+        setContentView(stack);
+        return true;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        RestoreSession.onFinished = restoreFinished;
+        if (!locked && showRestoreState()) return;
         if (chat != null) chat.foreground(!locked);
     }
 
     @Override protected void onPause() {
         resumed = false;
+        if (RestoreSession.onFinished == restoreFinished) RestoreSession.onFinished = null;
         if (chat != null) chat.foreground(false);
         super.onPause();
     }
@@ -144,11 +193,8 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
-        if (request == 23 && result == RESULT_OK) {
-            if (locked) { page=null; screen=null; }
-            else open(period,date);
-            return;
-        }
+        // Backup completion is independent of the lifetime of BackupActivity.
+        if (request == 23) return;
         if (request != 2 || result != RESULT_OK) return;
         if (!locked) return;
         if (privacy().getBoolean("manualLock", false)
@@ -157,6 +203,7 @@ public final class JournalActivity extends Activity {
             return;
         }
         locked = false;
+        if (showRestoreState()) return;
         if (chat != null) chat.foreground(resumed);
         if (page != null && screen != null) setContentView(page);
         else open(period, date);
@@ -200,7 +247,7 @@ public final class JournalActivity extends Activity {
     }
 
     private void open(Period target, LocalDate anchor, JournalSearch.Hit hit) {
-        if (dirty && !save()) return;
+        if (showRestoreState() || (dirty && !save())) return;
         try { note = data.read(target, anchor); }
         catch (UnreadableEntry error) { note = null; }
         period = target;
@@ -2032,6 +2079,7 @@ public final class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Calendar", this::calendar);
         drawerAction(panel, drawer, "Search", this::searchJournal);
         drawerAction(panel, drawer, "Milestones", this::milestones);
+        drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
         drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
         for (Period target : Period.values()) {
@@ -2977,7 +3025,6 @@ public final class JournalActivity extends Activity {
                         if (!dialog.isShowing() || !aiSettings().getBoolean("enabled", false)) return;
                         cancel.setVisibility(View.GONE);
                         try {
-                            JSONArray summaries = savedAiSummaries();
                             JSONObject entry = new JSONObject();
                             put(entry, "date", LocalDate.now().toString());
                             put(entry, "start", preview.start.toString()); put(entry, "end", preview.end.toString());
@@ -2994,8 +3041,8 @@ public final class JournalActivity extends Activity {
                                 put(entry, "days", preview.dayCount); put(entry, "reviews", preview.reviewCount);
                             }
                             put(entry, "whole", quick);
-                            summaries.put(entry);
-                            if (!aiSettings().edit().putString("model/" + id, choices.slugs.get(index)).putString("summaries", summaries.toString()).commit())
+                            if (!writePreference(() -> aiSettings().edit().putString("model/" + id, choices.slugs.get(index))
+                                    .putString("summaries", savedAiSummaries().put(entry).toString()).commit()))
                                 throw new IllegalStateException();
                             dialog.dismiss();
                             overview.dismiss();
@@ -3152,12 +3199,10 @@ public final class JournalActivity extends Activity {
             if (response.isEmpty()) { reply.setError("Paste a ChatGPT reply first"); return; }
             if (response.length() > MAX_AI_REPLY_LENGTH) { reply.setError("Choose a shorter reply to save"); return; }
             try {
-                JSONArray summaries = savedAiSummaries();
                 JSONObject entry = new JSONObject();
                 put(entry, "date", LocalDate.now().toString());
                 put(entry, "text", response);
-                summaries.put(entry);
-                if (!aiSettings().edit().putString("summaries", summaries.toString()).commit()) {
+                if (!writePreference(() -> aiSettings().edit().putString("summaries", savedAiSummaries().put(entry).toString()).commit())) {
                     message("Could not save the summary. Please try again.");
                     return;
                 }
@@ -3206,9 +3251,12 @@ public final class JournalActivity extends Activity {
                     .setNegativeButton("Cancel", null).setPositiveButton("Delete", (dialog, which) -> {
                         if (!aiSettings().getBoolean("enabled", false)) return;
                         try {
-                            JSONArray summaries = savedAiSummaries();
-                            summaries.remove(position);
-                            if (aiSettings().edit().putString("summaries", summaries.toString()).commit()) reopenAiSummaries(overview);
+                            if (writePreference(() -> {
+                                JSONArray summaries = savedAiSummaries();
+                                if (!summary.toString().equals(String.valueOf(summaries.optJSONObject(position)))) return false;
+                                summaries.remove(position);
+                                return aiSettings().edit().putString("summaries", summaries.toString()).commit();
+                            })) reopenAiSummaries(overview);
                             else message("Could not delete the summary. Please try again.");
                         } catch (IllegalArgumentException error) { message("Could not read saved summaries."); }
                     }).create())).create());
@@ -3222,8 +3270,112 @@ public final class JournalActivity extends Activity {
         } catch (IllegalArgumentException error) { return false; }
     }
 
+    private void appointment() {
+        if (dirty && !save()) return;
+        LinearLayout content = form();
+        label(content, "For this visit only. Nothing is saved or sent automatically.", 15, false);
+        EditText who = input(content, "Practitioner type", true);
+        EditText purpose = input(content, "Visit purpose", true);
+        EditText concerns = input(content, "My priorities", false);
+        for (EditText field : new EditText[]{who, purpose, concerns}) {
+            field.setSaveEnabled(false);
+            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1500)});
+        }
+        label(content, "Include averages for the last 30 days, or compare the days since a visit with the same number of days up to that visit.", 14, false);
+        LocalDate[] previous = {null};
+        Button when = button(content, "Add previous visit", () -> {});
+        when.setContentDescription("Previous visit");
+        when.setOnClickListener(v -> {
+            LocalDate today = LocalDate.now();
+            LocalDate start = previous[0] == null ? today.minusDays(30) : previous[0];
+            DatePickerDialog picker = new DatePickerDialog(this, (view, y, m, d) -> {
+                previous[0] = LocalDate.of(y, m + 1, d);
+                when.setText("Visit: " + previous[0].format(EVENT_DATE));
+                when.setContentDescription("Previous visit: " + previous[0].format(EVENT_DATE));
+            }, start.getYear(), start.getMonthValue() - 1, start.getDayOfMonth());
+            java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+            picker.getDatePicker().setMinDate(today.minusDays(90).atStartOfDay(zone).toInstant().toEpochMilli());
+            picker.getDatePicker().setMaxDate(today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli());
+            picker.setButton(DialogInterface.BUTTON_POSITIVE, "Set date", picker);
+            picker.setButton(DialogInterface.BUTTON_NEUTRAL, "Clear", (dialog, which) -> {
+                previous[0] = null;
+                when.setText("Add previous visit");
+                when.setContentDescription("Previous visit");
+            });
+            showDialog(picker);
+        });
+        label(content, "Optional trackers · no journal text or notes", 15, true);
+        Map<String, CheckBox> options = new LinkedHashMap<>();
+        for (String key : new String[]{"Sleep", "Mood", "Energy", "Exercise", "Water", "Meditation"}) {
+            CheckBox box = new CheckBox(this);
+            box.setText(key);
+            box.setTextColor(INK);
+            box.setMinHeight(dp(48));
+            box.setContentDescription("Include " + key);
+            content.addView(box);
+            options.put(key, box);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog form = showDialog(new AlertDialog.Builder(this).setTitle("Appointment")
+            .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Review report", null).create());
+        form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!resumed || locked) return;
+            for (EditText field : new EditText[]{who, purpose, concerns}) {
+                if (field.getText().toString().trim().isEmpty()) {
+                    field.requestFocus(); field.setError("Please fill in this field."); return;
+                }
+            }
+            StringBuilder report = new StringBuilder("My priorities: ").append(concerns.getText())
+                .append("\nFor: ").append(who.getText()).append("\nPurpose: ").append(purpose.getText());
+            List<String> keys = new ArrayList<>();
+            for (String key : options.keySet()) if (options.get(key).isChecked()) keys.add(key);
+            LocalDate today = LocalDate.now(), visit = previous[0];
+            if (visit != null && (visit.isBefore(today.minusDays(90)) || !visit.isBefore(today))) {
+                message("Select a visit in the last 90 days, before today."); return;
+            }
+            if (visit != null) report.append("\nPrevious visit: ").append(visit.format(EVENT_DATE));
+            if (!keys.isEmpty()) {
+                report.append("\n\nDaily averages · logged days only");
+                LocalDate first = visit == null ? today.minusDays(29) : visit.plusDays(1);
+                visitWindow(report, keys, first, today, visit == null ? "Last 30 days" : "Since visit");
+                if (visit != null) visitWindow(report, keys, visit.minusDays(today.toEpochDay() - first.toEpochDay()), visit, "Before / through visit");
+            }
+            reviewCopy(report.toString(), () -> resumed && !locked && form.isShowing(), form::dismiss);
+        });
+    }
+
+    private void visitWindow(StringBuilder report, List<String> keys, LocalDate first, LocalDate last, String heading) {
+        int days = (int)(last.toEpochDay() - first.toEpochDay()) + 1;
+        List<JSONObject> entries = new ArrayList<>();
+        int unreadable = 0;
+        for (int i = 0; i < days; i++) {
+            try { entries.add(data.read(Period.DAY, first.plusDays(i))); }
+            catch (UnreadableEntry e) { unreadable++; }
+        }
+        report.append("\n\n").append(heading).append(": ").append(first.format(EVENT_DATE)).append(" – ").append(last.format(EVENT_DATE));
+        for (String key : keys) {
+            double total = 0;
+            int logged = 0;
+            for (JSONObject entry : entries) {
+                double amount = value(entry, key, "");
+                if (Double.isFinite(amount)) { total += amount; logged++; }
+            }
+            report.append("\n").append(key).append(": ").append(logged == 0 ? "No logs" : insightValue(key, total / logged))
+                .append(" · ").append(logged).append("/").append(days).append(" days");
+        }
+        if (unreadable > 0) report.append("\nUnreadable days skipped: ").append(unreadable);
+    }
+
     private void reviewSummaryCopy(JSONObject summary, int position) {
         if (!canShare(summary, position)) { message("Reopen the saved summary to share it."); return; }
+        reviewCopy(SummaryShare.draft(summary.optString("text"), summary.optString("date"),
+            summary.optString("start"), summary.optString("end")), () -> canShare(summary, position), () -> {});
+    }
+
+    private void reviewCopy(String draft, java.util.function.BooleanSupplier allowed, Runnable onChosen) {
         LinearLayout content = form();
         label(content, "Share with your care team", 18, true);
         label(content, "Check for errors and remove anything private. Edits affect this copy only. Choose a channel agreed with your healthcare professional and check the recipient before sending.", 15, false);
@@ -3233,8 +3385,7 @@ public final class JournalActivity extends Activity {
         copy.setSaveEnabled(false);
         copy.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         copy.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        copy.setText(SummaryShare.draft(summary.optString("text"), summary.optString("date"),
-            summary.optString("start"), summary.optString("end")));
+        copy.setText(draft);
         copy.setSelection(0);
         label(content, "Only the text above will be shared. Deleting the original cannot recall shared copies.", 14, false);
         ScrollView scroll = new ScrollView(this);
@@ -3243,13 +3394,14 @@ public final class JournalActivity extends Activity {
             .setNegativeButton("Cancel", null).setPositiveButton("Choose app", null).create();
         showDialog(editor);
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (!canShare(summary, position)) { editor.dismiss(); message("Reopen the saved summary to share it."); return; }
+            if (!allowed.getAsBoolean()) { editor.dismiss(); message("Reopen the original to share it."); return; }
             String text = copy.getText().toString();
             if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
             try {
                 startActivity(Intent.createChooser(send, "Share summary"));
                 editor.dismiss();
+                onChosen.run();
             } catch (ActivityNotFoundException | SecurityException error) {
                 message("Couldn’t open sharing. Try another app or cancel.");
             }
@@ -3261,7 +3413,7 @@ public final class JournalActivity extends Activity {
             .setMessage("This stops pending requests, signs out of all connected accounts and deletes saved summaries on this phone. Your journal and habit logs stay here. Account labels are kept for reconnection. Manage information already sent to OpenAI in ChatGPT Settings.")
             .setNegativeButton("Cancel", null).setPositiveButton("Delete summaries and turn off", (dialog, which) -> {
                 if (chat != null) chat.cancel();
-                if (!aiSettings().edit().clear().commit()) { message("Could not confirm deletion. Please try again."); return; }
+                if (!writePreference(() -> aiSettings().edit().clear().commit())) { message("Could not confirm deletion. Please try again."); return; }
                 try {
                     if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
                     chat.disconnect(null, this::message);
@@ -3294,7 +3446,7 @@ public final class JournalActivity extends Activity {
         if (key.equals("Socialising")) {
             showDialog(new AlertDialog.Builder(this).setTitle("Socialising").setView(form)
                 .setNegativeButton("Cancel", null).setPositiveButton("Save", (dialog, which) -> {
-                    if (data.settings.edit().putBoolean("enabled/" + key, show.isChecked()).commit()) refresh();
+                    if (writePreference(() -> data.settings.edit().putBoolean("enabled/" + key, show.isChecked()).commit())) refresh();
                     else message("Settings could not be saved.");
                 }).create());
             return;
@@ -3343,7 +3495,7 @@ public final class JournalActivity extends Activity {
             }
             edit.putString(targetKey(key, kind), text);
             if (snacks != null) edit.putString(targetKey(key, "Snack"), snacks.getText().toString().trim());
-            if (!edit.commit()) { message("Settings could not be saved."); return; }
+            if (!writePreference(edit::commit)) { message("Settings could not be saved."); return; }
             dialog.dismiss();
             refresh();
         });
@@ -3383,11 +3535,13 @@ public final class JournalActivity extends Activity {
                 if (trackerName(key).equalsIgnoreCase(text)) { name.setError("A tracker already uses this name"); return; }
             }
             String id = "habit-" + UUID.randomUUID();
-            JSONObject habits = habits();
-            put(habits, id, text);
             String unit = measurement.getText().toString().trim();
-            if (!data.settings.edit().putString("habits", habits.toString())
-                .putString("unit/" + id, unit.isEmpty() ? "count" : unit).commit()) {
+            if (!writePreference(() -> {
+                JSONObject habits = habits();
+                put(habits, id, text);
+                return data.settings.edit().putString("habits", habits.toString())
+                    .putString("unit/" + id, unit.isEmpty() ? "count" : unit).commit();
+            })) {
                 message("Habit could not be saved.");
                 return;
             }
@@ -3460,7 +3614,7 @@ public final class JournalActivity extends Activity {
     private void measurementSettings() {
         showDialog(new AlertDialog.Builder(this).setTitle("Water measurement")
             .setSingleChoiceItems(WATER_UNITS, Arrays.asList(WATER_UNITS).indexOf(waterUnit()), (dialog, which) -> {
-                if (!data.settings.edit().putString("waterUnit", WATER_UNITS[which]).commit()) {
+                if (!writePreference(() -> data.settings.edit().putString("waterUnit", WATER_UNITS[which]).commit())) {
                     message("Measurement could not be saved.");
                     return;
                 }

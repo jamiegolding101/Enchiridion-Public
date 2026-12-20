@@ -121,17 +121,27 @@ final class JournalData {
 
     boolean hasDraft(Period period, LocalDate date) { return notes.contains("draft/" + period.key(date)); }
 
+    // Saves and restore must not overlap, including between the final check and commit.
+    static final java.util.concurrent.atomic.AtomicBoolean writing=new java.util.concurrent.atomic.AtomicBoolean();
+    static boolean writePreference(java.util.function.BooleanSupplier write) {
+        if (!writing.compareAndSet(false,true)) return false;
+        try { return write.getAsBoolean(); }
+        finally { writing.set(false); }
+    }
     boolean save(Period period, LocalDate date, JSONObject value) {
-        String key = period.key(date);
-        String previous = notes.getString(key, null);
-        String json = value.toString();
-        notes.edit().putString("draft/" + key, json).commit();
-        if (notes.edit().putString(key, json).remove("draft/" + key).commit()) return true;
+        if (!writing.compareAndSet(false,true)) return false;
+        try {
+            String key = period.key(date);
+            String previous = notes.getString(key, null);
+            String json = value.toString();
+            notes.edit().putString("draft/" + key, json).commit();
+            if (notes.edit().putString(key, json).remove("draft/" + key).commit()) return true;
 
-        // A failed commit still changed the in-memory preferences. Restore the
-        // pending draft so a recreated activity retries instead of showing Saved.
-        notes.edit().putString(key, previous).putString("draft/" + key, json).commit();
-        return false;
+            // A failed commit still changed the in-memory preferences. Restore the
+            // pending draft so a recreated activity retries instead of showing Saved.
+            notes.edit().putString(key, previous).putString("draft/" + key, json).commit();
+            return false;
+        } finally { writing.set(false); }
     }
 
     boolean hasEntry(Period period, LocalDate date) {
