@@ -12,7 +12,7 @@ final class JournalBackup {
     static final class Conflict extends IOException { }
     private final JSONObject doc, notes, settings;
     private final JSONArray summaries;
-    private int drafts;
+    private int drafts, reports;
 
     private static boolean flag(String k) { return k.startsWith("enabled/") || k.startsWith("atMost/"); }
     private static boolean setting(String k) {
@@ -41,6 +41,10 @@ final class JournalBackup {
         notes=doc.getJSONObject("notes"); settings=doc.getJSONObject("settings"); summaries=doc.getJSONArray("summaries");
         for (Iterator<String> it=notes.keys();it.hasNext();) {
             String name=it.next(), k=name;
+            if (name.startsWith(ReportDraft.PREFIX)) {
+                ReportDraft.read(name, (String)notes.get(name));
+                reports++; continue;
+            }
             if (name.startsWith("draft/")) { drafts++; k=name.substring(6); }
             int slash=k.indexOf('/');
             JournalData.Period p=JournalData.Period.valueOf(k.substring(0,slash).toUpperCase(Locale.ROOT));
@@ -60,7 +64,7 @@ final class JournalBackup {
         }
     }
     String description() {
-        return doc.optString("created")+"  ·  "+(notes.length()-drafts)+" entries & reviews, "+drafts+" draft(s), "+summaries.length()+" saved summaries";
+        return doc.optString("created")+"  ·  "+(notes.length()-drafts-reports)+" entries & reviews, "+drafts+" journal draft(s), "+reports+" report draft(s), "+summaries.length()+" saved summaries";
     }
     static byte[] read(InputStream source) throws IOException {
         if (source==null) throw new IOException();
