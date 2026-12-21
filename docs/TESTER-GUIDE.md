@@ -1,17 +1,17 @@
-# Enchiridion 0.32 | Android private beta candidate
+# Enchiridion 0.33 | Android development candidate
 
 ## Prepare for an appointment (Android)
 
-Use **Menu → Prepare for appointment**. Enter the practitioner type, purpose and your priorities. Choose only the trackers you want, or none. The default is the last 30 days including today. For a visit in the previous 90 days, select its date to compare days after it through today with an equal period ending on the visit. Clear the date in the picker to reset. Missing days do not count towards averages.
+Use **Menu → Prepare for appointment**. Enter the practitioner type, purpose and your priorities. Choose only the trackers you want, or none. The default is the last 30 days including today. Choose an inclusive custom range of up to 366 days. Select a previous visit for a comparison shortcut, or enable the preceding equal-period comparison. Reset to the last 30 days at any time. Missing days do not count towards averages. Meal and snack counts, socialising and custom trackers can also be selected; names of custom trackers may be sensitive.
 
-Tap **Review report** and edit the temporary copy. No journal writing, tracker notes or AI replies are added. Anything you type here can be shared. Cancel the preview to return to the form; cancelling the form discards it. **Choose app** hands the edited text to Android and closes the form, even if you cancel in the chooser. Use an agreed secure channel and check the recipient. This is plain text, not a protected PDF or revocable link.
+Tap **Review report** and edit the temporary copy. **Preview dated evidence** displays selected measurements locally without including them automatically in the outgoing copy. **Save draft** stores this reviewed snapshot separately; reopen, edit or delete it via **Menu → Report drafts**. No journal writing, tracker notes or AI replies are added. Anything you type here can be shared. Cancel the preview to return to the form; cancelling the form discards it. **Choose app** hands the edited text to Android and closes the form, even if you cancel in the chooser. Use an agreed secure channel and check the recipient. This is plain text, not a protected PDF or revocable link.
 
 
 Use made-up entries while testing. Your journal is stored on this device. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
 
 ## Check a backup safely (Android)
 
-Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Losing both can make it unreadable. There is no automatic cloud backup.
+Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Losing both can make it unreadable. Report drafts are included in newly created backups on 0.33. Use 0.33 or later to restore a file containing these drafts. There is no automatic cloud backup.
 
 To check a file, select **Check or restore a backup**, verify it, read the date and counts, then choose **Done**. This does not change your entries. Never clear a working journal to test a restore.
 
