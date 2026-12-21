@@ -2080,6 +2080,7 @@ public final class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Search", this::searchJournal);
         drawerAction(panel, drawer, "Milestones", this::milestones);
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
+        drawerAction(panel, drawer, "Report drafts", this::savedReports);
         drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
         drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
         for (Period target : Period.values()) {
@@ -3270,52 +3271,73 @@ public final class JournalActivity extends Activity {
         } catch (IllegalArgumentException error) { return false; }
     }
 
+    private static void reportPrivateField(EditText field, int length) {
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(length)});
+    }
+
     private void appointment() {
         if (dirty && !save()) return;
         LinearLayout content = form();
-        label(content, "For this visit only. Nothing is saved or sent automatically.", 15, false);
+        label(content, "Choose what to include for this visit. Nothing is saved or sent unless you choose to.", 15, false);
         EditText who = input(content, "Practitioner type", true);
         EditText purpose = input(content, "Visit purpose", true);
         EditText concerns = input(content, "My priorities", false);
-        for (EditText field : new EditText[]{who, purpose, concerns}) {
-            field.setSaveEnabled(false);
-            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-            field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1500)});
-        }
-        label(content, "Include averages for the last 30 days, or compare the days since a visit with the same number of days up to that visit.", 14, false);
+        EditText questions = input(content, "Questions to ask (optional)", false);
+        for (EditText field : new EditText[]{who, purpose, concerns, questions}) reportPrivateField(field, 1500);
+        label(content, "Choose dates and optionally compare the preceding equal period.", 14, false);
+        LocalDate today = LocalDate.now();
+        LocalDate[] range = {today.minusDays(29), today};
         LocalDate[] previous = {null};
+        CheckBox compare = new CheckBox(this);
+        compare.setText("Compare preceding equal period");
+        compare.setTextColor(INK);
+        compare.setMinHeight(dp(48));
+        Button firstDate = button(content, "From: " + range[0], () -> {});
+        Button lastDate = button(content, "To: " + range[1], () -> {});
         Button when = button(content, "Add previous visit", () -> {});
         when.setContentDescription("Previous visit");
-        when.setOnClickListener(v -> {
-            LocalDate today = LocalDate.now();
-            LocalDate start = previous[0] == null ? today.minusDays(30) : previous[0];
-            DatePickerDialog picker = new DatePickerDialog(this, (view, y, m, d) -> {
-                previous[0] = LocalDate.of(y, m + 1, d);
-                when.setText("Visit: " + previous[0].format(EVENT_DATE));
-                when.setContentDescription("Previous visit: " + previous[0].format(EVENT_DATE));
-            }, start.getYear(), start.getMonthValue() - 1, start.getDayOfMonth());
-            java.time.ZoneId zone = java.time.ZoneId.systemDefault();
-            picker.getDatePicker().setMinDate(today.minusDays(90).atStartOfDay(zone).toInstant().toEpochMilli());
-            picker.getDatePicker().setMaxDate(today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli());
-            picker.setButton(DialogInterface.BUTTON_POSITIVE, "Set date", picker);
-            picker.setButton(DialogInterface.BUTTON_NEUTRAL, "Clear", (dialog, which) -> {
-                previous[0] = null;
-                when.setText("Add previous visit");
-                when.setContentDescription("Previous visit");
-            });
-            showDialog(picker);
+        Runnable refreshDates = () -> {
+            firstDate.setText("From: " + range[0]);
+            lastDate.setText("To: " + range[1]);
+            when.setText(previous[0] == null ? "Add previous visit" : "Visit: " + previous[0].format(EVENT_DATE));
+            when.setContentDescription(previous[0] == null ? "Previous visit" : "Previous visit: " + previous[0].format(EVENT_DATE));
+        };
+        firstDate.setOnClickListener(v -> reportDate(range[0], today, picked -> {
+            range[0] = picked; previous[0] = null; refreshDates.run();
+        }));
+        lastDate.setOnClickListener(v -> reportDate(range[1], today, picked -> {
+            range[1] = picked; previous[0] = null; refreshDates.run();
+        }));
+        when.setOnClickListener(v -> reportDate(previous[0] == null ? today.minusDays(30) : previous[0], today.minusDays(1), picked -> {
+            previous[0] = picked; range[0] = picked.plusDays(1); range[1] = today;
+            compare.setChecked(true); refreshDates.run();
+        }));
+        content.addView(compare);
+        button(content, "Reset to last 30 days", () -> {
+            previous[0] = null; range[0] = today.minusDays(29); range[1] = today;
+            compare.setChecked(false); refreshDates.run();
         });
         label(content, "Optional trackers · no journal text or notes", 15, true);
+        label(content, "Select only measurements relevant to your practitioner. Food includes counts, and socialising includes the percentage of logged days with contact. Custom tracker names may be personal.", 14, false);
         Map<String, CheckBox> options = new LinkedHashMap<>();
-        for (String key : new String[]{"Sleep", "Mood", "Energy", "Exercise", "Water", "Meditation"}) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (String key : trackers(true)) {
+            if ("Food".equals(key)) {
+                names.put("Food/Meal", "Meals");
+                names.put("Food/Snack", "Snacks");
+            } else names.put(key, trackerName(key));
+        }
+        for (Map.Entry<String, String> item : names.entrySet()) {
             CheckBox box = new CheckBox(this);
-            box.setText(key);
+            box.setText(item.getValue());
             box.setTextColor(INK);
             box.setMinHeight(dp(48));
-            box.setContentDescription("Include " + key);
+            box.setContentDescription("Include " + item.getValue());
             content.addView(box);
-            options.put(key, box);
+            options.put(item.getKey(), box);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -3328,45 +3350,144 @@ public final class JournalActivity extends Activity {
                     field.requestFocus(); field.setError("Please fill in this field."); return;
                 }
             }
+            if (range[0].isAfter(range[1]) || range[1].isAfter(LocalDate.now())
+                || range[1].toEpochDay() - range[0].toEpochDay() >= PractitionerReport.MAX_DAYS) {
+                message("Choose a valid date range of 1 to 366 days, ending no later than today."); return;
+            }
             StringBuilder report = new StringBuilder("My priorities: ").append(concerns.getText())
                 .append("\nFor: ").append(who.getText()).append("\nPurpose: ").append(purpose.getText());
-            List<String> keys = new ArrayList<>();
-            for (String key : options.keySet()) if (options.get(key).isChecked()) keys.add(key);
-            LocalDate today = LocalDate.now(), visit = previous[0];
-            if (visit != null && (visit.isBefore(today.minusDays(90)) || !visit.isBefore(today))) {
-                message("Select a visit in the last 90 days, before today."); return;
-            }
-            if (visit != null) report.append("\nPrevious visit: ").append(visit.format(EVENT_DATE));
-            if (!keys.isEmpty()) {
-                report.append("\n\nDaily averages · logged days only");
-                LocalDate first = visit == null ? today.minusDays(29) : visit.plusDays(1);
-                visitWindow(report, keys, first, today, visit == null ? "Last 30 days" : "Since visit");
-                if (visit != null) visitWindow(report, keys, visit.minusDays(today.toEpochDay() - first.toEpochDay()), visit, "Before / through visit");
-            }
-            reviewCopy(report.toString(), () -> resumed && !locked && form.isShowing(), form::dismiss);
+            if (questions.length() > 0) report.append("\nQuestions: ").append(questions.getText());
+            if (previous[0] != null) report.append("\nPrevious visit: ").append(previous[0].format(EVENT_DATE));
+            Map<String, String> selected = new LinkedHashMap<>();
+            for (String key : options.keySet()) if (options.get(key).isChecked()) selected.put(key, names.get(key));
+            PractitionerReport.Window current = null, baseline = null;
+            if (!selected.isEmpty()) {
+                List<String> keys = new ArrayList<>(selected.keySet());
+                PractitionerReport.DayReader reader = day -> reportReadings(day, keys);
+                current = new PractitionerReport.Window(range[0], range[1], keys, reader);
+                if (compare.isChecked()) baseline = PractitionerReport.preceding(current, keys, reader);
+                report.append(PractitionerReport.report(current, baseline, selected, this::reportValue));
+            } else report.append("\nSelected period: ").append(range[0]).append(" to ").append(range[1])
+                .append("\nNo trackers selected.");
+            PractitionerReport.Window selectedWindow = current, earlierWindow = baseline;
+            Runnable evidence = current == null ? null : () -> {
+                String detail = PractitionerReport.evidence(selectedWindow, selected, this::reportValue);
+                if (earlierWindow != null) detail += "\nEarlier period\n" + PractitionerReport.evidence(earlierWindow, selected, this::reportValue);
+                LinearLayout records = form();
+                label(records, "Selected dated measurements only. These are not added to your shared copy.", 15, false);
+                label(records, detail, 15, false);
+                ScrollView view = new ScrollView(this); view.addView(records);
+                showDialog(new AlertDialog.Builder(this).setTitle("Dated evidence").setView(view)
+                    .setPositiveButton("Close", null).create());
+            };
+            reportEditor(who.getText().toString().trim(), report.toString(), null, evidence, form::dismiss);
         });
     }
 
-    private void visitWindow(StringBuilder report, List<String> keys, LocalDate first, LocalDate last, String heading) {
-        int days = (int)(last.toEpochDay() - first.toEpochDay()) + 1;
-        List<JSONObject> entries = new ArrayList<>();
-        int unreadable = 0;
-        for (int i = 0; i < days; i++) {
-            try { entries.add(data.read(Period.DAY, first.plusDays(i))); }
-            catch (UnreadableEntry e) { unreadable++; }
-        }
-        report.append("\n\n").append(heading).append(": ").append(first.format(EVENT_DATE)).append(" – ").append(last.format(EVENT_DATE));
+    private void reportDate(LocalDate initial, LocalDate max, Consumer<LocalDate> chosen) {
+        DatePickerDialog picker = new DatePickerDialog(this, (view, y, m, d) -> chosen.accept(LocalDate.of(y, m + 1, d)),
+            initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
+        picker.getDatePicker().setMaxDate(max.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli());
+        picker.setButton(DialogInterface.BUTTON_POSITIVE, "Set date", picker);
+        showDialog(picker);
+    }
+
+    private Map<String, Double> reportReadings(LocalDate day, List<String> keys) {
+        JSONObject entry;
+        try { entry = data.read(Period.DAY, day); }
+        catch (UnreadableEntry e) { return null; }
+        Map<String, Double> values = new LinkedHashMap<>();
         for (String key : keys) {
-            double total = 0;
-            int logged = 0;
-            for (JSONObject entry : entries) {
-                double amount = value(entry, key, "");
-                if (Double.isFinite(amount)) { total += amount; logged++; }
-            }
-            report.append("\n").append(key).append(": ").append(logged == 0 ? "No logs" : insightValue(key, total / logged))
-                .append(" · ").append(logged).append("/").append(days).append(" days");
+            String kind = key.equals("Food/Meal") ? "Meal" : key.equals("Food/Snack") ? "Snack" : "";
+            values.put(key, value(entry, kind.isEmpty() ? key : "Food", kind));
         }
-        if (unreadable > 0) report.append("\nUnreadable days skipped: ").append(unreadable);
+        return values;
+    }
+
+    private String reportValue(String key, double amount) {
+        return key.equals("Food/Meal") || key.equals("Food/Snack") ? format(amount) : insightValue(key, amount);
+    }
+
+    private boolean saveReport(ReportDraft draft, String expected) {
+        return writePreference(() -> {
+            String before = data.notes.getString(draft.key, null);
+            if (!Objects.equals(before, expected)) return false;
+            if (data.notes.edit().putString(draft.key, draft.json()).commit()) return true;
+            data.notes.edit().putString(draft.key, before).commit();
+            return false;
+        });
+    }
+
+    private void reportEditor(String title, String initial, ReportDraft original, Runnable evidence, Runnable onChosen) {
+        LinearLayout content = form();
+        label(content, "Share with your care team", 18, true);
+        label(content, "Review and remove anything private. Saving creates a local report snapshot. Sharing opens the phone's chooser; check the recipient. It is not secure delivery.", 15, false);
+        if (evidence != null) button(content, "Preview dated evidence", evidence);
+        EditText copy = input(content, "Summary to share", false);
+        copy.setMinLines(5); copy.setMaxLines(10);
+        reportPrivateField(copy, ReportDraft.MAX_TEXT);
+        if (initial.length() > ReportDraft.MAX_TEXT) {
+            message("Report is too long. Reduce the selected fields."); return;
+        }
+        copy.setText(initial); copy.setSelection(0);
+        ScrollView scroll = new ScrollView(this); scroll.addView(content);
+        AlertDialog editor = showDialog(new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
+            .setNegativeButton("Cancel", null).setNeutralButton("Save draft", null).setPositiveButton("Choose app", null).create());
+        String expected = original == null ? null : data.notes.getString(original.key, null);
+        editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            if (!resumed || locked) return;
+            String text = copy.getText().toString();
+            if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
+            ReportDraft draft = original == null ? ReportDraft.create(title, text) : original.edit(text);
+            if (!saveReport(draft, expected)) { message("Draft save not confirmed. Keep this copy open and retry."); return; }
+            editor.dismiss(); onChosen.run(); message("Report draft saved on this phone.");
+        });
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!resumed || locked) return;
+            String text = copy.getText().toString();
+            if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
+            try {
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text), "Share summary"));
+                editor.dismiss(); onChosen.run();
+            } catch (ActivityNotFoundException | SecurityException error) {
+                message("Couldn't open sharing. Try another app or cancel.");
+            }
+        });
+    }
+
+    private void savedReports() {
+        if (dirty && !save()) return;
+        LinearLayout content = form();
+        label(content, "Saved report copies are private to this phone until you explicitly export them. They do not refresh from your journal automatically.", 15, false);
+        ScrollView scroll = new ScrollView(this); scroll.addView(content);
+        AlertDialog list = new AlertDialog.Builder(this).setTitle("Report drafts").setView(scroll).setNegativeButton("Close", null).create();
+        List<ReportDraft> drafts = new ArrayList<>();
+        for (Map.Entry<String, ?> item : data.notes.getAll().entrySet()) {
+            if (!item.getKey().startsWith(ReportDraft.PREFIX)) continue;
+            try { drafts.add(ReportDraft.read(item.getKey(), (String)item.getValue())); }
+            catch (RuntimeException error) { label(content, "An unreadable draft was left untouched.", 14, false); }
+        }
+        drafts.sort(Comparator.comparing((ReportDraft draft) -> draft.updated).reversed());
+        if (drafts.isEmpty()) label(content, "No saved reports.", 15, false);
+        for (ReportDraft draft : drafts) {
+            label(content, draft.title + " · " + draft.updated.substring(0, 10), 16, true);
+            button(content, "Open " + draft.title, () -> reportEditor(draft.title, draft.text, draft, null, list::dismiss));
+            button(content, "Delete " + draft.title, () -> showDialog(new AlertDialog.Builder(this)
+                .setTitle("Delete report draft?").setMessage("This removes the local copy only. Previously shared copies cannot be recalled.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Delete", (dialog, which) -> {
+                    if (!resumed || locked) return;
+                    boolean deleted = writePreference(() -> {
+                        String before = data.notes.getString(draft.key, null);
+                        if (before == null || !ReportDraft.read(draft.key, before).json().equals(draft.json())) return false;
+                        if (data.notes.edit().remove(draft.key).commit()) return true;
+                        data.notes.edit().putString(draft.key, before).commit(); return false;
+                    });
+                    if (deleted) { list.dismiss(); savedReports(); }
+                    else message("Draft deletion not confirmed.");
+                }).create()));
+        }
+        showDialog(list);
     }
 
     private void reviewSummaryCopy(JSONObject summary, int position) {
