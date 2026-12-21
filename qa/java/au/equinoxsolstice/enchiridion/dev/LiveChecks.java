@@ -1306,6 +1306,34 @@ public final class LiveChecks extends Instrumentation {
             });
             checkEditedExport();
             expect(before.equals(notes.getAll()),"reports leave journal untouched");
+            tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","GP draft"); type("Visit purpose","Review rest"); type("My priorities","Fictional priority");
+            tap("Include Sleep"); tap("Review report"); awaitControl("Summary to share");
+            tap("Preview dated evidence"); awaitControl("Dated evidence"); tap("Close");
+            type("Summary to share","GP snapshot"); tap("Save draft");
+            tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","Psychologist draft"); type("Visit purpose","Review mood"); type("My priorities","Fictional priority");
+            tap("Include Exercise"); tap("Review report"); type("Summary to share","Psychologist snapshot"); tap("Save draft");
+            Map<String, String> reportKeys=new HashMap<>();
+            for(Map.Entry<String,?> entry:notes.getAll().entrySet()) {
+                if(entry.getKey().startsWith(ReportDraft.PREFIX)) {
+                    ReportDraft draft=ReportDraft.read(entry.getKey(),(String)entry.getValue());
+                    reportKeys.put(draft.title,draft.key);
+                }
+            }
+            expect(reportKeys.size()==2,"two independent drafts");
+            tap("Menu"); tap("Report drafts"); tap("Open GP draft");
+            type("Summary to share","Updated GP snapshot"); tap("Save draft");
+            expect(ReportDraft.read(reportKeys.get("GP draft"),notes.getString(reportKeys.get("GP draft"),"")).text.equals("Updated GP snapshot"),"saved report updated");
+            expect(ReportDraft.read(reportKeys.get("Psychologist draft"),notes.getString(reportKeys.get("Psychologist draft"),"")).text.equals("Psychologist snapshot"),"other draft unchanged");
+            for(Map.Entry<String,?> entry:before.entrySet()) expect(entry.getValue().equals(notes.getAll().get(entry.getKey())),"journal entries unmodified");
+            SharedPreferences emptySettings=c.getSharedPreferences("qa-report-settings",Context.MODE_PRIVATE);
+            SharedPreferences emptyAi=c.getSharedPreferences("qa-report-ai",Context.MODE_PRIVATE);
+            SharedPreferences restored=c.getSharedPreferences("qa-report-restored",Context.MODE_PRIVATE);
+            expect(emptySettings.edit().clear().commit() && emptyAi.edit().clear().commit() && restored.edit().clear().commit(),"isolate report backup");
+            JournalBackup.decode(JournalBackup.capture(notes,emptySettings,emptyAi).bytes()).restore(restored,emptySettings,emptyAi);
+            expect(restored.getAll().equals(notes.getAll()),"report drafts round-trip with journal backup payload");
+            tap("Menu"); tap("Report drafts"); tap("Delete GP draft"); tap("Delete");
+            expect(!notes.contains(reportKeys.get("GP draft")) && notes.contains(reportKeys.get("Psychologist draft")),"delete one draft only");
+            tap("Close");
         } finally { if(app!=null) ui(()->app.finish()); }
     }
 
