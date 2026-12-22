@@ -77,13 +77,69 @@ final class ReplacementChecks {
             "all periods, both drafts, settings and replies without reminders or consent");
     }
 
+    // Finish instrumentation while a real pending Downloads row is still open.
+    // The second process checks the warning before writing a new, unrelated file.
+    private static void interruptWrite(Context c,boolean resume) throws Exception {
+        SharedPreferences state=c.getSharedPreferences("qa-interrupted-output",0);
+        File marker=new File(c.getNoBackupFilesDir(),"qa-transfer.pending");
+        ContentResolver resolver=c.getContentResolver();
+        if(resume) {
+            check(state.getInt("pid",-1)>0 && state.getInt("pid",-1)!=android.os.Process.myPid(),"new process");
+            check(marker.isFile(),"interrupted output warning survived");
+            Uri row=android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI,state.getLong("id",-1));
+            try(android.database.Cursor cursor=resolver.query(row,new String[]{MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.IS_PENDING},null,null,null)){
+                check(cursor!=null && cursor.moveToFirst() && cursor.getString(0).equals(state.getString("name",null))
+                    && cursor.getInt(1)==1,"only the test-owned pending row");
+            }
+            check(resolver.delete(row,null,null)==1 && state.edit().clear().commit(),"cleanup interrupted output");
+            byte[] sample={1,2,3,4};
+            check(Arrays.equals(throughDownloads(c,sample),sample) && !marker.exists(),"verified retry");
+            return;
+        }
+        check(!state.contains("id"),"finish prior interrupted run first");
+        String name="QA-interrupt-"+UUID.randomUUID()+".enc";
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
+        values.put(MediaStore.MediaColumns.IS_PENDING,1);
+        Uri row=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+        check(row!=null && state.edit().putString("name",name).putLong("id",android.content.ContentUris.parseId(row))
+            .putInt("pid",android.os.Process.myPid()).commit(),"prepare pending output");
+        java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+        new Thread(()->{
+            try {
+                BackupWrite.save(marker,new byte[]{1,2,3,4},new BackupWrite.Destination(){
+                    public OutputStream open() throws IOException {
+                        return new FilterOutputStream(resolver.openOutputStream(row,"wt")){
+                            public void write(byte[] b,int off,int len) throws IOException {
+                                out.write(b,off,1);out.flush();started.countDown();
+                                try {Thread.sleep(90000);} catch(InterruptedException e){Thread.currentThread().interrupt();}
+                                throw new InterruptedIOException();
+                            }
+                        };
+                    }
+                    public byte[] readBack() throws IOException {throw new IOException();}
+                });
+            } catch(IOException stopped) { /* The write cannot be confirmed. */ }
+        }).start();
+        check(started.await(10,java.util.concurrent.TimeUnit.SECONDS) && marker.exists(),"provider write in flight");
+    }
+
     static void run(Context c,String phase) throws Exception {
         check(c.getPackageName().equals("au.equinoxsolstice.enchiridion.restore.journalqa")
             && Build.VERSION.SDK_INT>=29,"dedicated Android 10+ sandbox required");
+        if (phase.equals("transfer-interrupt") || phase.equals("transfer-resume")) {
+            interruptWrite(c,phase.equals("transfer-resume"));
+            return;
+        }
         if (phase.equals("transfer-fail") || phase.equals("transfer-retry")) {
             File marker=new File(c.getNoBackupFilesDir(),"qa-transfer.pending");
             byte[] sample={1,2,3,4};
-            if (phase.equals("transfer-fail")) {
+            if (phase.equals("transfer-interrupt") || phase.equals("transfer-resume")) {
+            interruptWrite(c,phase.equals("transfer-resume"));
+            return;
+        }
+        if (phase.equals("transfer-fail")) {
                 ContentResolver resolver=c.getContentResolver();
                 ContentValues values=new ContentValues();
                 values.put(MediaStore.MediaColumns.DISPLAY_NAME,"QA-"+UUID.randomUUID()+".enc");

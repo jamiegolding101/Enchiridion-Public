@@ -259,9 +259,9 @@ public final class LiveChecks extends Instrumentation {
             callActivityOnStop(app);
             expect(named("Unlock Enchiridion") != null, "backgrounding activates app lock");
             expect(named("QA unsaved goal") == null, "private editor is hidden while locked");
-            app.onActivityResult(2, Activity.RESULT_CANCELED, null);
+            fixtureUnlock(Activity.RESULT_CANCELED);
             expect(named("Unlock Enchiridion") != null && named("QA unsaved goal") == null, "cancelled authentication keeps editor hidden");
-            app.onActivityResult(2, Activity.RESULT_OK, null);
+            fixtureUnlock(Activity.RESULT_OK);
             expect(named("QA unsaved goal") != null, "unsaved editor survives unlock");
             for (View root : WindowInspector.getGlobalWindowViews()) {
                 if (!root.isShown()) continue;
@@ -803,9 +803,9 @@ public final class LiveChecks extends Instrumentation {
                 .putExtra("period","DAY").putExtra("date",day.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));
             awaitBackupView("Unlock Enchiridion");
             ui(()->{
-                app.onActivityResult(2,Activity.RESULT_CANCELED,null);
+                fixtureUnlock(Activity.RESULT_CANCELED);
                 expect(named("Unlock Enchiridion")!=null && edit(body)==null,"cancel keeps journal locked");
-                app.onActivityResult(2,Activity.RESULT_OK,null);
+                fixtureUnlock(Activity.RESULT_OK);
                 expect(edit(body)==null && named("Menu")==null && named("Restoring journal…")!=null,"no editor during unfinished restore");
             });
             expect(!target.save(Period.DAY,day,new JSONObject().put("body","Overlapping edit")) && notes.getAll().isEmpty(),"store rejects overlapping edit");
@@ -822,7 +822,7 @@ public final class LiveChecks extends Instrumentation {
             String title=fail?"Restore incomplete":"Journal restored";
             ui(()->{
                 expect(named("Unlock Enchiridion")!=null && named(title)==null,"outcome not exposed on lock screen");
-                app.onActivityResult(2,Activity.RESULT_OK,null);
+                fixtureUnlock(Activity.RESULT_OK);
             });
             awaitBackupView(title);
             ui(()->expect(edit(body)==null && named("Open journal")!=null,"outcome before editing"));
@@ -876,7 +876,7 @@ public final class LiveChecks extends Instrumentation {
             launch(); awaitBackupView("Unlock Enchiridion");
             ui(()->{
                 expect(named("Restore incomplete")==null && named("Menu")==null,"status hidden until unlock");
-                app.onActivityResult(2,Activity.RESULT_OK,null);
+                fixtureUnlock(Activity.RESULT_OK);
             });
             awaitBackupView("Restore incomplete");
             expect(!notes.contains(day),"no automatic retry");
@@ -1519,7 +1519,7 @@ public final class LiveChecks extends Instrumentation {
                 ui(()->{
                     expect(named("Unlock Enchiridion")!=null && named("Synthetic walking record")==null
                         && edit("Search journal")==null,"search not visible while locked");
-                    app.onActivityResult(2,Activity.RESULT_OK,null);
+                    fixtureUnlock(Activity.RESULT_OK);
                 });
                 ui(()->expect(named("Menu")!=null && named("1500 entries")==null,"unlock does not reopen private results"));
             } finally {
@@ -2084,6 +2084,104 @@ public final class LiveChecks extends Instrumentation {
         expect(store.activeId().isEmpty() && !store.connected(registrations.getJSONObject(0).getString("id")),
             "no restored access after update");
     }
+    private void privacyPhase(Context c,Bundle result) throws Exception {
+        SharedPreferences p=c.getSharedPreferences("privacy",0);
+        // All phases run only under the disposable restore.journalqa application ID.
+        if ("privacy-setup".equals(phase)) {
+            expect(p.edit().clear().commit(),"fresh synthetic preferences");
+            launch();tap("Menu");tap("App lock");
+            ui(()->{
+                ListView list=(ListView)lookup(v->v instanceof ListView);
+                expect(list!=null && "Set journal PIN".equals(list.getItemAtPosition(1)),"PIN option");
+                list.performItemClick(list.getChildAt(1),1,list.getItemIdAtPosition(1));
+            });
+            awaitBackupView("New journal PIN");
+            type("New journal PIN","654321");type("Repeat journal PIN","654320");tap("Continue");
+            awaitBackupView("Enter the same 6–12 digits twice.");
+            ActivityMonitor auth=new ActivityMonitor(){
+                @Override public ActivityResult onStartActivity(Intent intent){
+                    if(intent.getAction()!=null && intent.getAction().startsWith("android.app.action.CONFIRM_DEVICE_CREDENTIAL"))
+                        return new ActivityResult(Activity.RESULT_OK,null);
+                    return null;
+                }
+            };
+            addMonitor(auth);
+            try {
+                type("Repeat journal PIN","654321");tap("Continue");
+                awaitBackupWork("Enter your 6–12 digit PIN.");
+                expect(p.contains("pinVerifier") && p.getBoolean("locked",false),"PIN saved");
+                ui(()->{
+                    app.onActivityResult(2,Activity.RESULT_OK,null);
+                    expect(named("Menu")==null && !edit("Journal PIN").isSaveEnabled(),"unsolicited approval cannot unlock");
+                });
+                type("Journal PIN","123456");tap("Unlock Enchiridion");
+                awaitBackupWork("Could not verify PIN. Try again.");
+                expect(p.getInt("pinFailures",0)==1,"persisted rejection");
+            } finally {removeMonitor(auth);}
+        } else if ("privacy-verify".equals(phase)) {
+            expect(p.getInt("pinFailures",0)==1,"failed attempt survives restart");
+            launch();awaitBackupView("Journal PIN");
+            type("Journal PIN","654321");tap("Unlock Enchiridion");
+            awaitBackupWork("Menu");
+            expect(p.getInt("pinFailures",1)==0,"successful PIN resets attempt count");
+            expect(p.edit().putLong("idleMillis",30000).commit(),"short timeout");
+            ui(()->{
+                callActivityOnPause(app);
+                expect(named("Menu")==null && named("Journal PIN")!=null,"hide on app switch");
+                callActivityOnResume(app);
+                expect(named("Journal PIN")!=null,"immediate lock");
+            });
+            expect(p.edit().clear().commit(),"reset test PIN");
+        } else if ("privacy-idle".equals(phase)) {
+            expect(p.edit().clear().putBoolean("locked",true).putLong("idleMillis",30000).putBoolean("immediate",false).commit(),"timed lock");
+            launch();ui(()->fixtureUnlock(Activity.RESULT_OK));
+            awaitBackupView("Menu");
+            String body="What’s on my mind?";
+            SharedPreferences isolated=BackupChecks.store(c,"privacy-draft");
+            useTestJournal(c,isolated);type(body,"Unfinished sample");
+            ui(()->{
+                app.onUserInteraction();
+                callActivityOnPause(app);
+                expect(edit(body)==null,"switch hides text");
+                callActivityOnResume(app);
+                expect(edit(body)!=null,"quick return within timeout");
+            });
+            awaitBackupView("Unlock Enchiridion",42000);
+            ui(()->{
+                expect(edit(body)==null,"idle hides draft");
+                fixtureUnlock(Activity.RESULT_OK);
+                expect("Unfinished sample".contentEquals(edit(body).getText()),"draft preserved");
+            });
+            expect(p.edit().clear().commit(),"restore preferences");
+        } else if ("privacy-biometric".equals(phase)) {
+            int status=c.getSystemService(android.hardware.biometrics.BiometricManager.class).canAuthenticate(
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK);
+            if(status!=0) {
+                result.putString("availability","Android biometric status "+status);
+                expect(p.edit().clear().putBoolean("locked",true).putBoolean("biometric",true).commit(),"fallback");
+                launch();awaitBackupView("Unlock Enchiridion");
+                ui(()->expect(named("Menu")==null && named("Use biometrics")==null
+                    && named("Unlock Enchiridion")!=null,"unsupported biometrics hidden, fallback remains available"));
+                expect(p.edit().clear().commit(),"reset fixture");
+            } else {
+                expect(p.edit().clear().putBoolean("locked",true).putBoolean("biometric",true).commit(),"biometric fixture");
+                launch();tap("Use biometrics");awaitBackupWork("Menu");
+                result.putString("availability","Real biometric unlock passed");
+                expect(p.edit().clear().commit(),"reset biometric fixture");
+            }
+        } else throw new AssertionError("Unknown privacy phase");
+        result.putString("checks","Passed "+phase+" with "+steps+" checks and actions");
+    }
+
+    private void fixtureUnlock(int result) {
+        // Older lock and interrupted-restore phases simulate a requested system result.
+        try {
+            java.lang.reflect.Field f=JournalActivity.class.getDeclaredField("pendingUnlock");
+            f.setAccessible(true); f.setBoolean(app,true);
+            app.onActivityResult(2,result,null);
+        } catch(ReflectiveOperationException e){throw new AssertionError(e);}
+    }
+
     private void fieldRecovery(Context c) throws Exception {
         SharedPreferences n=BackupChecks.store(c,"field-notes"),s=BackupChecks.store(c,"field-settings"),a=BackupChecks.store(c,"field-replies");
         ReportDraft draft=ReportDraft.create("Sample appointment","Fictional report");
@@ -2140,6 +2238,9 @@ public final class LiveChecks extends Instrumentation {
             data=new JournalData(c);
             if (RECOVERY_QA.equals(c.getPackageName())) {
                 expect(data.settings.edit().putBoolean("tourSeen",true).commit(),"prepare offline test profile");
+                if (phase!=null && phase.startsWith("privacy-")) {
+                    privacyPhase(c,result);finish(Activity.RESULT_OK,result);return;
+                }
                 if ("field-verify".equals(phase)) {
                     String[] names={"notes","settings","replies"};
                     for(int i=0;i<3;i++){
@@ -2171,16 +2272,16 @@ public final class LiveChecks extends Instrumentation {
                     launch(); tap("Menu"); tap("Lock Journal");
                     ui(() -> {
                         expect(named("Unlock Enchiridion")!=null && named("Menu")==null,"journal hidden");
-                        app.onActivityResult(2, Activity.RESULT_CANCELED,null);
+                        fixtureUnlock(Activity.RESULT_CANCELED);
                         expect(named("Unlock Enchiridion")!=null,"cancel stays locked");
-                        app.onActivityResult(2, Activity.RESULT_OK,null);
+                        fixtureUnlock(Activity.RESULT_OK);
                         expect(named("Menu")!=null,"returns to journal");
                     });
                     tap("Menu"); tap("Lock Journal");
                     ui(()->app.finish()); launch();
                     ui(()->{
                         expect(named("Unlock Enchiridion")!=null,"lock survives restart");
-                        app.onActivityResult(2, Activity.RESULT_OK,null);
+                        fixtureUnlock(Activity.RESULT_OK);
                         expect(named("Menu")!=null && !prefs.getBoolean("manualLock",false),"unlock clears one-off lock");
                     });
                     checkPrivateDialog();

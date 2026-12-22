@@ -86,9 +86,9 @@ public final class JournalReminders extends BroadcastReceiver {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.reminder_icon)
-            .setContentTitle(period.label + " journal reminder")
-            .setContentText("Open Enchiridion to reflect.")
-            .setContentIntent(destination).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
+            .setContentTitle("Enchiridion")
+            .setContentText("You have a reminder.")
+            .setContentIntent(destination).setAutoCancel(true).setVisibility(Notification.VISIBILITY_SECRET).build();
         notifications.notify(id, notification);
     }
 }

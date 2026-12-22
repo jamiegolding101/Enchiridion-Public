@@ -14,6 +14,7 @@ import android.text.*;
 import android.util.Pair;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.*;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -52,6 +53,7 @@ public final class JournalActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (Build.VERSION.SDK_INT>=33) setRecentsScreenshotEnabled(false);
         data = new JournalData(this);
         if (state == null) destination(getIntent());
         else {
@@ -93,7 +95,8 @@ public final class JournalActivity extends Activity {
     }
 
     private SharedPreferences privacy() { return getSharedPreferences("privacy", MODE_PRIVATE); }
-    private boolean extraLock() { return privacy().getBoolean("locked", false); }
+    private boolean pinsEnabled() { return new JournalPinStore(privacy()).enabled(); }
+    private boolean extraLock() { return pinsEnabled() || privacy().getBoolean("locked", false); }
 
     private void lockJournal() {
         if (!getSystemService(KeyguardManager.class).isDeviceSecure()) {
@@ -107,6 +110,8 @@ public final class JournalActivity extends Activity {
     }
 
     private void gate() {
+        generation++; cancelBiometric(); returnDeadline=0;
+        cancelIdleLock();
         if (chat != null) chat.foreground(false);
         dismissTour();
         if (navigationDialog != null) navigationDialog.dismiss();
@@ -116,13 +121,22 @@ public final class JournalActivity extends Activity {
         layout.setGravity(Gravity.CENTER);
         layout.setPadding(dp(24), dp(24), dp(24), dp(24));
         label(layout, "Enchiridion", 30, true);
-        button(layout, "Unlock Enchiridion", () -> {
+        if (biometricEnabled() && biometricsAvailable()) button(layout,"Use biometrics",this::startBiometric);
+        if (pinsEnabled()) pinUnlock(layout);
+        else button(layout, "Unlock Enchiridion", () -> {
             Intent prompt = getSystemService(KeyguardManager.class)
                 .createConfirmDeviceCredentialIntent("Unlock Enchiridion", "Confirm your phone screen lock");
-            if (prompt != null) startActivityForResult(prompt, 2);
+            if (prompt != null && !pendingUnlock) {
+                pendingUnlock = true;
+                try { startActivityForResult(prompt, 2); }
+                catch (RuntimeException unavailable) { pendingUnlock = false; message("Screen lock unavailable."); }
+            }
             else message("Set up a screen lock on this phone first.");
         });
-        setContentView(layout);
+        ScrollView lockPage=new ScrollView(this);
+        lockPage.setFillViewport(true);
+        lockPage.addView(layout);
+        setContentView(lockPage);
     }
 
     private final Runnable restoreFinished = () -> {
@@ -133,6 +147,7 @@ public final class JournalActivity extends Activity {
         RestoreSession.State state = RestoreSession.state(this);
         if (state == null) return false;
         // Never reattach an editor from before a restore, including after authentication.
+        cancelIdleLock();
         if (chat != null) chat.cancel();
         dismissDialogs();
         dismissTour();
@@ -158,7 +173,7 @@ public final class JournalActivity extends Activity {
                 boolean conflict = state == RestoreSession.State.CONFLICT;
                 label(panel, conflict ? "Restore stopped" : "Restore incomplete", 26, true);
                 label(panel, conflict ? "The journal changed. We stopped to protect your records."
-                    : "We couldn’t confirm the full restore. To retry, choose the same file in Backup & recovery before editing your journal.", 17, false);
+                    : "We couldn’t confirm the full restore. To retry, choose the same file in Backup & recovery.", 17, false);
                 label(panel, "Some items may already be restored. Keep the file and don’t clear your journal.", 17, false);
             }
             button(panel, "Open journal", () -> {
@@ -174,6 +189,14 @@ public final class JournalActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        long deadline=returnDeadline;
+        returnDeadline=0;
+        if(locked && deadline>SystemClock.elapsedRealtime() && !privacy().getBoolean("manualLock",false)) {
+            unlockJournal();
+            idleDeadline=deadline;
+            idleHandler.removeCallbacks(idleCheck);
+            idleHandler.postDelayed(idleCheck,Math.max(0,deadline-SystemClock.elapsedRealtime()));
+        } else refreshIdleLock();
         RestoreSession.onFinished = restoreFinished;
         if (!locked && showRestoreState()) return;
         if (chat != null) chat.foreground(!locked);
@@ -181,8 +204,17 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        generation++;
+        cancelBiometric();
+        long deadline=idleDeadline;
+        cancelIdleLock();
         if (RestoreSession.onFinished == restoreFinished) RestoreSession.onFinished = null;
         if (chat != null) chat.foreground(false);
+        // A partially covering activity can pause the journal without stopping it.
+        if (extraLock() && !locked) {
+            gate();
+            if(pendingChange==null && !privacy().getBoolean("immediate",true)) returnDeadline=deadline;
+        }
         super.onPause();
     }
 
@@ -193,16 +225,26 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (request == CHANGE_LOCK) { finishChange(result); return; }
         // Backup completion is independent of the lifetime of BackupActivity.
         if (request == 23) return;
-        if (request != 2 || result != RESULT_OK) return;
+        if (request != 2 || !pendingUnlock) return;
+        pendingUnlock = false;
+        if (result != RESULT_OK || isFinishing() || pinsEnabled()) return;
+        unlockJournal();
+    }
+
+    private boolean pendingUnlock;
+    private void unlockJournal() {
         if (!locked) return;
+        generation++; cancelBiometric(); returnDeadline=0;
         if (privacy().getBoolean("manualLock", false)
                 && !privacy().edit().remove("manualLock").commit()) {
             message("Could not save the unlock. Please try again.");
             return;
         }
         locked = false;
+        refreshIdleLock();
         if (showRestoreState()) return;
         if (chat != null) chat.foreground(resumed);
         if (page != null && screen != null) setContentView(page);
@@ -210,9 +252,79 @@ public final class JournalActivity extends Activity {
         for (Dialog dialog : new ArrayList<>(dialogs)) dialog.show();
     }
 
+    private long idleLimitMillis() {
+        try { return JournalLockPolicy.intervalMillis(privacy().getLong("idleMillis", 300_000L)); }
+        catch (ClassCastException invalidPreference) { return 300_000L; }
+    }
+    private final Handler idleHandler = new Handler(Looper.getMainLooper());
+    private long idleDeadline;
+    private final Runnable idleCheck = this::checkIdleLock;
+
+    private void cancelIdleLock() {
+        idleDeadline = 0;
+        idleHandler.removeCallbacks(idleCheck);
+    }
+
+    private void checkIdleLock() {
+        if (idleDeadline == 0 || !resumed || locked || isFinishing() || !extraLock()) {
+            cancelIdleLock();
+            return;
+        }
+        long remaining = idleDeadline - SystemClock.elapsedRealtime();
+        if (remaining <= 0) gate();
+        else idleHandler.postDelayed(idleCheck, remaining);
+    }
+
+    private void refreshIdleLock() {
+        if (!resumed || locked || isFinishing() || !extraLock()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (idleDeadline != 0 && now >= idleDeadline) {
+            gate();
+            return;
+        }
+        long limit = idleLimitMillis();
+        if (idleDeadline == 0) idleHandler.postDelayed(idleCheck, limit);
+        idleDeadline = now + limit;
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        refreshIdleLock();
+    }
+
+    private static Object proxyIdentity(Object proxy, String name, Object[] args) {
+        if (name.equals("equals")) return proxy == args[0];
+        if (name.equals("hashCode")) return System.identityHashCode(proxy);
+        return "Journal input callback";
+    }
+
+    // Membership ends on dismiss; callback ownership lasts for the dialog instance.
+    private final java.util.Set<Dialog> wrappedDialogs = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
     private <T extends Dialog> T showDialog(T dialog) {
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialogs.add(dialog);
+        Window window = dialog.getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // Dialog input belongs to its own window, not Activity.onUserInteraction().
+        Window.Callback original = window.getCallback();
+        if (original != null && wrappedDialogs.add(dialog)) {
+            window.setCallback((Window.Callback) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{Window.Callback.class}, (proxy, method, args) -> {
+                    String name = method.getName();
+                    if (method.getDeclaringClass() == Object.class) return proxyIdentity(proxy, name, args);
+                    boolean input = name.equals("dispatchTouchEvent") || name.equals("dispatchKeyEvent")
+                        || name.equals("dispatchKeyShortcutEvent") || name.equals("dispatchTrackballEvent")
+                        || (name.equals("dispatchGenericMotionEvent") && args[0] instanceof MotionEvent
+                            && ((MotionEvent) args[0]).getActionMasked() == MotionEvent.ACTION_SCROLL);
+                    if (input) {
+                        if (locked || !resumed || !dialog.isShowing()) return true;
+                        refreshIdleLock();
+                        if (locked) return true;
+                    }
+                    try { return method.invoke(original, args); }
+                    catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                }));
+        }
+        if (!dialogs.contains(dialog)) dialogs.add(dialog);
         dialog.setOnDismissListener(ignored -> dialogs.remove(dialog));
         dialog.show();
         if (locked) dialog.hide();
@@ -224,22 +336,217 @@ public final class JournalActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        generation++; cancelBiometric(); pinWorker.shutdown();
+        cancelIdleLock();
         if (chat != null) chat.cancel();
         dismissDialogs();
         super.onDestroy();
     }
 
+    private static final int CHANGE_LOCK=24;
+    private final java.util.concurrent.ExecutorService pinWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private CancellationSignal biometric;
+    private int generation;
+    private boolean pinBusy;
+    private Runnable pendingChange;
+    private long returnDeadline;
+    private static final long[] TIMEOUTS={30_000,60_000,120_000,300_000,900_000};
+    private static final String[] DURATIONS={"30 seconds","1 minute","2 minutes","5 minutes","15 minutes"};
+
+    private boolean biometricsAvailable() {
+        if (Build.VERSION.SDK_INT < 28) return false;
+        if (Build.VERSION.SDK_INT == 28) return getPackageManager().hasSystemFeature("android.hardware.fingerprint");
+        try {
+            android.hardware.biometrics.BiometricManager manager=getSystemService(android.hardware.biometrics.BiometricManager.class);
+            if (manager==null) return false;
+            int status=Build.VERSION.SDK_INT>=30
+                ? manager.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                : manager.canAuthenticate();
+            return status==android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (RuntimeException unavailable) {return false;}
+    }
+    private boolean biometricEnabled() {
+        return Build.VERSION.SDK_INT>=28 && extraLock() && privacy().getBoolean("biometric",false);
+    }
+    private void cancelBiometric() {
+        CancellationSignal old=biometric;
+        biometric=null;
+        if(old!=null) old.cancel();
+    }
+    private void startBiometric() {
+        if(!locked || !resumed || !biometricEnabled() || biometric!=null || pinBusy) return;
+        CancellationSignal signal=new CancellationSignal();
+        biometric=signal;
+        try {
+            new android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle("Unlock Enchiridion")
+                .setNegativeButton(pinsEnabled()?"Use journal PIN":"Use screen lock",getMainExecutor(),
+                    (d,w)->{if(biometric==signal) cancelBiometric();})
+                .build().authenticate(signal,getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result) {
+                        if(biometric!=signal) return;
+                        biometric=null;
+                        if(resumed && locked && !isFinishing() && biometricEnabled()) unlockJournal();
+                    }
+                    @Override public void onAuthenticationError(int code,CharSequence reason) {
+                        if(biometric!=signal) return;
+                        biometric=null;
+                        if(resumed && locked) message(pinsEnabled()?"Use your journal PIN or try again.":"Use your phone screen lock or try again.");
+                    }
+                });
+        } catch(RuntimeException e) {cancelBiometric(); message("Biometrics unavailable. Use the other unlock option.");}
+    }
+
+    private EditText pinField(LinearLayout box,String hint) {
+        EditText field=new EditText(this);
+        field.setHint(hint); field.setContentDescription(hint);
+        field.setTextColor(INK);field.setHintTextColor(MUTED);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);field.setLongClickable(false);
+        box.addView(field);return field;
+    }
+
+    private void pinUnlock(LinearLayout box) {
+        EditText field=pinField(box,"Journal PIN");
+        TextView status=label(box,"Enter your 6–12 digit PIN.",15,false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        button(box,"Unlock Enchiridion",()->{
+            if(pinBusy || !locked || !resumed || biometric!=null) return;
+            if(field.length()<6 || field.length()>12){status.setText("Use 6–12 digits.");return;}
+            runPin(field,false,status,null);
+        });
+    }
+
+    private void runPin(EditText field,boolean setup,TextView status,Dialog dialog) {
+        int token=generation;
+        char[] pin=new char[field.length()];
+        field.getText().getChars(0,pin.length,pin,0);
+        field.setText("");
+        pinBusy=true;
+        field.setEnabled(false);
+        status.setKeepScreenOn(true);
+        status.setText(setup?"Preparing PIN…":"Checking PIN…");
+        pinWorker.execute(()->{
+            String verifier=null;
+            boolean ok=false;
+            try {
+                if(setup) {verifier=JournalPin.create(pin);ok=true;}
+                else ok=new JournalPinStore(privacy()).verify(pin,System.currentTimeMillis());
+            } catch(Exception unavailable) { /* Keep the journal locked. */ }
+            finally {Arrays.fill(pin,(char)0);}
+            final String value=verifier;
+            final boolean success=ok;
+            runOnUiThread(()->{
+                pinBusy=false;
+                field.setEnabled(true);
+                status.setKeepScreenOn(false);
+                status.setText("Please try again.");
+                if(token!=generation || !resumed || isFinishing() || isDestroyed()) return;
+                if(setup) {
+                    if(locked || !dialog.isShowing() || !success) return;
+                    dialog.dismiss();
+                    confirmChange(()->persistPrivacy(privacy().edit().putString("pinVerifier",value)
+                        .putInt("pinFailures",0).putLong("pinRetryAt",0).putLong("pinLastAttempt",0).putBoolean("locked",true)));
+                } else if(locked && pinsEnabled()) {
+                    if(success) unlockJournal();
+                    else {
+                        long delay=privacy().getLong("pinRetryAt",0)-System.currentTimeMillis();
+                        status.setText(delay>0?"Wait "+(1+(delay-1)/1000)+" seconds before trying again.":"Could not verify PIN. Try again.");
+                    }
+                }
+            });
+        });
+    }
+
+    private void setupPin() {
+        LinearLayout box=column(); box.setPadding(dp(20),dp(8),dp(20),dp(8));
+        TextView status=label(box,"Use 6–12 digits. Keep your PIN safe. Your phone screen lock cannot replace a forgotten journal PIN.",15,false);
+        EditText first=pinField(box,"New journal PIN"), second=pinField(box,"Repeat journal PIN");
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Journal PIN").setView(box)
+            .setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create();
+        showDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(locked || !resumed || pinBusy) return;
+            if(first.length()<6 || first.length()>12 || !TextUtils.equals(first.getText(),second.getText())) {
+                status.setText("Enter the same 6–12 digits twice.");return;
+            }
+            second.setText("");runPin(first,true,status,dialog);
+        });
+    }
+
+    private void confirmChange(Runnable change) {
+        if(locked || !resumed || pendingChange!=null) return;
+        try {
+            KeyguardManager manager=getSystemService(KeyguardManager.class);
+            Intent prompt=manager.isDeviceSecure()?manager.createConfirmDeviceCredentialIntent("App lock","Confirm your phone screen lock"):null;
+            if(prompt==null){message("Set up a phone screen lock first.");return;}
+            pendingChange=change;
+            startActivityForResult(prompt,CHANGE_LOCK);
+        } catch(RuntimeException e){pendingChange=null;message("Screen lock unavailable. Nothing changed.");}
+    }
+    private void finishChange(int result) {
+        Runnable change=pendingChange;
+        pendingChange=null;
+        if(change!=null && result==RESULT_OK && !isFinishing()) change.run();
+    }
+    private void persistPrivacy(SharedPreferences.Editor edit) {
+        SharedPreferences prefs=privacy();
+        Map<String,?> before=prefs.getAll();
+        if(!edit.commit()) {
+            SharedPreferences.Editor rollback=prefs.edit();
+            for(String k:new String[]{"pinVerifier","pinFailures","pinLastAttempt","pinRetryAt","locked","biometric","idleMillis","immediate"}) {
+                Object v=before.get(k);
+                if(v instanceof Boolean) rollback.putBoolean(k,(Boolean)v);
+                else if(v instanceof Integer) rollback.putInt(k,(Integer)v);
+                else if(v instanceof Long) rollback.putLong(k,(Long)v);
+                else if(v instanceof String) rollback.putString(k,(String)v);
+                else rollback.remove(k);
+            }
+            rollback.commit();
+            gate();message("Change not confirmed. Check App lock after restarting.");return;
+        }
+        // Authorising a preference change must not itself unlock the editor.
+        if(extraLock() || locked) gate();
+    }
     private void lockSettings() {
-        boolean enabled = extraLock();
-        showDialog(new AlertDialog.Builder(this).setTitle("App lock")
-            .setMessage(enabled ? "Screen lock required when returning." : "Require your phone screen lock when returning?")
-            .setNegativeButton("Cancel", null).setPositiveButton(enabled ? "Turn off" : "Turn on", (dialog, which) -> {
-                if (!enabled && !getSystemService(KeyguardManager.class).isDeviceSecure()) {
-                    message("Set up your phone screen lock first.");
-                } else if (!privacy().edit().putBoolean("locked", !enabled).commit()) {
-                    message("Setting could not be saved.");
-                } else if (!enabled) gate();
-            }).create());
+        boolean enabled=extraLock(), pin=pinsEnabled(), bio=biometricEnabled(), immediate=privacy().getBoolean("immediate",true);
+        List<String> items=new ArrayList<>();
+        items.add(enabled?"Turn off app lock":"Use phone screen lock");
+        items.add(pin?"Change journal PIN":"Set journal PIN");
+        if(pin) items.add("Remove PIN and use phone screen lock");
+        if(enabled){
+            if(Build.VERSION.SDK_INT>=28) items.add(bio?"Disable biometrics":
+                biometricsAvailable()?"Enable biometrics":"Biometrics unavailable");
+            long interval=idleLimitMillis();
+            int index=0;while(TIMEOUTS[index]!=interval) index++;
+            items.add("Lock after "+DURATIONS[index]+" of inactivity");
+            items.add(immediate?"Use timer when switching apps":"Lock immediately when switching apps");
+        }
+        showDialog(new AlertDialog.Builder(this).setTitle("App lock").setItems(items.toArray(new String[0]),(d,i)->{
+            if(!resumed || locked) return;
+            String option=items.get(i);
+            if(i==1) {setupPin();return;}
+            if(option.equals("Biometrics unavailable")) {
+                message("Android has no available enrolled biometric for this app. Use your PIN or phone lock.");
+                return;
+            }
+            if(option.startsWith("Lock after ")) {
+                showDialog(new AlertDialog.Builder(this).setTitle("Inactivity timeout").setItems(DURATIONS,(dlg,n)->
+                    confirmChange(()->persistPrivacy(privacy().edit().putLong("idleMillis",TIMEOUTS[n])))).create());
+                return;
+            }
+            confirmChange(()->{
+                SharedPreferences.Editor edit=privacy().edit();
+                if(i==0 || (pin && i==2)) {
+                    edit.putBoolean("locked",i!=0 || !enabled).remove("pinVerifier").remove("pinFailures")
+                        .remove("pinLastAttempt").remove("pinRetryAt").remove("biometric").remove("immediate");
+                } else if(option.endsWith("biometrics")) edit.putBoolean("biometric",!bio);
+                else edit.putBoolean("immediate",!immediate);
+                persistPrivacy(edit);
+            });
+        }).setNegativeButton("Cancel",null).create());
     }
 
     private void open(Period target, LocalDate anchor) {
@@ -360,7 +667,39 @@ public final class JournalActivity extends Activity {
     }
 
     private EditText input(LinearLayout layout, String hint, boolean single) {
-        EditText field = new EditText(this);
+        EditText field = new EditText(this) {
+            @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+                InputConnection base = super.onCreateInputConnection(info);
+                if (base == null) return null;
+                // Intercept the runtime interface, including newer overloads without linking newer SDK types.
+                return (InputConnection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{InputConnection.class}, (proxy, method, args) -> {
+                        String name = method.getName();
+                        if (method.getDeclaringClass() == Object.class) return proxyIdentity(proxy, name, args);
+                        boolean lifecycle = name.equals("getHandler") || name.equals("closeConnection")
+                            || name.equals("endBatchEdit") || name.equals("finishComposingText");
+                        if (!lifecycle) {
+                            if (idleDeadline != 0 && SystemClock.elapsedRealtime() >= idleDeadline) checkIdleLock();
+                            if (!resumed || locked || isFinishing() || !hasFocus() || !hasWindowFocus()) {
+                                if (method.getReturnType() == boolean.class) return false;
+                                if (method.getReturnType() == int.class) return 0;
+                                return null;
+                            }
+                        }
+                        boolean editing = name.startsWith("commit") || name.startsWith("deleteSurroundingText")
+                            || name.equals("setComposingText") || name.equals("replaceText")
+                            || name.equals("performContextMenuAction") || name.equals("performEditorAction")
+                            || name.equals("sendKeyEvent") || name.equals("performHandwritingGesture");
+                        String before = editing && idleDeadline != 0 ? getText().toString() : null;
+                        Object result;
+                        try { result = method.invoke(base, args); }
+                        catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                        if (before != null && !Boolean.FALSE.equals(result) && !before.contentEquals(getText()))
+                            refreshIdleLock();
+                        return result;
+                    });
+            }
+        };
         field.setTextColor(INK);
         field.setHintTextColor(MUTED);
         field.setHint(hint);
