@@ -19,12 +19,17 @@ final class JournalBackup {
         return flag(k) || k.equals("waterUnit") || k.equals("habits") || k.startsWith("target/") || k.startsWith("unit/");
     }
     static JournalBackup capture(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) throws Exception {
-        JSONObject settings = new JSONObject();
-        for (Map.Entry<String,?> pair : prefs.getAll().entrySet())
-            if (setting(pair.getKey())) settings.put(pair.getKey(),pair.getValue());
-        return new JournalBackup(new JSONObject().put("format",1).put("created",LocalDate.now().toString())
-            .put("notes",new JSONObject(journal.getAll())).put("settings",settings)
-            .put("summaries",new JSONArray(ai.getString("summaries","[]"))));
+        // A backup must represent one snapshot across all three stores. The same
+        // guard is used by journal saves, tracker edits, saved replies and restores.
+        if (!JournalData.writing.compareAndSet(false,true)) throw new IOException("Journal is busy");
+        try {
+            JSONObject settings = new JSONObject();
+            for (Map.Entry<String,?> pair : prefs.getAll().entrySet())
+                if (setting(pair.getKey())) settings.put(pair.getKey(),pair.getValue());
+            return new JournalBackup(new JSONObject().put("format",1).put("created",LocalDate.now().toString())
+                .put("notes",new JSONObject(journal.getAll())).put("settings",settings)
+                .put("summaries",new JSONArray(ai.getString("summaries","[]"))));
+        } finally { JournalData.writing.set(false); }
     }
     static JournalBackup decode(byte[] bytes) throws Exception {
         return new JournalBackup(new JSONObject(new String(bytes,StandardCharsets.UTF_8)));

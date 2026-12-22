@@ -60,16 +60,42 @@ final class BackupCrypto {
 
     static byte[] seal(byte[] content, char[] pass, String recoveryKey) throws GeneralSecurityException {
         if (pass.length < 12 || content.length > LIMIT-HEADER-28) throw new GeneralSecurityException();
-        byte[] salt = random(16), fileKey = random(32), wrapping = password(pass,salt);
+        byte[] salt = random(16), fileKey = random(32), wrapping = null, recoveryWrapping = null;
+        char[] recoveryChars = recoveryKey.toCharArray();
         try {
+            wrapping = password(pass,salt);
+            recoveryWrapping = recovery(recoveryChars);
             ByteBuffer buffer = ByteBuffer.allocate(HEADER+28+content.length);
             buffer.putInt(MAGIC).put(salt);
             byte[] prefix = Arrays.copyOf(buffer.array(),PREFIX);
             buffer.put(block(true,fileKey,wrapping,prefix));
-            buffer.put(block(true,fileKey,recovery(recoveryKey.toCharArray()),prefix));
+            buffer.put(block(true,fileKey,recoveryWrapping,prefix));
             buffer.put(block(true,content,fileKey,Arrays.copyOf(buffer.array(),HEADER)));
             return buffer.array();
-        } finally { Arrays.fill(fileKey,(byte)0); Arrays.fill(wrapping,(byte)0); }
+        } finally {
+            Arrays.fill(fileKey,(byte)0);
+            if (wrapping != null) Arrays.fill(wrapping,(byte)0);
+            if (recoveryWrapping != null) Arrays.fill(recoveryWrapping,(byte)0);
+            Arrays.fill(recoveryChars,(char)0);
+        }
+    }
+
+    /** Never offer a newly sealed file until both independent unlock paths agree. */
+    static byte[] sealChecked(byte[] content, char[] pass, String recoveryKey) throws GeneralSecurityException {
+        byte[] sealed=seal(content,pass,recoveryKey);
+        char[] key=recoveryKey.toCharArray();
+        try {
+            verifyContent(content,sealed,pass,false);
+            verifyContent(content,sealed,key,true);
+            return sealed;
+        } finally { Arrays.fill(key,(char)0); }
+    }
+
+    private static void verifyContent(byte[] expected,byte[] sealed,char[] secret,boolean recovery) throws GeneralSecurityException {
+        byte[] opened=open(sealed,secret,recovery);
+        try {
+            if (!MessageDigest.isEqual(expected,opened)) throw new GeneralSecurityException();
+        } finally { Arrays.fill(opened,(byte)0); }
     }
 
     static byte[] open(byte[] data, char[] secret, boolean useRecovery) throws GeneralSecurityException {

@@ -2,7 +2,7 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
-**Android 0.33 (35), source candidate** · [Practitioner reports](docs/TESTER-GUIDE.md) · [0.33 checks and two-phone test procedure](docs/QA-2026-12-22-android-033.md) · [Previous device checks](docs/QA-2026-12-21-android-032.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
+**Android 0.34 (36), source candidate** · [Practitioner reports](docs/TESTER-GUIDE.md) · [0.34 recovery checks and two-phone test procedure](docs/QA-ANDROID-034.md) · [0.33 reports checkpoint](docs/QA-2026-12-22-android-033.md) · [Previous device checks](docs/QA-2026-12-21-android-032.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
 
 Start with the [product vision](docs/PRODUCT-VISION.md) for the priorities behind daily writing, honest whole-journal insights and graphs.
 

@@ -11,7 +11,6 @@ import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.io.*;
-import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
@@ -26,6 +25,8 @@ public final class BackupActivity extends Activity {
     private int pending;
     private Uri source;
     private byte[] sealed;
+    private char[] pendingPassword;
+    private final BackupVerification verification=new BackupVerification();
     private boolean busy;
     private volatile boolean closed;
 
@@ -41,7 +42,11 @@ public final class BackupActivity extends Activity {
         super.onStop();
         if(pending==0 && !isChangingConfigurations()) { closed=true; finish(); }
     }
-    @Override protected void onDestroy() { closed=true; sealed=null; source=null; super.onDestroy(); }
+    @Override protected void onDestroy() {
+        closed=true; sealed=null; source=null;
+        clearPendingPassword(); verification.clear();
+        super.onDestroy();
+    }
     @Override public void onBackPressed() { if (!busy) finish(); }
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -87,7 +92,12 @@ public final class BackupActivity extends Activity {
     private File writeMarker() {
         return new File(getNoBackupFilesDir(), "unverified-backup");
     }
+    private void clearPendingPassword() {
+        if (pendingPassword!=null) Arrays.fill(pendingPassword,(char)0);
+        pendingPassword=null;
+    }
     private void home(String note) {
+        clearPendingPassword(); verification.clear();
         sealed=null;source=null;pending=0;busy=false;
         page("Backup & recovery");
         if (!note.isEmpty()) text(note,17).setTypeface(Typeface.DEFAULT_BOLD);
@@ -137,6 +147,7 @@ public final class BackupActivity extends Activity {
         action("Cancel",false,()->home(""));
     }
     private void recovery(char[] pass) {
+        pendingPassword=pass;
         String key=BackupCrypto.newKey();
         String filename="Enchiridion-"+LocalDate.now()+"-"+UUID.randomUUID().toString().substring(0,8)+".enc";
         page("Save your recovery key");
@@ -152,18 +163,20 @@ public final class BackupActivity extends Activity {
                 error.setText("Check the last four characters of your key.");return;
             }
             if(!done.isChecked()){error.setText("Save your key before continuing.");return;}
+            confirm.setText("");
+            // The worker now owns this array and wipes it, even if the activity closes.
+            pendingPassword=null;
             work("Encrypting your journal…",()->{
                 byte[] plain=null;
                 try {
                     plain=JournalBackup.capture(journal,settings,summaries).bytes();
-                    byte[] result=BackupCrypto.seal(plain,pass,key);
-                    if(!MessageDigest.isEqual(plain,BackupCrypto.open(result,key.toCharArray(),true)))throw new IOException();
+                    byte[] result=BackupCrypto.sealChecked(plain,pass,key);
                     return ()->{sealed=result;external(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,filename),SAVE);};
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null) Arrays.fill(plain,(byte)0);}
-            },"No backup created. Check for unreadable records or a journal over the size limit.");
+            },"No backup created. Try again after the journal finishes saving. Check for unreadable records or a journal over the size limit.");
         });
-        action("Cancel",false,()->{Arrays.fill(pass,(char)0);home("");});
+        action("Cancel",false,()->home(""));
     }
     private void saveFile(Uri uri,byte[] bytes){
         work("Saving and checking the file…",()->{
@@ -175,14 +188,16 @@ public final class BackupActivity extends Activity {
                     return JournalBackup.read(getContentResolver().openInputStream(uri));
                 }
             });
-            return ()->home("Backup saved and read back. Before changing phones, check the file with your stored recovery key. Keep the original phone until you compare the restored journal.");
+            return ()->home("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
         },"Could not verify the saved file. Keep your previous backups and try another location.");
     }
-    private void unlock(){
+    private void unlock(){ unlock(false,""); }
+    private void unlock(boolean preferKey,String note){
         page("Check your backup");
+        if (!note.isEmpty()) text(note,16).setTextColor(0xff82392e);
         text("Use either secret from when you created the file. Nothing is restored until you confirm.",16);
         EditText p=secret("Password or recovery key");
-        CheckBox key=new CheckBox(this);key.setText("Use my recovery key");key.setTextColor(INK);form.addView(key);
+        CheckBox key=new CheckBox(this);key.setText("Use my recovery key");key.setTextColor(INK);key.setChecked(preferKey);form.addView(key);
         action("Verify file",true,()->{
             if(p.length()==0){p.setError("Enter your password or recovery key.");return;}
             char[] pass=take(p);boolean useKey=key.isChecked();Uri uri=source;
@@ -192,14 +207,24 @@ public final class BackupActivity extends Activity {
                     byte[] bytes=JournalBackup.read(getContentResolver().openInputStream(uri));
                     plain=BackupCrypto.open(bytes,pass,useKey);
                     JournalBackup copy=JournalBackup.decode(plain);
-                    return ()->preview(copy);
+                    byte[] fingerprint=BackupVerification.fingerprint(bytes);
+                    return ()->{verification.record(fingerprint,useKey);preview(copy);};
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null)Arrays.fill(plain,(byte)0);}
-            },"Could not unlock or verify this file. Check the password or recovery key and the file. Nothing was restored.");
+            },()->unlock(useKey,"Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored."));
         });
         action("Cancel",false,()->home(""));
     }
     private void preview(JournalBackup copy){
         page("Backup verified");text(copy.description(),17);
+        if (verification.passwordVerified() && verification.recoveryVerified()) {
+            text("Both password and recovery key verified for this file.",16);
+        } else if (verification.passwordVerified()) {
+            text("Password verified. You can also check your stored recovery key.",16);
+            action("Verify with recovery key",false,()->unlock(true,""));
+        } else if (verification.recoveryVerified()) {
+            text("Recovery key verified. You can also check your stored password.",16);
+            action("Verify with password",false,()->unlock(false,""));
+        }
         try {
             copy.checkTarget(journal,settings,summaries);
             text("Restore these records and tracker settings on this phone? Existing entries won’t be replaced.",16);
@@ -222,10 +247,13 @@ public final class BackupActivity extends Activity {
         finish();
     }
     private void work(String message,Callable<Runnable> task,String failure) {
+        work(message,task,()->home(failure));
+    }
+    private void work(String message,Callable<Runnable> task,Runnable failure) {
         busy=true;page(message);
         WORK.execute(()->{
             try {Runnable done=task.call();runOnUiThread(()->{if(!closed&&!isFinishing()){busy=false;done.run();}});}
-            catch(Exception e){runOnUiThread(()->{if(!closed&&!isFinishing())home(failure);});}
+            catch(Exception e){runOnUiThread(()->{if(!closed&&!isFinishing()){busy=false;failure.run();}});}
         });
     }
 }

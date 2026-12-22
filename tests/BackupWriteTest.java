@@ -18,6 +18,10 @@ public class BackupWriteTest {
                 public void write(int b) throws IOException {
                     if (mode.equals("full")) throw new IOException("No space");
                     if (mode.equals("interrupted")) throw new InterruptedIOException();
+                    if (mode.equals("killed")) throw new AssertionError("simulated termination");
+                }
+                public void flush() throws IOException {
+                    if (mode.equals("flush")) throw new IOException();
                 }
                 public void close() throws IOException {
                     if (mode.equals("close")) throw new IOException();
@@ -38,7 +42,7 @@ public class BackupWriteTest {
     public static void main(String[] args) throws IOException {
         File dir = Files.createTempDirectory("backup-test").toFile();
         File marker = new File(dir, "pending");
-        for (String mode : new String[]{"unavailable","denied","full","interrupted","close","read","short","changed"}) {
+        for (String mode : new String[]{"unavailable","denied","full","interrupted","flush","close","read","short","changed"}) {
             try {
                 BackupWrite.save(marker, DATA, new Provider(mode));
                 throw new AssertionError(mode);
@@ -48,7 +52,23 @@ public class BackupWriteTest {
             BackupWrite.save(marker, DATA, new Provider("ok"));
             if (marker.exists()) throw new AssertionError("Retry failed");
         }
+        try {
+            BackupWrite.save(marker, DATA, new Provider("killed"));
+            throw new IllegalStateException("Expected termination");
+        } catch (AssertionError terminated) {
+            if (!"simulated termination".equals(terminated.getMessage()) || !marker.isFile()) throw terminated;
+        }
+        BackupWrite.save(marker,DATA,new Provider("ok"));
+        if (marker.exists()) throw new AssertionError("Termination retry failed");
+
+        File invalid=new File(new File(dir,"missing-parent"),"pending");
+        try {
+            BackupWrite.save(invalid,DATA,new Provider("ok") {
+                @Override public OutputStream open() { throw new AssertionError("Touched provider before marker"); }
+            });
+            throw new AssertionError("Missing marker parent accepted");
+        } catch (IOException expected) { }
         Files.delete(dir.toPath());
-        System.out.println("8 failure cases and verified retries passed");
+        System.out.println("PASS: 9 provider failure cases, termination retry and marker creation guard");
     }
 }

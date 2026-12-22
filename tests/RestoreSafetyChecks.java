@@ -128,7 +128,30 @@ public final class RestoreSafetyChecks {
         } catch (JournalBackup.Conflict expected) { }
         System.out.println("PASS: a lost write at any stage never reports success");
     }
+    static void snapshotGuard() throws Exception {
+        Store notes=new Store(), prefs=new Store(), ai=new Store();
+        check(JournalData.writing.compareAndSet(false,true),"fixture journal busy");
+        try {
+            try {
+                JournalBackup.capture(notes.prefs,prefs.prefs,ai.prefs);
+                throw new AssertionError("snapshot accepted mid-write");
+            } catch (IOException expected) {
+                check(JournalData.writing.get(),"capture did not release another writer");
+            }
+        } finally { JournalData.writing.set(false); }
+        notes.values.put(DAY,"{invalid");
+        try {
+            JournalBackup.capture(notes.prefs,prefs.prefs,ai.prefs);
+            throw new AssertionError("unreadable snapshot accepted");
+        } catch (IllegalArgumentException expected) { }
+        check(!JournalData.writing.get(),"capture released its guard after invalid data");
+        notes.values.put(DAY,ENTRY);
+        JournalBackup.capture(notes.prefs,prefs.prefs,ai.prefs);
+        check(!JournalData.writing.get() && notes.commits==0 && prefs.commits==0 && ai.commits==0,"snapshot is read-only");
+        System.out.println("PASS: snapshot lock contention and release");
+    }
     public static void main(String[] args) throws Exception {
+        snapshotGuard();
         matchingMemory();
         missingAfterCommit();
         for(int i=0;i<3;i++) failedWrite(i);

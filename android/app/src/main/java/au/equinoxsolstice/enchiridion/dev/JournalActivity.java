@@ -158,7 +158,7 @@ public final class JournalActivity extends Activity {
                 boolean conflict = state == RestoreSession.State.CONFLICT;
                 label(panel, conflict ? "Restore stopped" : "Restore incomplete", 26, true);
                 label(panel, conflict ? "The journal changed. We stopped to protect your records."
-                    : "We couldn’t confirm the full restore. To retry, choose the same file in Backup & recovery.", 17, false);
+                    : "We couldn’t confirm the full restore. To retry, choose the same file in Backup & recovery before editing your journal.", 17, false);
                 label(panel, "Some items may already be restored. Keep the file and don’t clear your journal.", 17, false);
             }
             button(panel, "Open journal", () -> {

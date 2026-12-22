@@ -2321,10 +2321,15 @@ public final class LiveChecks extends Instrumentation {
                     });
                     type("Last four characters",secret[0].substring(secret[0].length()-4));
                     tap("I saved the key");tap("Select save location");
-                    awaitBackupView("Backup saved and checked. Keep the file and recovery key separate.");
+                    awaitBackupView("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
                     tap("Check or restore a backup");awaitBackupView("Verify file");
-                    type("Password or recovery key",secret[0]);tap("Use my recovery key");tap("Verify file");
-                    awaitBackupView("Backup verified");
+                    type("Password or recovery key","Wrong synthetic password");tap("Verify file");
+                    awaitBackupView("Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored.");
+                    type("Password or recovery key","Another synthetic password");tap("Verify file");
+                    awaitBackupView("Password verified. You can also check your stored recovery key.");
+                    tap("Verify with recovery key");
+                    type("Password or recovery key",secret[0]);tap("Verify file");
+                    awaitBackupView("Both password and recovery key verified for this file.");
                     tap("Restore on this phone"); awaitBackupView("Restore this backup?");
                     ui(()->{
                         View dialog=named("Restore this backup?").getRootView();

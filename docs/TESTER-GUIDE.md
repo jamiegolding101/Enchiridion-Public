@@ -1,4 +1,4 @@
-# Enchiridion 0.33 | Android development candidate
+# Enchiridion 0.34 | Android development candidate
 
 ## Prepare for an appointment (Android)
 
@@ -11,9 +11,9 @@ Use made-up entries while testing. Your journal is stored on this device. Removi
 
 ## Check a backup safely (Android)
 
-Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Losing both can make it unreadable. Report drafts are included in newly created backups on 0.33. Use 0.33 or later to restore a file containing these drafts. There is no automatic cloud backup.
+Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Label the recovery key with the suggested unique filename and store it somewhere accessible without your phone. Losing both can make it unreadable. Report drafts are included in newly created backups on 0.33. Use 0.33 or later to restore a file containing these drafts. There is no automatic cloud backup.
 
-To check a file, select **Check or restore a backup**, verify it, read the date and counts, then choose **Done**. This does not change your entries. Never clear a working journal to test a restore.
+To check a file, select **Check or restore a backup**, verify the password, then choose **Verify with recovery key** to also check your stored key. You can start with the recovery key instead. The app reports both as verified only for identical file contents. Read the date and counts, then choose **Done**. A failed unlock can be retried. Checking does not change your entries. If a write is unconfirmed, preserve earlier copies and create a new backup in a location with space. Never clear a working journal to test a restore.
 
 Restore testing is for a separate, empty test journal only. This candidate pauses editing while it restores. If you see **Restore incomplete**, keep the file. Some records may already be there. Retry with the same file before adding new entries. **Restore stopped** means the journal differs from the backup. Don’t delete anything to get past that warning. Tell the organiser what happened, without sending your journal, password or key.
 
