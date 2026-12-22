@@ -1,0 +1,38 @@
+# Android 0.36 (45) verification
+
+## Release decision
+
+Keep this candidate on the development branch. A real saved reply and a successful reopen in a new process are still required on each phone. No external tester has installed this candidate unaided. Direct ChatGPT testing remains owner-only pending [confirmation of eligibility](CHATGPT-INTEGRATION.md).
+
+## Physical devices
+
+The A069 (Android 17) and T450H (Android 15) ran separate test packages. The offline package has no internet permission. The owner package uses the real browser and provider. It requires the owner to approve consent, sign in and press Send. Neither package replaces the private beta.
+
+Both phones passed the following offline checks with synthetic records.
+
+- Fresh install, five tour pages, meal, mood, writing and help (23 actions and checks).
+- Restart with all three entries, replay and skip the tour, verify AI remains off (13).
+- Simulated usage failure, deliberate retry, one saved fictional reply and cancellation of a late response (27 before protocol cases).
+- Network loss, expired connection, reauthorisation, access restrictions and preservation of the original records (70).
+
+Both phones also passed discoveries (61), Ask My Journal (83), simulated keyboard layout (15), manual lock (22) and appointment preparation (83). Ask My Journal compared a populated synthetic journal request to its exact preview, then verified that the fictional request excluded those records. Four UI phases failed intermittently during back-to-back runs. A069 layout and appointment checks and T450H quota and question checks passed on rerun with a two-second pause between launches. The cause was not established.
+
+## Live results
+
+Both phones completed owner sign-in, cancelled a fixed preview without saving and loaded the model list. The owner reported a generic failure on both sends. On a deliberate retry the T450H delivered a structured stream error classified as usage unavailable. The diagnostic build grouped plan limits and request rate limits together. The specific cause remains unknown. The subsequent build separates explicit rate limits, plan limits and temporary usage lookup failures and has regression cases for nested errors. No automatic resend or paid fallback was added.
+
+## Build checks
+
+All 21 Node tests and 15 Java suites passed. Both phones passed the final offline quota-retry run with 78 checks and actions including the protocol cases. The private beta APK has no test runner and verified with Android v2 and v3 signatures using the local development key.
+
+| APK | SHA-256 |
+| --- | --- |
+| Private beta | `C4C28572886E1DB15D493DCFF33CD6B2F557907C1E52B03D2F2536DED202406E` |
+| Offline QA | `F86B2ED2FB3B3CBA239ECC040733DF0730C45A80618CBA3AC9636D8D3BE9C99A` |
+| Owner pilot | `67B1DE3010381164789C64E12B19A02CA06CCB49113123BE6B2A9BB4E711176E` |
+
+## Repeat safely
+
+Build with `scripts/Build-Android.ps1 -OnboardingQA` and use LiveChecks in the isolated `start.journalqa` package. Start with a fresh sandbox for `first-day`, followed by `day-reopen`, `quota-retry` and `connection-recovery`. Never reset a real journal to run these checks.
+
+Build `-OwnerPilot` separately. Run OwnerPilot phase `live` in `owner036` only with available plan allowance. Check the fictional preview and send once. Require one newly saved, labelled reply. Run phase `reopen` to check the archive in a fresh process. Keep credentials, account identifiers, prompts and response text out of test reports.

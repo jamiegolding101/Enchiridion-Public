@@ -1,5 +1,13 @@
 # ChatGPT integration — decisions and next steps
 
+## Android 0.36 owner pilot
+
+Connecting from AI summaries returns to the account controls. Choose the fictional example to test with fixed data. Check the exact preview, cancel, then reopen and load models. Only Send starts inference. An interrupted stream or failed response must leave the archive unchanged. See [the two-phone checks](QA-ANDROID-036.md).
+
+Keep the pilot owner-only. The [local client flow](https://developers.openai.com/siwc/token-sharing-open-source) and [registered client review requirements](https://developers.openai.com/siwc/request-client-id) do not establish approval for this private beta. No external access has been confirmed.
+
+## Earlier results
+
 Updated 15 December 2026. See the [earlier device and simulator results](QA-2026-12-13.md), [iPhone and Android checks](QA-2026-12-14.md) and [Android access tests](QA-2026-12-15.md).
 
 ## Android and iOS 0.15 pilot

@@ -121,6 +121,13 @@ final class ChatGptProtocolChecks {
         rejected(() -> ChatGptPlanClient.completedText(new StringReader("data: " + completed + "\n\n"), () -> true), "cancelled");
         rejected(() -> ChatGptPlanClient.completedText(new StringReader("data: {\"type\":\"response.incomplete\"}\n\n"), () -> false), "inference_failed");
         String limited = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}\n\n";
+        String nested = "{\"error\":{\"code\":\"subscription_sharing_usage_unavailable\"}}";
+        rejected(() -> ChatGptPlanClient.responseText("application/json", new StringReader(nested), () -> false, new JSONObject()), "usage_check_failed");
+        String streamError = "data: {\"type\":\"error\",\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}\n\n";
+        rejected(() -> ChatGptPlanClient.responseText("text/plain", new StringReader(partial + streamError), () -> false, new JSONObject()), "usage_unavailable");
+        rejected(() -> ChatGptPlanClient.completedText(new StringReader(streamError.replace("subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded")), () -> false), "rate_limited");
+        String modelError = "data: {\"type\":\"error\",\"error\":{\"code\":\"model_not_found\"}}\n\n";
+        rejected(() -> ChatGptPlanClient.completedText(new StringReader(partial + modelError), () -> false), "model_unavailable");
         rejected(() -> ChatGptPlanClient.completedText(new StringReader(partial + limited), () -> false), "usage_unavailable");
     }
 }

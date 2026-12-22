@@ -1,4 +1,10 @@
-# Enchiridion 0.35 | Android development candidate
+# Enchiridion 0.36 | Android development candidate
+
+## Try the first day offline
+
+Follow the five tour screens or choose **Skip**. Replay them from **Menu → App tour**. Log a made-up breakfast with **Meal**, select a mood with **Mood** and write a sentence in **What’s on my mind?**. Close and reopen the app. Check that all three entries are still on the same day.
+
+Open **Insights → Discoveries** after logging several days. A single day may have too little information for a comparison. **Menu → Help and troubleshooting** explains where to look and how to recover from connection problems. ChatGPT is optional.
 
 ## Prepare for an appointment (Android)
 
@@ -67,7 +73,11 @@ With the relevant trackers enabled, try **Compare sleep & energy** or **Compare 
 
 For a real appointment, check the summary for mistakes and remove sensitive details. Use a method your healthcare professional accepts and confirm the recipient before sending. The editable copy includes the selected reply and available dates. A reply can repeat details from your writing. Once another app or person receives a copy, Enchiridion cannot recall it.
 
-## Optional direct ChatGPT test
+## Optional direct ChatGPT test for the owner
+
+External ChatGPT testing is on hold. On Android 0.36, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
+
+### Optional custom preview
 
 Use only an account you control. Check plan limits and credit settings in ChatGPT before sending. If the app asks for payment, stop. Do not send sign-in codes, passwords, links from the address bar, screenshots of private material or journal text to the organiser.
 

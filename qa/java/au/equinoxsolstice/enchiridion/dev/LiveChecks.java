@@ -30,9 +30,10 @@ import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
 
 public final class LiveChecks extends Instrumentation {
     private static final String RECOVERY_QA="au.equinoxsolstice.enchiridion.restore.journalqa";
+    private static final String START_QA="au.equinoxsolstice.enchiridion.start.journalqa";
     private boolean offlineSandbox() {
         String name=getTargetContext().getPackageName();
-        return name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
+        return name.equals(START_QA) || name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
     }
     private JournalActivity app;
     private JournalData data;
@@ -2084,6 +2085,73 @@ public final class LiveChecks extends Instrumentation {
         expect(store.activeId().isEmpty() && !store.connected(registrations.getJSONObject(0).getString("id")),
             "no restored access after update");
     }
+    private void onboarding(Context c) throws Exception {
+        SharedPreferences ai=c.getSharedPreferences("ai-summaries",0);
+        if ("first-day".equals(phase)) {
+            expect(data.notes.getAll().isEmpty() && !data.settings.contains("tourSeen"),"fresh offline install");
+            launch();awaitControl("Start your journal");
+            for(String title:new String[]{"Log a meal and mood","Write a sentence","Look for patterns","Choose your settings"}) {
+
+                ui(()->{
+                    View next=lookup(v->v instanceof TextView && "Next".contentEquals(((TextView)v).getText())
+                        && v.getParent() instanceof LinearLayout && v.getParent().getParent().getParent().getParent() instanceof JournalTour);
+                    expect(next!=null,"tour next");next.performClick();
+                });
+                awaitControl(title);
+            }
+            tap("Keep settings");
+            expect(data.notes.getAll().isEmpty() && ai.getAll().isEmpty(),"tour creates no records or consent");
+            tap("Log Meal");type("What did you have?","Sample breakfast");tap("Save");
+            tap("Log Mood");tap("Save mood 4 out of 5");
+            type("What’s on my mind?","QA reflection kept in original journal");
+            tap("Today");
+            tap("Menu");tap("Help and troubleshooting");awaitControl("Find a pattern");tap("Close");
+            return;
+        }
+        if ("day-reopen".equals(phase)) {
+            launch();checkHeader();
+            ui(()->expect(named("Log Meal, 1 logged")!=null && named("Log Mood, 4 / 5")!=null
+                && "QA reflection kept in original journal".contentEquals(edit("What’s on my mind?").getText())
+                && named("Start your journal")==null,"offline journal reopened without repeat tour"));
+            tap("Menu");tap("App tour");awaitControl("Start your journal");tap("Skip");
+            openAiSummaries();awaitControl("Enable AI summaries");tap("Close");
+            expect(ai.getAll().isEmpty(),"consent remains optional");
+            return;
+        }
+        if ("connection-recovery".equals(phase)) {
+            checkRecovery(c,false);checkRecovery(c,true);return;
+        }
+        if (!"quota-retry".equals(phase)) throw new AssertionError("unknown onboarding phase");
+        steps += ChatGptProtocolChecks.run();
+        ChatGptAccountStore store=new ChatGptAccountStore(c);
+        String id=store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic","synthetic-user","fresh","old",
+            System.currentTimeMillis()+3600000),"Synthetic account",store.revision());
+        TestPlan plan=new TestPlan();
+        try {
+            expect(ai.edit().putBoolean("enabled",true).commit(),"synthetic consent");
+            launch();ui(()->app.chatFactory=()->plan);
+            openAiSummaries();tap("Try a fictional example");tap("Preview exact text");
+            ui(()->expect(aiPrompt().equals(JournalQuestion.example().interpretation()),"fixed example only"));
+            tap("Close");expect(plan.sends==0,"cancel preview");
+            tap("Try a fictional example");tap("Load ChatGPT models");awaitControl("Send to ChatGPT");
+            tap("Send to ChatGPT");awaitControl(JournalChatGpt.explain("usage_unavailable"));
+            expect(plan.sends==1 && !ai.contains("summaries"),"no automatic retry or partial save");
+            tap("Send to ChatGPT");awaitControl("Fictional data only. This is not a finding about you.");
+            String archive=ai.getString("summaries","[]");
+            expect(plan.sends==2 && new JSONArray(archive).length()==1,"deliberate retry saved one reply");
+            tap("Close");tap("Try a fictional example");tap("Load ChatGPT models");awaitControl("Send to ChatGPT");
+            tap("Send to ChatGPT");
+            expect(plan.pending.await(5,TimeUnit.SECONDS),"request pending");tap("Cancel request");
+            plan.release.countDown();
+            expect(plan.returned.await(5,TimeUnit.SECONDS),"late reply");
+            waitForIdleSync();
+            expect(archive.equals(ai.getString("summaries","")) && plan.sends==3,"cancel preserved archive");
+        } finally {
+            plan.release.countDown();store.clear(id);
+            ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
+        }
+    }
+
     private void privacyPhase(Context c,Bundle result) throws Exception {
         SharedPreferences p=c.getSharedPreferences("privacy",0);
         // All phases run only under the disposable restore.journalqa application ID.
@@ -2236,6 +2304,10 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (START_QA.equals(c.getPackageName()) && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry").contains(phase)) {
+                onboarding(c);result.putString("checks","Passed "+phase+" with "+steps+" checks and actions");
+                finish(Activity.RESULT_OK,result);return;
+            }
             if (RECOVERY_QA.equals(c.getPackageName())) {
                 expect(data.settings.edit().putBoolean("tourSeen",true).commit(),"prepare offline test profile");
                 if (phase!=null && phase.startsWith("privacy-")) {

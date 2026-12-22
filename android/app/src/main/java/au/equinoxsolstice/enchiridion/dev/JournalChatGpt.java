@@ -74,7 +74,9 @@ final class JournalChatGpt {
     static String explain(String code) {
         switch (code) {
             case "plan_restricted": return "ChatGPT restricted plan access for this request. Check the selected account or ask the beta organiser about access. You can keep journaling offline.";
-            case "usage_unavailable": return "Plan usage is unavailable. Check Settings → Usage in ChatGPT before trying again.";
+            case "rate_limited": return "ChatGPT is limiting requests. Wait before trying again. You can keep journaling offline.";
+            case "usage_check_failed": return "ChatGPT couldn’t check your allowance. Stay signed in and try later.";
+            case "usage_unavailable": return "ChatGPT reported a usage limit. It may apply just to this app. Check Settings → Usage in ChatGPT and wait before trying again.";
             case "expired_attempt": return "Sign-in timed out. Please start again.";
             case "authorization_declined": return "Sign-in was declined. You can keep journaling offline.";
             case "different_account": return "That sign-in belongs to a different account. Choose the matching account or add another.";
@@ -83,7 +85,12 @@ final class JournalChatGpt {
             case "credential_storage_unavailable": return "This phone couldn’t open or save the connection. Sign out and reconnect.";
             case "no_models": return "No supported models were listed for this account.";
             case "part_too_large": return "One section returned too much text. No partial summary was saved. Try a smaller range.";
-            case "network": return "Couldn’t reach ChatGPT. Check your connection and try again.";
+            case "interrupted_stream": return "The reply stopped early. No partial reply was saved. Check your connection before retrying.";
+            case "network": return "ChatGPT couldn’t connect. Journaling still works offline. Check your connection and retry when ready.";
+            case "invalid_response": return "Enchiridion couldn’t read a complete reply from ChatGPT.";
+            case "inference_failed": return "ChatGPT stopped before completing the reply. Check your model and usage before retrying.";
+            case "model_unavailable": return "ChatGPT can’t use this model. Choose another listed model before sending again.";
+            case "provider_error": return "ChatGPT is unavailable. Keep writing offline and try later.";
             case "invalid_identity": return "The account could not be verified. Please sign in again.";
             default: return "ChatGPT couldn’t finish the request. Please try again.";
         }

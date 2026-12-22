@@ -58,6 +58,9 @@ final class JournalTour extends FrameLayout {
         text(contents, message, 16).setPadding(0, dp(6), 0, dp(7));
         LinearLayout navigation = new LinearLayout(context);
         navigation.setGravity(Gravity.END);
+        android.content.res.Configuration config = getResources().getConfiguration();
+        if (config.fontScale >= 1.3f || config.screenWidthDp < 360)
+            navigation.setOrientation(LinearLayout.VERTICAL);
         contents.addView(navigation);
         if (back != null) button(navigation, "Back", back, false);
         button(navigation, closeLabel, close, false);
@@ -86,7 +89,9 @@ final class JournalTour extends FrameLayout {
         button.setPadding(dp(5), 0, dp(5), 0);
         if (primary) button.setBackgroundTintList(ColorStateList.valueOf(BUTTON));
         button.setOnClickListener(view -> action.run());
-        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1f));
+        button.setMinHeight(dp(48));
+        row.addView(button, row.getOrientation() == LinearLayout.VERTICAL
+            ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1f));
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
@@ -123,6 +128,12 @@ final class JournalTour extends FrameLayout {
         int height = Math.min(naturalHeight, Math.max(1, placeBelow ? below : above));
         int bubbleLeft = Math.min(right - width, Math.max(left, Math.round(highlight.centerX() - width / 2f)));
         int bubbleTop = placeBelow ? (int) highlight.bottom + gap : (int) highlight.top - gap - height;
+        boolean compact = height < Math.min(naturalHeight, dp(180));
+        if (compact) {
+            height = Math.min(naturalHeight, bottom - top);
+            bubbleTop = top + (bottom - top - height) / 2;
+            highlight.setEmpty();
+        }
         FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(width, height);
         layout.leftMargin = bubbleLeft;
         layout.topMargin = bubbleTop;

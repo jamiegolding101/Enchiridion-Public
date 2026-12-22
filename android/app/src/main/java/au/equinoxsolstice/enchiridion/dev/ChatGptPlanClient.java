@@ -214,6 +214,20 @@ class ChatGptPlanClient {
     static String completedText(Reader input, BooleanSupplier cancelled) throws Exception {
         return completedText(input, cancelled, new JSONObject());
     }
+    private static Failure responseFailure(JSONObject event) {
+        JSONObject response = event.optJSONObject("response");
+        JSONObject error = response == null ? null : response.optJSONObject("error");
+        if (error == null) error = event.optJSONObject("error");
+        String code = error == null ? event.optString("code") : error.optString("code");
+        switch (code) {
+            case "subscription_sharing_usage_limit_exceeded": return new Failure("usage_unavailable");
+            case "subscription_sharing_usage_unavailable": return new Failure("usage_check_failed");
+            case "rate_limit_exceeded": return new Failure("rate_limited");
+            case "model_not_found":
+            case "model_not_supported": return new Failure("model_unavailable");
+            default: return new Failure("inference_failed");
+        }
+    }
     static String responseText(String contentType, Reader reader, BooleanSupplier cancelled, JSONObject diagnostics) throws Exception {
         String format = contentType == null ? "" : contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
         note(diagnostics, "content_type", format.isEmpty() ? "absent"
@@ -227,6 +241,8 @@ class ChatGptPlanClient {
                 json.append(chunk, 0, count);
             }
             JSONObject response = new JSONObject(json.toString());
+            if ("failed".equals(response.optString("status")) || "incomplete".equals(response.optString("status"))
+                    || response.optJSONObject("error") != null) throw responseFailure(response);
             if (!"completed".equals(response.optString("status"))) throw new Failure("invalid_response", "json_not_completed");
             return terminalText(response, "", cancelled, diagnostics);
         }
@@ -284,10 +300,7 @@ class ChatGptPlanClient {
                 String type = event.optString("type");
                 if (java.util.Arrays.asList("response.output_text.delta", "response.output_text.done", "response.completed", "response.failed", "response.incomplete", "error").contains(type)) note(diagnostics, "last_event", type);
                 if (type.equals("response.failed") || type.equals("response.incomplete") || type.equals("error")) {
-                    JSONObject response = event.optJSONObject("response"), error = response == null ? null : response.optJSONObject("error");
-                    String code = error == null ? event.optString("code") : error.optString("code");
-                    throw new Failure(code.equals("subscription_sharing_usage_limit_exceeded") || code.equals("subscription_sharing_usage_unavailable")
-                        ? "usage_unavailable" : "inference_failed");
+                    throw responseFailure(event);
                 }
                 if (type.equals("response.output_text.delta") || type.equals("response.output_text.done")) {
                     int outputIndex = event.optInt("output_index", 0), contentIndex = event.optInt("content_index", 0);

@@ -2432,6 +2432,7 @@ public final class JournalActivity extends Activity {
             if (period != Period.DAY) open(Period.DAY, date);
             if (period == Period.DAY) tour(0);
         });
+        drawerAction(panel, drawer, "Help and troubleshooting", this::journalHelp);
         drawerAction(panel, drawer, "Measurements", this::measurementSettings);
         drawerAction(panel, drawer, "Trackers and targets", this::trackerMenu);
         drawerAction(panel, drawer, "Add a custom habit", this::addHabit);
@@ -3201,6 +3202,11 @@ public final class JournalActivity extends Activity {
         String selected = chat.store.activeId();
         JSONArray values = chat.store.registrations();
         label(content, selected.isEmpty() ? "ChatGPT is disconnected" : "Connected · " + chat.displayName(chat.store.registration(selected)), 16, true);
+        if (!selected.isEmpty()) {
+            button(content, "Try a fictional example", () -> questionPreview(overview,
+                new AiSummarySource.Preview(JournalQuestion.example(), true)));
+            label(content, "Test the connection with six sample pairs. Your entries stay on this phone.", 14, false);
+        }
         if (values.length() == 0) {
             button(content, "Connect ChatGPT", () -> connectChat(overview, null));
         } else {
@@ -3247,7 +3253,7 @@ public final class JournalActivity extends Activity {
     private void connectChat(AlertDialog overview, JSONObject registration) {
         promptChatConnection(registration, () -> {
             overview.dismiss();
-            aiSummaries(null, true);
+            aiSummaries(null, false);
         });
     }
 
@@ -3261,7 +3267,7 @@ public final class JournalActivity extends Activity {
         prompt.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { chat.cancel(); prompt.dismiss(); });
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             v.setEnabled(false);
-            prompt.setMessage("Finish signing in through your browser, then return here. Your journal stays on this phone.");
+            prompt.setMessage("Complete sign-in within 5 minutes. Tap Return to Enchiridion in your browser or use Recent apps. If you closed the browser, cancel and start again. No journal data is sent during sign-in.");
             chat.connect(registration, ignored -> {
                 prompt.dismiss();
                 connected.run();
@@ -3282,6 +3288,7 @@ public final class JournalActivity extends Activity {
         }
         label(content, chat.displayName(registration), 17, true).setPadding(0, dp(16), 0, dp(4));
         TextView notice = label(content, "Choose a model from your ChatGPT account. Loading models sends no journal data.", 15, false);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         TextView retryNote = label(content, "Sending again restarts the review from the first part and may use more of your plan.", 14, false);
         retryNote.setVisibility(View.GONE);
         Button load = button(content, "Load ChatGPT models", () -> {});
@@ -3302,8 +3309,10 @@ public final class JournalActivity extends Activity {
             boolean sending = send.getVisibility() == View.VISIBLE;
             notice.setText(JournalChatGpt.explain(code)
                 + (expired ? " Your preview will stay here. You’ll choose when to send." : ""));
-            boolean restarting = picker.getTag() != null && preview.requests.count > 1 && !"plan_restricted".equals(code);
-            retryNote.setVisibility(restarting ? View.VISIBLE : View.GONE);
+            boolean attempted = picker.getTag() != null && !"plan_restricted".equals(code);
+            if (attempted && preview.requests.count == 1)
+                retryNote.setText("No reply was saved. The request may have used your plan. Only send again if you want to retry.");
+            retryNote.setVisibility(attempted ? View.VISIBLE : View.GONE);
             reconnect.setVisibility(expired ? View.VISIBLE : View.GONE);
             boolean retry = !expired && !"plan_restricted".equals(code);
             if (expired) {
@@ -3313,6 +3322,11 @@ public final class JournalActivity extends Activity {
                 send.setOnClickListener(null);
             }
             if (!sending && retry) load.setText("Retry loading models");
+            if (!retry && !expired) {
+                load.setVisibility(View.GONE);
+                send.setVisibility(View.GONE);
+                picker.setVisibility(View.GONE);
+            }
             load.setEnabled(retry);
             send.setEnabled(retry);
             picker.setEnabled(retry);
@@ -3350,10 +3364,10 @@ public final class JournalActivity extends Activity {
                 picker.setEnabled(true); send.setEnabled(true);
                 picker.setVisibility(View.VISIBLE); send.setVisibility(View.VISIBLE);
                 notice.setText((selected != null && last < 0 ? "Your previous model is unavailable. Check the selected model. " : "")
-                    + "Using ChatGPT plan. Credit settings apply. One reply will be saved here.");
+                    + "Your ChatGPT plan applies. This screen can’t check your balance. Review Manage usage before sending. A completed reply is saved here.");
                 send.setOnClickListener(action -> {
                     int index = picker.getSelectedItemPosition();
-                    if (!resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
+                    if (!send.isEnabled() || !resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
                     picker.setTag(choices.slugs.get(index));
                     retryNote.setVisibility(View.GONE);
                     send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
@@ -4015,6 +4029,20 @@ public final class JournalActivity extends Activity {
         });
     }
 
+    private void journalHelp() {
+        LinearLayout body = form();
+        label(body, "Your first entry", 19, true);
+        label(body, "On Daily, tap Meal and save a description. Tap Mood to choose a rating. Write a sentence under Free writing, then return to Today to check it. All three work offline.", 16, false);
+        label(body, "Find a pattern", 19, true);
+        label(body, "Open Insights → Discoveries. Try logging exercise and next-day energy over several days. Choose All for a longer history. Missing days are skipped. A comparison needs at least three pairs in each group.", 16, false);
+        label(body, "Test ChatGPT", 19, true);
+        label(body, "In Menu → AI summaries, enable and connect, then choose Try a fictional example. Preview the exact text and load models. Check the account and plan before sending. Reopen replies under View summary.", 16, false);
+        label(body, "If something goes wrong", 19, true);
+        label(body, "If the browser closes, cancel and reconnect. If a request stops, check your connection and plan before sending again. Keep a failed journal save open and tap its warning to retry.", 16, false);
+        label(body, "For help, tell the beta organiser the phone model, app version and step that failed. Keep journal text, sign-in links, passwords and keys private.", 15, false);
+        discoverySheet("Help and troubleshooting", body, "Close");
+    }
+
     private void tour(int step) {
         dismissTour();
         if (step == 0) {
@@ -4022,18 +4050,18 @@ public final class JournalActivity extends Activity {
                 .hideSoftInputFromWindow(screen.getWindowToken(), 0);
             fields.requestFocus();
         }
-        String[] headings = {"Plan your day", "Log as you go", "Reflect on the day", "Open a review", "Make it yours"};
+        String[] headings = {"Start your journal", "Log a meal and mood", "Write a sentence", "Look for patterns", "Choose your settings"};
         String[] instructions = {
-            "Set an intention and add checkable goals. Unfinished daily goals carry forward.",
-            "Tap a tracker to log it. Your entries appear underneath. Tap an entry to edit it.",
-            "Choose Free writing or Prompts below Quick log. Switch whenever you like. Every question is optional.",
-            "Open Calendar to choose a day or review. A dot marks an entry. Tap the month heading to browse other years.",
-            "Would you like to change the default water measurement or add a habit?"
+            "Your journal works offline. No sign-in is needed. Add an intention or a goal, or skip straight to your first entry.",
+            "Tap Meal, enter what you ate and save. Then tap Mood and choose a rating. Tap a saved log to edit it.",
+            "Use Free writing or answer a prompt. Return to Today to check your entry. If a save fails, keep the page open and retry.",
+            "Reopen a day in Calendar. As you log more days, open Insights → Discoveries for comparisons such as exercise and next-day energy.",
+            "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu. ChatGPT is optional and starts off."
         };
         View anchor = tourAnchors[step] == null ? tourAnchors[0] : tourAnchors[step];
         if (anchor == null) return;
         boolean last = step == headings.length - 1;
-        tourOverlay = new JournalTour(this, screen, anchor, headings[step], instructions[step],
+        tourOverlay = new JournalTour(this, screen, anchor, headings[step], (step + 1) + " of " + headings.length + "  ·  " + instructions[step],
             step > 0 ? () -> tour(step - 1) : null, () -> closeTour(),
             last ? "Set up" : "Next", last ? () -> { closeTour(); tourSetup(); } : () -> tour(step + 1),
             last ? "Keep settings" : "Skip");

@@ -1,5 +1,7 @@
 param(
     [switch] $QA,
+    [switch] $OwnerPilot,
+    [switch] $OnboardingQA,
     [switch] $JournalQA,
     [switch] $RecoveryQA,
     [switch] $UpgradeQA,
@@ -14,6 +16,11 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $api = Join-Path $Sdk 'platforms\android-35\android.jar'
+if ($OnboardingQA) {
+    if ($RecoveryQA) {throw 'Choose one offline package.'}
+    $JournalQA = $true
+}
+if ($OwnerPilot -and ($QA -or $JournalQA -or $RecoveryQA -or $UpgradeQA -or $Tester)) {throw 'Owner pilot must be built separately.'}
 if ($RecoveryQA) { $JournalQA = $true }
 if (($QA -and $JournalQA) -or ($UpgradeQA -and ($QA -or $JournalQA))) { throw 'Choose one QA variant.' }
 if ($Previous -and !$UpgradeQA) { throw 'The previous source tree is for upgrade tests only.' }
@@ -21,6 +28,8 @@ if ($Tester -and ($QA -or $JournalQA -or $UpgradeQA)) { throw 'Tester builds can
 $variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-current' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
 if ($Tester) { $variant = 'tester' }
 if ($RecoveryQA) { $variant = 'recoveryqa' }
+if ($OnboardingQA) { $variant = 'onboardingqa' }
+if ($OwnerPilot) { $variant = 'owner036' }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
 $sourceRoot = if ($Previous) { Join-Path $root 'build\upgrade-012' } else { $root }
@@ -31,6 +40,9 @@ $versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Valu
 $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
 if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
+
+if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
+if ($OwnerPilot) { $package = 'au.equinoxsolstice.enchiridion.owner036' }
 
 function Invoke-Tool($exe, [string[]] $arguments) {
     & $exe @arguments
@@ -43,6 +55,10 @@ New-Item -ItemType Directory -Force -Path $out,"$out\generated","$out\classes","
 $manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
 $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
 $label = if ($JournalQA) { 'Enchiridion (Sandbox)' } elseif ($QA) { 'Enchiridion (QA)' } else { 'Enchiridion (Test)' }
+if ($OwnerPilot) {
+    $label = 'Enchiridion (Owner 0.36)'
+    $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.OwnerPilot" android:targetPackage="' + $package + '"/></manifest>'))
+}
 $manifest = $manifest.Replace('@string/launcher_label', $label)
 if ($JournalQA -or $UpgradeQA) {
     $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
@@ -69,9 +85,10 @@ if ($QA) {
 Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resources.zip")
 $linkOptions = @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
     $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26','--target-sdk-version','35')
-if (!$Tester) { $linkOptions += '--debug-mode' }
+if (!$Tester -and !$OwnerPilot) { $linkOptions += '--debug-mode' }
 Invoke-Tool "$tools\aapt2.exe" ($linkOptions + @('--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip"))
 $sourceDirs = @("$main\java","$out\generated")
+if ($OwnerPilot) { $sourceDirs += Join-Path $root 'qa\owner' }
 if ($QA -or $JournalQA) { $sourceDirs += Join-Path $root 'qa\java' }
 if ($UpgradeQA) { $sourceDirs += Join-Path $root 'qa\upgrade' }
 $sources = @(Get-ChildItem $sourceDirs -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName)
