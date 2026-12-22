@@ -2084,6 +2084,51 @@ public final class LiveChecks extends Instrumentation {
         expect(store.activeId().isEmpty() && !store.connected(registrations.getJSONObject(0).getString("id")),
             "no restored access after update");
     }
+    private void fieldRecovery(Context c) throws Exception {
+        SharedPreferences n=BackupChecks.store(c,"field-notes"),s=BackupChecks.store(c,"field-settings"),a=BackupChecks.store(c,"field-replies");
+        ReportDraft draft=ReportDraft.create("Sample appointment","Fictional report");
+        expect(n.edit().putString(draft.key,draft.json()).putString("day/2024-02-29","{\"body\":\"Sample\"}").commit(),"sample entries");
+        expect(s.edit().putString("waterUnit","L").commit(),"sample unit");
+        expect(a.edit().putString("summaries","[{\"text\":\"Sample\",\"date\":\"2024-02-29\"}]").commit(),"sample summary");
+        JournalBackup expected=JournalBackup.capture(n,s,a);
+        ActivityMonitor opened=addMonitor(BackupActivity.class.getName(),null,false);
+        launch(); tap("Menu"); tap("Backup & recovery");
+        BackupActivity backup=(BackupActivity)waitForMonitorWithTimeout(opened,8000);
+        removeMonitor(opened);
+        awaitBackupView("Create encrypted backup");
+        backupStores(backup,n,s,a);
+        if (phase.equals("field-recovery")) {
+            tap("Check or restore a backup");
+            awaitBackupWork("File selection cancelled. Nothing changed.");
+            tap("Create encrypted backup");
+            awaitBackupWork("Authentication cancelled. Nothing changed.");
+        }
+        tap("Create encrypted backup");
+        awaitBackupWork("Backup password");
+        String pass=UUID.randomUUID().toString();
+        type("Backup password",pass);type("Repeat password",pass);tap("Show recovery key");
+        String[] key={null};
+        ui(()->key[0]=((TextView)lookup(v->v instanceof TextView && ((TextView)v).getText().toString()
+            .matches("[0-9a-f]{4}(-[0-9a-f]{4}){7}"))).getText().toString());
+        type("Last four characters",key[0].substring(key[0].length()-4));tap("I saved the key");tap("Select save location");
+        awaitBackupView("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.",300000);
+        SharedPreferences[] dest={BackupChecks.store(c,"field-p0"),BackupChecks.store(c,"field-p1"),BackupChecks.store(c,"field-p2")};
+        backupStores(backup,dest);
+        tap("Check or restore a backup");awaitBackupView("Verify file",300000);
+        type("Password or recovery key",pass);tap("Verify file");
+        awaitBackupWork("Restore on this phone");
+        java.lang.reflect.Field f=BackupActivity.class.getDeclaredField("source");f.setAccessible(true);
+        android.net.Uri uri=(android.net.Uri)f.get(backup);
+        byte[] sealed=JournalBackup.read(c.getContentResolver().openInputStream(uri));
+        JournalBackup other=JournalBackup.decode(BackupCrypto.open(sealed,key[0].toCharArray(),true));
+        SharedPreferences kn=BackupChecks.store(c,"field-k0"),ks=BackupChecks.store(c,"field-k1"),ka=BackupChecks.store(c,"field-k2");
+        other.restore(kn,ks,ka);
+        expect(expected.review(kn,ks,ka).result()==JournalBackup.Comparison.MATCH,"independent key restore");
+        tap("Restore on this phone");tap("Restore");awaitBackupView("Journal restored",20000);
+        expect(expected.review(dest[0],dest[1],dest[2]).result()==JournalBackup.Comparison.MATCH,"password restore");
+        tap("Open journal");
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
@@ -2095,6 +2140,22 @@ public final class LiveChecks extends Instrumentation {
             data=new JournalData(c);
             if (RECOVERY_QA.equals(c.getPackageName())) {
                 expect(data.settings.edit().putBoolean("tourSeen",true).commit(),"prepare offline test profile");
+                if ("field-verify".equals(phase)) {
+                    String[] names={"notes","settings","replies"};
+                    for(int i=0;i<3;i++){
+                        Map<String,?> source=c.getSharedPreferences("qa-backup-field-"+names[i],0).getAll();
+                        expect(!source.isEmpty(),"nonempty source");
+                        for(String method:new String[]{"p","k"})
+                            expect(source.equals(c.getSharedPreferences("qa-backup-field-"+method+i,0).getAll()),"cold restore match");
+                    }
+                    result.putString("checks","Passed both restores after restart");
+                    finish(Activity.RESULT_OK,result);return;
+                }
+                if ("field-recovery".equals(phase) || "field-save".equals(phase)) {
+                    fieldRecovery(c);
+                    result.putString("checks","Passed real picker, authentication, password and key restores");
+                    finish(Activity.RESULT_OK,result);return;
+                }
                 if (phase!=null && phase.startsWith("transfer-")) {
                     ReplacementChecks.run(c,phase);
                     result.putString("checks","Passed "+phase);

@@ -80,6 +80,34 @@ final class ReplacementChecks {
     static void run(Context c,String phase) throws Exception {
         check(c.getPackageName().equals("au.equinoxsolstice.enchiridion.restore.journalqa")
             && Build.VERSION.SDK_INT>=29,"dedicated Android 10+ sandbox required");
+        if (phase.equals("transfer-fail") || phase.equals("transfer-retry")) {
+            File marker=new File(c.getNoBackupFilesDir(),"qa-transfer.pending");
+            byte[] sample={1,2,3,4};
+            if (phase.equals("transfer-fail")) {
+                ContentResolver resolver=c.getContentResolver();
+                ContentValues values=new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME,"QA-"+UUID.randomUUID()+".enc");
+                values.put(MediaStore.MediaColumns.IS_PENDING,1);
+                Uri uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+                check(uri!=null,"provider fixture");
+                try {
+                    BackupWrite.save(marker,sample,new BackupWrite.Destination(){
+                        public OutputStream open() throws IOException {
+                            return new FilterOutputStream(resolver.openOutputStream(uri,"wt")){
+                                public void write(byte[] b,int off,int len) throws IOException {out.write(b,off,len-1);}
+                            };
+                        }
+                        public byte[] readBack() throws IOException {return JournalBackup.read(resolver.openInputStream(uri));}
+                    });
+                    throw new AssertionError("short file accepted");
+                } catch(IOException expectedFailure) {check(marker.isFile(),"warning retained");}
+                finally {check(resolver.delete(uri,null,null)==1,"remove short file");}
+            } else {
+                check(marker.isFile(),"warning after restart");
+                check(Arrays.equals(sample,throughDownloads(c,sample)) && !marker.exists(),"confirmed retry");
+            }
+            return;
+        }
         File out=new File(c.getCacheDir(),"transfer-out.enc"), in=new File(c.getCacheDir(),"transfer-in.enc");
         SharedPreferences meta=c.getSharedPreferences("qa-transfer-meta",Context.MODE_PRIVATE);
         JournalBackup expected=fixture(c);
