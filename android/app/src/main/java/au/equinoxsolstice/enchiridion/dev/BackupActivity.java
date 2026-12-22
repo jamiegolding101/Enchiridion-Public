@@ -84,10 +84,16 @@ public final class BackupActivity extends Activity {
         char[] chars=new char[edit.length()];edit.getText().getChars(0,chars.length,chars,0);edit.setText("");return chars;
     }
     private TextView warning(){TextView w=text("",15);w.setTextColor(0xff82392e);w.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);return w;}
+    private File writeMarker() {
+        return new File(getNoBackupFilesDir(), "unverified-backup");
+    }
     private void home(String note) {
         sealed=null;source=null;pending=0;busy=false;
         page("Backup & recovery");
         if (!note.isEmpty()) text(note,17).setTypeface(Typeface.DEFAULT_BOLD);
+        if (writeMarker().exists()) {
+            text("A backup write is unconfirmed. The file may be incomplete. Keep your previous copy. Check available space and create a new backup to clear this warning.",16);
+        }
         text("Keep an encrypted copy of your entries, drafts, goals, reviews, tracker settings and saved summaries. Sign-ins, permissions and reminders stay on this phone.",17);
         action("Create encrypted backup",true,()->authenticate(AUTH_CREATE));
         action("Check or restore a backup",false,()->external(new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -132,8 +138,10 @@ public final class BackupActivity extends Activity {
     }
     private void recovery(char[] pass) {
         String key=BackupCrypto.newKey();
+        String filename="Enchiridion-"+LocalDate.now()+"-"+UUID.randomUUID().toString().substring(0,8)+".enc";
         page("Save your recovery key");
         text("This key unlocks this backup without the password. Write it down and keep it separately from the file. Each new backup gets a new key.",16);
+        text("Label your key with the suggested filename "+filename+". If you rename the file, update the label. Keep the key somewhere you can reach without this phone.",15);
         TextView code=text(key,20);code.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);code.setTextIsSelectable(false);
         text("If you lose both the key and password, nobody at Equinox and Solstice can recover your journal.",16);
         EditText confirm=secret("Last four characters");
@@ -151,7 +159,7 @@ public final class BackupActivity extends Activity {
                     byte[] result=BackupCrypto.seal(plain,pass,key);
                     if(!MessageDigest.isEqual(plain,BackupCrypto.open(result,key.toCharArray(),true)))throw new IOException();
                     return ()->{sealed=result;external(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"Enchiridion-"+LocalDate.now()+".enc"),SAVE);};
+                        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,filename),SAVE);};
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null) Arrays.fill(plain,(byte)0);}
             },"No backup created. Check for unreadable records or a journal over the size limit.");
         });
@@ -159,11 +167,15 @@ public final class BackupActivity extends Activity {
     }
     private void saveFile(Uri uri,byte[] bytes){
         work("Saving and checking the file…",()->{
-            try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                if(out==null)throw new IOException();out.write(bytes);
-            }
-            if(!MessageDigest.isEqual(bytes,JournalBackup.read(getContentResolver().openInputStream(uri))))throw new IOException();
-            return ()->home("Backup saved and checked. Keep the file and recovery key separate.");
+            BackupWrite.save(writeMarker(),bytes,new BackupWrite.Destination(){
+                public OutputStream open() throws IOException {
+                    return getContentResolver().openOutputStream(uri,"wt");
+                }
+                public byte[] readBack() throws IOException {
+                    return JournalBackup.read(getContentResolver().openInputStream(uri));
+                }
+            });
+            return ()->home("Backup saved and read back. Before changing phones, check the file with your stored recovery key. Keep the original phone until you compare the restored journal.");
         },"Could not verify the saved file. Keep your previous backups and try another location.");
     }
     private void unlock(){
