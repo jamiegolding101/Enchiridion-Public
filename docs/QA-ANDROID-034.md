@@ -1,6 +1,6 @@
 # Android 0.34 (36) recovery checks
 
-On 23 December 2026, an A069 running Android 17 and a T450H running Android 15 each restored an encrypted test backup from the other phone. Both phones preserved the restored records after app process restarts. These checks used fictional data in an isolated app. The private beta still needs manual tests with the system picker and device authentication.
+On 23 December 2026, an A069 running Android 17 and a T450H running Android 15 each restored an encrypted test backup from the other phone. Both phones preserved the restored records after app process restarts. These checks used fictional data in an isolated app. The [0.35 follow-up](QA-ANDROID-035.md) records real picker, device authentication and interrupted-write tests in the isolated app.
 
 ## What ran
 
@@ -67,7 +67,7 @@ foreach ($device in $phones) {
 }
 ```
 
-## Remaining manual checks
+## Manual procedure for a private beta release
 
 Use fictional data and an empty tester profile for these checks. Keep passwords, recovery keys and journal contents out of test logs.
 

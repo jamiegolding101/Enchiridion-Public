@@ -1,4 +1,4 @@
-# Enchiridion 0.34 | Android development candidate
+# Enchiridion 0.35 | Android development candidate
 
 ## Prepare for an appointment (Android)
 
@@ -8,6 +8,15 @@ Tap **Review report** and edit the temporary copy. **Preview dated evidence** di
 
 
 Use made-up entries while testing. Your journal is stored on this device. Removing the app or clearing its data can lose your writing. Sharing one summary does not back up your journal.
+
+## Protect the journal on this phone
+
+Open **Menu → App lock**. Choose **Use phone screen lock** or **Set journal PIN**. Enter the same 6–12 digits twice for a separate PIN. Android asks for your screen lock before changing privacy settings. Keep the journal PIN safe. Once set, it replaces the phone screen lock for journal unlock. If you forget it and cannot use an enabled biometric, there is no in-app PIN reset.
+
+- With app lock on, choose **Enable biometrics** if Android supports it. **Use biometrics** opens Android’s prompt. You can cancel and use your journal PIN or, when no PIN is set, the phone screen lock.
+- Five consecutive incorrect PIN attempts start a 30-second wait. Further failures extend the wait up to 15 minutes. On slower phones keep the app open while it checks the PIN.
+- Choose **Lock after…** to set 30 seconds, 1 minute, 2 minutes, 5 minutes or 15 minutes. The initial setting is 5 minutes. The journal hides when you switch apps and locks immediately by default. **Use timer when switching apps** lets you return until the current inactivity deadline. **Lock Journal** locks immediately.
+- The lock controls access in the app. It does not encrypt the journal database. Manual backup files use a separate password and recovery key. PIN, biometric and lock preferences stay on the original device. Configure app lock again after changing phones.
 
 ## Check a backup safely (Android)
 
