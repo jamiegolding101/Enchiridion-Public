@@ -39,4 +39,8 @@ Both phones also passed 58 annual history checks in the separate offline pilot Q
 
 ## Live confirmation pending
 
-The A069 lost its USB connection during the live phase. The T450H timed out waiting for the owner to send. Neither run confirmed a new reply. Check for any completed request before repeating the fictional test, then verify the saved result in a new process on each device before updating main.
+The A069 lost its USB connection during the live phase. The T450H timed out without detecting a new reply. On retry the owner reported tapping Send on both phones. USB disconnected again on the A069 and the T450H archive still contained the three earlier replies. This does not establish whether a request reached the provider.
+
+The owner-only runner now records the archive count before a live check and a flag when a validated fictional request starts. Reopen compares the count and checks the latest fictional label without printing any reply. This allows verification after USB loss. The test metadata contains no account, prompt or response text.
+
+Keep the existing owner036 application ID and signing key. Update the installed app in place. The two current offline instrumentation packages have no launcher entries. Both phones have one Enchiridion launcher after removal of the older builds with Android's keep-data option.

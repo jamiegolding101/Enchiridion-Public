@@ -48,6 +48,9 @@ public final class OwnerPilot extends Instrumentation {
             try {
                 if(!"live".equals(phase) || !catalogChecked || !JournalQuestion.example().interpretation().equals(prompt))
                     throw new IllegalStateException();
+                if (!getTargetContext().getSharedPreferences("owner-live-check",Context.MODE_PRIVATE)
+                        .edit().putBoolean("submitted",true).commit()) throw new IllegalStateException();
+                report("fictional request starting");
                 return super.generate(account,model,prompt);
             } catch (ChatGptPlanProtocol.Failure failure) {
                 // Only internal failure codes and allowlisted structural markers.
@@ -115,6 +118,10 @@ public final class OwnerPilot extends Instrumentation {
                     || !java.util.Arrays.asList("live","reopen","config","reauth").contains(phase))throw new AssertionError();
             if(!new JournalData(c).notes.getAll().isEmpty()) throw new AssertionError();
             int prior=replies();
+            // Only test metadata. Survives loss of the adb connection during a live check.
+            SharedPreferences check=c.getSharedPreferences("owner-live-check",Context.MODE_PRIVATE);
+            if ("live".equals(phase) && !check.edit().clear().putInt("before",prior).commit())
+                throw new AssertionError();
             JournalActivity activity=(JournalActivity)startActivitySync(new Intent(c,JournalActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             waitForIdleSync();
             runOnMainSync(()->activity.chatFactory=Probe::new);
@@ -124,6 +131,12 @@ public final class OwnerPilot extends Instrumentation {
                 if(prior==0)throw new AssertionError();
                 tap("View summary");await(FICTION,false,15);
                 report("fictional reply reopened in new process");
+                report("fictional test archive count "+prior);
+                if (check.contains("before")) {
+                    int growth=prior-check.getInt("before",prior);
+                    if (growth==1 && check.getBoolean("submitted",false)) report("verified one new fictional reply since live test");
+                    else report("live test has no verified new reply");
+                }
             } else {
                 if("reauth".equals(phase)){
                     ChatGptAccountStore store=new ChatGptAccountStore(c);
