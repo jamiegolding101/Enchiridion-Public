@@ -2,7 +2,7 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
-**Android 0.37 (46), development build** · [Pilot and upgrade checks](docs/QA-ANDROID-037.md) · [Onboarding and ChatGPT checks](docs/QA-ANDROID-036.md) · [Privacy and recovery checks](docs/QA-ANDROID-035.md) · [Two-phone recovery results](docs/QA-ANDROID-034.md) · [Practitioner reports and backup guide](docs/TESTER-GUIDE.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
+**Android 0.38 (47), development build** · [Multi-year checks](docs/QA-ANDROID-038.md) · [Pilot and upgrade checks](docs/QA-ANDROID-037.md) · [Onboarding and ChatGPT checks](docs/QA-ANDROID-036.md) · [Privacy and recovery checks](docs/QA-ANDROID-035.md) · [Two-phone recovery results](docs/QA-ANDROID-034.md) · [Practitioner reports and backup guide](docs/TESTER-GUIDE.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
 
 Start with the [product vision](docs/PRODUCT-VISION.md) for the priorities behind daily writing, honest whole-journal insights and graphs.
 
@@ -15,6 +15,8 @@ The target for **1 January 2027** is a working Android and iPhone beta for invit
 ## Whole-journal insights
 
 On Android, **Insights** opens an offline overview. It counts daily entries from the first recorded day through the selected day or the end of the selected review period, capped at today. Choose a tracker or switch to **Last 7 days only**. Daily averages give each logged day equal weight. A dash means no log. Longer charts group dates and show the number of days logged in each group.
+
+**Insights → All → Year by year** breaks the selected tracker down by calendar year. The first and last years can be partial. Recorded years are counted separately for each comparison. A higher or lower result describes the direction of the median difference within that year. Group boundaries can change each year. Explore a year for monthly bars, dated exceptions, milestone weeks and selected writing. Question previews start with one tracker’s figures for one year. The preceding recorded year’s figures and individually chosen free-writing dates are separate opt-ins. Milestone names and notes are excluded.
 
 **Insights → Discoveries** uses the selected 7 days, 30 days or All, across enabled trackers. It compares sleep and same-date mood, exercise and next-day energy, and social contact (yes/no) and next-day mood. Both dates must be inside the window. Tap a finding for the graph, group medians, coverage, exceptions where present and matching dates. At least three pairs per group and a minimum difference are required. Exploratory patterns do not establish cause. **Around milestones** compares one week on each side inside the selection, excluding the event date.
 

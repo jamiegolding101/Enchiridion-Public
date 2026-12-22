@@ -77,6 +77,30 @@ final class AiSummarySource {
         return selected(data, end, days, trackers, writing, question, context);
     }
 
+    static Preview yearQuestion(JournalData data, YearHistory.Year year, String summary,
+                                YearHistory.Year earlier, String earlierSummary,
+                                java.util.Set<LocalDate> selected, String text) {
+        StringBuilder evidence = new StringBuilder(summary);
+        LocalDate start = year.span.start;
+        if (earlier != null) {
+            if (!earlier.span.end.isBefore(start)) throw new IllegalArgumentException("Choose an earlier year.");
+            evidence.append("\n").append(earlierSummary);
+            start = earlier.span.start;
+        }
+        for (LocalDate date : new java.util.TreeSet<>(selected)) {
+            if (!year.writing.contains(date)) throw new IllegalArgumentException("Check the selected writing dates.");
+            String body = data.read(JournalData.Period.DAY,date).optString("body","").trim();
+            if (body.isEmpty()) throw new IllegalArgumentException("Writing changed. Reopen Insights to refresh.");
+            evidence.append("\n").append(date).append(" · Free writing · ").append(JSONObject.quote(body));
+            if (evidence.length() > 48000) throw new IllegalArgumentException("Choose fewer writing dates. Nothing was sent.");
+        }
+        String scope = year.span.start.getYear() + (earlier == null ? "" : " and " + earlier.span.start.getYear())
+            + " · " + (selected.isEmpty() ? "Figures only" : selected.size() + " selected free-writing dates")
+            + " · No milestone details";
+        JournalQuestion question = new JournalQuestion(text,scope,evidence.toString(),"");
+        return new Preview("",start,year.span.end,selected.size(),0,question);
+    }
+
     static Preview question(Discovery finding, String text) {
         JournalQuestion question = new JournalQuestion(text, finding.kind.title + " · group statistics only",
             finding.aggregateEvidence(), "");

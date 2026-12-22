@@ -9,6 +9,7 @@ import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
 final class OfflineInsights {
     final LocalDate end;
     final NavigableSet<LocalDate> days = new TreeSet<>();
+    final NavigableSet<LocalDate> writingDays = new TreeSet<>();
     final NavigableSet<LocalDate> events = new TreeSet<>();
     final Map<String, NavigableMap<LocalDate, Double>> series = new LinkedHashMap<>();
 
@@ -20,6 +21,7 @@ final class OfflineInsights {
             JSONObject entry = data.read(Period.DAY, day);
             if (!hasContent(entry)) continue;
             days.add(day);
+            if (!entry.optString("body", "").trim().isEmpty()) writingDays.add(day);
             if (array(entry, "milestones").length() > 0) events.add(day);
             for (String key : keys) {
                 double n = key.equals("Food") ? value(entry, key, "Meal") + value(entry, key, "Snack")

@@ -2569,6 +2569,12 @@ public final class JournalActivity extends Activity {
             previous.setVisibility(window[0] == 0 ? View.GONE : View.VISIBLE);
             int count = overview.days.tailSet(start, true).size();
             button(report, "Discoveries", () -> discoveries(overview, start));
+            if (window[0] == 0) {
+                int index = Math.max(0, metric.getSelectedItemPosition());
+                String selectedKey = keys.isEmpty() ? "" : keys.get(index);
+                String selectedName = keys.isEmpty() ? "Journal" : names[index];
+                button(report, "Year by year", () -> yearHistory(overview, selectedKey, selectedName));
+            }
             LinearLayout header = column();
             header.setBackground(surface(0xffdeede2, 0xffc6ded0, 1, 18));
             header.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -2631,6 +2637,163 @@ public final class JournalActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent) {}
         });
         render.run();
+    }
+
+    private void yearHistory(OfflineInsights overview, String key, String name) {
+        LinearLayout body = form();
+        AlertDialog sheet = discoverySheet("Year by year", body, "Back");
+        label(body, "Comparing logged days…", 15, false);
+        INSIGHT_WORK.execute(() -> {
+            YearHistory history = new YearHistory(key,overview.days,overview.end,overview.series,
+                overview.events,overview.writingDays);
+            runOnUiThread(() -> {
+                if (!dialogs.contains(sheet) || isFinishing() || isDestroyed()) return;
+                body.removeAllViews();
+                label(body,name,21,true).setTextColor(GREEN);
+                label(body,"Logged days only. Zeroes count. Gaps are unknown. Choose a year for months, milestones and writing.",14,false);
+                if (history.years.get(0).span.end.getYear() < overview.end.getYear())
+                    label(body,"Last recorded day · "+overview.days.last().format(EVENT_DATE),14,true);
+                if (history.years.size() > 1) {
+                    for (Discovery.Kind kind : Discovery.Kind.values()) {
+                        String result = history.recurrence(kind);
+                        if (!result.isEmpty()) label(body,result,15,true).setPadding(0,dp(8),0,0);
+                    }
+                    label(body,"Counts refer to recorded years. Each year compares its own higher and lower groups. These patterns cannot show cause.",13,false).setTextColor(MUTED);
+                }
+                int previous = overview.end.getYear()+1;
+                for (int i=0;i<history.years.size();i++) {
+                    YearHistory.Year year = history.years.get(i);
+                    int y = year.span.start.getYear();
+                    if (previous > y+1) label(body,(y+1 == previous-1 ? ""+(y+1) : (y+1)+"–"+(previous-1))+" · No journal entries",14,false);
+                    previous = y;
+                    int index = i;
+                    LinearLayout card = column();
+                    card.setPadding(dp(14),dp(10),dp(14),dp(10));
+                    card.setBackground(surface(0xffe3f0e8,0xffc6ded0,1,17));
+                    LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1,-2);
+                    layout.topMargin = dp(12);
+                    body.addView(card,layout);
+                    label(card,yearFigures(history,year,name),16,true).setTextColor(GREEN);
+                    label(card,year.events.size()+" milestone days · "+year.writing.size()+" days with free writing",14,false);
+                    for (Discovery d : year.comparisons.values()) {
+                        if (d.direction == 0) continue;
+                        label(card,d.headline()+" · "+d.pairs.size()+" pairs"+(d.exception ? " · Exceptions" : ""),14,false);
+                    }
+                    button(card,"Explore "+y,() -> exploreYear(history,index,name,overview));
+                }
+            });
+        });
+    }
+
+    private String yearFigures(YearHistory history, YearHistory.Year year, String name) {
+        String dates = InsightBars.dates(year.span,EVENT_DATE);
+        if (history.key.isEmpty()) return dates+" · No tracker selected";
+        return dates+"\n"+name+" · "+(year.span.logged == 0 ? "No readings" :
+            "Average "+insightValue(history.key,year.span.average))+"\n"+year.coverage();
+    }
+
+    private void exploreYear(YearHistory history, int index, String name, OfflineInsights overview) {
+        YearHistory.Year year = history.years.get(index);
+        String key = history.key;
+        LinearLayout body = form();
+        label(body,yearFigures(history,year,name),17,true).setTextColor(GREEN);
+        for (Discovery d : year.comparisons.values()) {
+            if (d.pairs.isEmpty()) continue;
+            button(body,d.kind.title+" · "+d.pairs.size()+(d.pairs.size()==1 ? " pair" : " pairs"),() -> discoveryEvidence(d));
+            label(body,d.headline(),14,false);
+            if (d.exception) label(body,"Exception or tie\n"+pairText(d,d.lowExample)+"\n"+pairText(d,d.highExample),14,false);
+        }
+        if (year.span.logged > 0) {
+            LinearLayout months = disclosure(body,"Monthly chart","Hide monthly chart");
+            label(months,"Tap a month for dates and coverage. A dash means no logs.",14,false);
+            NavigableMap<LocalDate,Double> values = history.values.subMap(year.span.start,true,year.span.end,true);
+            double max = key.equals("Socialising") ? 1 : Math.max(scale(key),Collections.max(values.values()));
+            months.addView(new InsightBars(this,year.months(values),max,n -> insightValue(key,n),
+                bar -> inspectBar(key,bar,values,EVENT_DATE)));
+        }
+        if (!year.events.isEmpty()) {
+            LinearLayout events = disclosure(body,"Milestone weeks","Hide milestone weeks");
+            label(events,"A full week on either side is needed. Comparisons may cross a year boundary. Milestone text stays private.",14,false);
+            for (LocalDate date : year.events) {
+                if (date.minusDays(7).isBefore(overview.days.first()) || date.plusDays(7).isAfter(overview.end))
+                    label(events,date.format(EVENT_DATE)+" · Incomplete window",14,false);
+                else button(events,"★  "+date.format(EVENT_DATE),() -> discoveryEvent(overview,date));
+            }
+        }
+        Set<LocalDate> selected = new TreeSet<>();
+        if (!year.writing.isEmpty()) {
+            LinearLayout writing = disclosure(body,"Choose free writing","Hide writing dates");
+            label(writing,"Select dates to read here. Only checked dates can be added to a question.",14,false);
+            for (LocalDate date : year.writing) {
+                CheckBox choice = checkbox(writing,date.format(EVENT_DATE),false);
+                choice.setMinHeight(dp(48));
+                choice.setOnCheckedChangeListener((v,on) -> { if(on) selected.add(date); else selected.remove(date); });
+            }
+            button(writing,"Read selected writing",() -> {
+                if (selected.isEmpty()) { message("Choose at least one date."); return; }
+                LinearLayout entries = form();
+                try {
+                    for (LocalDate date : selected) {
+                        label(entries,date.format(EVENT_DATE),16,true);
+                        label(entries,data.read(Period.DAY,date).optString("body",""),15,false);
+                    }
+                    discoverySheet("Selected writing",entries,"Back");
+                } catch (RuntimeException error) { message("Couldn’t read selected dates."); }
+            });
+        }
+        if (!offlinePilot() && (year.span.logged > 0 || !year.writing.isEmpty()))
+            button(body,"Ask about this year",() -> yearQuestion(history,index,name,new TreeSet<>(selected)));
+        discoverySheet("Explore "+year.span.start.getYear(),body,"Back");
+    }
+
+    private void yearQuestion(YearHistory history, int index, String name, Set<LocalDate> selected) {
+        YearHistory.Year year = history.years.get(index);
+        YearHistory.Year prior = index+1 < history.years.size() ? history.years.get(index+1) : null;
+        LinearLayout body = form();
+        String figures = yearFigures(history,year,name);
+        label(body,figures,16,true);
+        label(body,"Only the figures above are included by default. No milestone text, goals or other trackers.",14,false);
+        if (!selected.isEmpty()) label(body,"Available writing · "+selected.toString(),14,false);
+        CheckBox earlier = prior == null || prior.span.logged == 0 ? null :
+            checkbox(body,"Add "+prior.span.start.getYear()+" figures",false);
+        CheckBox writing = selected.isEmpty() ? null : checkbox(body,"Include selected free writing ("+selected.size()+")",false);
+        EditText question = input(body,"Your question",false);
+        question.setSaveEnabled(false);
+        question.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        question.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        Button preview = button(body,"Preview question",() -> {});
+        AlertDialog editor = discoverySheet("Ask about this year",body,"Close");
+        preview.setOnClickListener(v -> {
+            String text = question.getText().toString().trim();
+            if (text.isEmpty()) { question.setError("Enter a question first"); return; }
+            boolean add = earlier != null && earlier.isChecked();
+            Set<LocalDate> dates = writing != null && writing.isChecked() ? selected : Collections.emptySet();
+            if (year.span.logged == 0 && dates.isEmpty()) { message("Select writing to ask about this year."); return; }
+            String other = add ? yearFigures(history,prior,name) : "";
+            JournalData source = data;
+            preview.setEnabled(false);
+            if (earlier != null) earlier.setEnabled(false);
+            if (writing != null) writing.setEnabled(false);
+            question.setEnabled(false);
+            INSIGHT_WORK.execute(() -> {
+                try {
+                    AiSummarySource.Preview result = AiSummarySource.yearQuestion(source,year,figures,add ? prior : null,other,dates,text);
+                    runOnUiThread(() -> questionPreview(editor,result));
+                } catch (RuntimeException failure) {
+                    runOnUiThread(() -> {
+                        if (editor.isShowing() && resumed && !locked) message(failure.getClass()==IllegalArgumentException.class ?
+                            failure.getMessage() : "Couldn’t read these dates. Nothing was sent.");
+                    });
+                } finally {
+                    runOnUiThread(() -> {
+                        if (earlier != null) earlier.setEnabled(true);
+                        if (writing != null) writing.setEnabled(true);
+                        question.setEnabled(true);
+                        preview.setEnabled(true);
+                    });
+                }
+            });
+        });
     }
 
     private void insightGraph(LinearLayout report, String key, OfflineInsights.Span range,
@@ -2801,21 +2964,21 @@ public final class JournalActivity extends Activity {
         label(content, day.minusDays(7).format(EVENT_DATE) + " – " + day.minusDays(1).format(EVENT_DATE)
             + " versus " + day.plusDays(1).format(EVENT_DATE) + " – " + day.plusDays(7).format(EVENT_DATE), 14, false);
         int count = 0;
-        for (String key : new String[]{"Sleep", "Mood", "Energy", "Exercise"}) {
+        for (String key : overview.series.keySet()) {
             NavigableMap<LocalDate, Double> series = overview.series.get(key);
             if (series == null) continue;
             OfflineInsights.Span before = new OfflineInsights.Span(day.minusDays(7), day.minusDays(1), series);
             OfflineInsights.Span after = new OfflineInsights.Span(day.plusDays(1), day.plusDays(7), series);
             if (before.logged + after.logged == 0) continue;
             count++;
-            label(content, key, 16, true).setPadding(0, dp(12), 0, dp(4));
+            label(content, key.equals("Food") ? "Meals & snacks" : trackerName(key), 16, true).setPadding(0, dp(12), 0, dp(4));
             for (OfflineInsights.Span span : new OfflineInsights.Span[]{before, after}) {
                 label(content, (span == before ? "Before" : "After") + " · " + span.logged + "/7 days · "
                     + (span.logged == 0 ? "No logs" : insightValue(key, span.average)), 14, false);
             }
             if (before.logged < 4 || after.logged < 4) label(content, "Too few logged days to compare", 13, true);
         }
-        if (count == 0) label(content, "No sleep, mood, energy or exercise logs in either week.", 15, false);
+        if (count == 0) label(content, "No tracker logs in either week.", 15, false);
         label(content, "Missing days are excluded. Changes may have other explanations. This view stays on your phone.", 14, false);
         discoverySheet("★  " + day.format(EVENT_DATE), content, "Back");
     }
@@ -2914,6 +3077,23 @@ public final class JournalActivity extends Activity {
         content.addView(scope);
         Spinner range = picker(scope, "Question period", new String[]{"Last 7 days", "Last 30 days", "All daily entries"});
         range.setSelection(1);
+        // An all-history selection must survive a separate confirmation. Back and
+        // Cancel both restore the last limited range before a preview can run.
+        int[] limitedRange = {1};
+        range.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onNothingSelected(AdapterView<?> parent) {}
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 2) { limitedRange[0] = position; return; }
+                if (!resumed || locked || !range.isShown()) { range.setSelection(limitedRange[0]); return; }
+                AlertDialog confirm = new AlertDialog.Builder(JournalActivity.this)
+                    .setTitle("Include all daily entries?")
+                    .setMessage("This expands the selected categories to every recorded day through today. You can still review the exact text before sending.")
+                    .setNegativeButton("Keep shorter period", (d,w) -> range.setSelection(limitedRange[0]))
+                    .setPositiveButton("Use all days", null).create();
+                confirm.setOnCancelListener(d -> range.setSelection(limitedRange[0]));
+                showDialog(confirm);
+            }
+        });
         CheckBox trackers = checkbox(scope, "Include trackers", !follow);
         CheckBox writing = checkbox(scope, "Include daily writing", false);
         for (CheckBox choice : new CheckBox[]{trackers,writing,prior}) if (choice != null) choice.setMinHeight(dp(48));
@@ -4062,6 +4242,7 @@ public final class JournalActivity extends Activity {
         label(body, "Your first entry", 19, true);
         label(body, "On Daily, tap Meal and save a description. Tap Mood to choose a rating. Write a sentence under Free writing, then return to Today to check it. All three work offline.", 16, false);
         label(body, "Find a pattern", 19, true);
+        label(body, "In Insights, choose All and a tracker, then Year by year. Explore a year to see monthly averages, exceptions, milestone weeks and writing you select.", 16, false);
         label(body, "Open Insights → Discoveries. Try logging exercise and next-day energy over several days. Choose All for a longer history. Missing days are skipped. A comparison needs at least three pairs in each group.", 16, false);
         if (!offlinePilot()) {
             label(body, "Test ChatGPT", 19, true);

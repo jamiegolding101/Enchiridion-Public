@@ -1161,6 +1161,91 @@ public final class LiveChecks extends Instrumentation {
         tap("Set date");
     }
 
+    private void yearHistory(Context c) throws Exception {
+        SharedPreferences notes=c.getSharedPreferences("qa-year-038",0);
+        SharedPreferences ai=c.getSharedPreferences("ai-summaries",0);
+        ChatGptAccountStore store=new ChatGptAccountStore(c);
+        expect(ai.getAll().isEmpty() && store.activeId().isEmpty(),"inactive sandbox");
+        expect(notes.edit().clear().commit(),"fresh history fixture");
+        TestPlan plan=new TestPlan(); plan.history=true;
+        String id=store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic","synthetic-user","fresh","old",
+            System.currentTimeMillis()+3600000),"Synthetic account",store.revision());
+        try {
+            launch(); ui(()->app.chatFactory=()->plan);
+            JournalData journal=useTestJournal(c,notes);
+            for(int y:new int[]{2019,2021,2023,2024}){
+                for(int n=0;n<7;n++){
+                    LocalDate day=LocalDate.of(y,2,26).plusDays(n);
+                    JSONObject row=new JSONObject();
+                    if(n<6)row.put("Exercise",new JSONArray().put(new JSONObject().put("value",n<3?0:30)));
+                    if(n>0){
+                        int rating=new int[]{3,4,9,6,7,8}[n-1];
+                        row.put("Energy",new JSONArray().put(new JSONObject().put("value",y==2021?11-rating:rating)));
+                    }
+                    if(n==0 || n==2)row.put("body",n==0 && y==2024?"Selected passage":"Other private passage");
+                    if(n==1)row.put("milestones",new JSONArray().put(new JSONObject().put("title","Private event").put("id","event")));
+                    expect(journal.save(Period.DAY,day,row),"history day");
+                }
+            }
+            expect(journal.save(Period.DAY,LocalDate.now(),new JSONObject().put("body","Today only")),"recent writing");
+            Map<String,?> original=new HashMap<>(notes.getAll());
+            tap("Insights");awaitControl("Year by year");
+            ui(()->{
+                Spinner metric=(Spinner)named("Insight tracker");
+                for(int n=0;n<metric.getCount();n++)if("Exercise".equals(metric.getItemAtPosition(n))){metric.setSelection(n);return;}
+                throw new AssertionError("exercise available");
+            });
+            waitForIdleSync();
+            tap("Year by year");awaitControl("Explore 2024");
+            awaitControl("Exercise & next-day energy · 3 higher · 1 lower · 0 no clear difference · 1 insufficient");
+            awaitControl("2022 · No journal entries");
+            tap("Explore 2024");awaitControl("Monthly chart");
+            ui(()->expect(lookup(v->v instanceof TextView && ((TextView)v).getText().toString().contains("6/366 days logged · 360 missing · 3 zeroes"))!=null,"leap year and zeros"));
+            tap("Monthly chart");
+            ui(()->expect(lookup(v->v instanceof InsightBars && ((ViewGroup)v).getChildCount()==12)!=null,"12 months"));
+            tap("Exercise & next-day energy · 6 pairs");awaitControl("An exception");tap("Back");
+            DateTimeFormatter stamp=DateTimeFormatter.ofPattern("d MMM uuuu");
+            tap("Milestone weeks");tap("★  "+LocalDate.of(2024,2,27).format(stamp));
+            awaitControl("Daily averages · milestone day excluded");tap("Back");
+            tap("Choose free writing");tap(LocalDate.of(2024,2,26).format(stamp));
+            tap("Read selected writing");awaitControl("Selected passage");
+            ui(()->expect(named("Other private passage")==null,"only chosen day visible"));
+            tap("Back");
+            if (PILOT_QA.equals(c.getPackageName())) {
+                ui(()->expect(named("Ask about this year")==null && named("Ask about this discovery")==null,"offline history has no AI action"));
+                expect(ai.getAll().isEmpty() && plan.sends==0 && original.equals(notes.getAll()),"offline history stays local");
+                return;
+            }
+            expect(ai.edit().putBoolean("enabled",true).commit(),"synthetic consent");
+            tap("Ask about this year");type("Your question","Which gaps matter?");
+            tap("Preview question");awaitControl("Load ChatGPT models");tap("Preview exact text");
+            ui(()->expect(aiPrompt().contains("2024") && !aiPrompt().contains("2023") && !aiPrompt().contains("Selected passage"),"only one year by default"));
+            tap("Close");tap("Add 2023 figures");tap("Include selected free writing (1)");
+            tap("Preview question");awaitControl("Load ChatGPT models");tap("Preview exact text");
+            ui(()->expect(aiPrompt().contains("2023") && aiPrompt().contains("Selected passage") && !aiPrompt().contains("Other private passage"),"opt-in figures and free writing"));
+            tap("Close");tap("Add 2023 figures");
+            tap("Preview question");awaitControl("Load ChatGPT models");tap("Preview exact text");
+            String[] exact={null};
+            ui(()->{exact[0]=aiPrompt();expect(exact[0].contains("Selected passage") && !exact[0].contains("2023")
+                && !exact[0].contains("Other private passage") && !exact[0].contains("Private event") && !exact[0].contains("Today only"),"declined history excluded");});
+            tap("Load ChatGPT models");awaitControl("Send to ChatGPT");expect(plan.sends==0,"previews never send");
+            tap("Send to ChatGPT");awaitControl("Ask a follow-up");
+            expect(plan.sends==1 && exact[0].equals(plan.prompt),"only final preview sent");
+            tap("Ask a follow-up");type("Your question","What might I check?");
+            tap("Preview question");awaitControl("Load ChatGPT models");tap("Preview exact text");
+            ui(()->expect(aiPrompt().contains(TestPlan.REPLY) && !aiPrompt().contains("Selected passage") && !aiPrompt().contains("Today only"),"no new logs by default"));
+            tap("Close");tap("Include daily writing");
+            ui(()->((Spinner)named("Question period")).setSelection(2));
+            awaitControl("Keep shorter period");tap("Keep shorter period");waitForIdleSync();
+            tap("Preview question");awaitControl("Load ChatGPT models");tap("Preview exact text");
+            ui(()->expect(aiPrompt().contains("Today only") && !aiPrompt().contains("Selected passage") && !aiPrompt().contains("Other private passage"),"declined expansion uses short range"));
+            expect(original.equals(notes.getAll()) && plan.sends==1,"unchanged journal and no follow-up sent");
+        } finally {
+            store.clear(id);
+            ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
+        }
+    }
+
     private void askJournal(Context c) throws Exception {
         SharedPreferences notes=c.getSharedPreferences("qa-questions-031",Context.MODE_PRIVATE);
         SharedPreferences ai=c.getSharedPreferences("ai-summaries",Context.MODE_PRIVATE);
@@ -2128,7 +2213,7 @@ public final class LiveChecks extends Instrumentation {
             if(PILOT_QA.equals(c.getPackageName())){
                 tap("Menu");
                 ui(()->expect(named("AI summaries")==null && named("Ask My Journal")==null,"offline menu omits AI"));
-                tap("Help and troubleshooting");awaitControl("Enchiridion 0.37 · Offline pilot");
+                tap("Help and troubleshooting");awaitControl("Enchiridion 0.38 · Offline pilot");
                 ui(()->expect(named("Test ChatGPT")==null,"no pilot connection instructions"));
                 tap("Close");
             } else {
@@ -2333,7 +2418,7 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
-            if (PILOT_QA.equals(c.getPackageName()) && !java.util.Arrays.asList("first-day","day-reopen","discoveries").contains(phase))
+            if (PILOT_QA.equals(c.getPackageName()) && !java.util.Arrays.asList("first-day","day-reopen","discoveries","year-history").contains(phase))
                 throw new AssertionError("unexpected offline pilot phase");
             if ((START_QA.equals(c.getPackageName()) || PILOT_QA.equals(c.getPackageName()))
                     && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry").contains(phase)) {
@@ -2676,6 +2761,11 @@ public final class LiveChecks extends Instrumentation {
                 result.putString("checks", "Passed "+steps+" unreadable entry checks and UI actions");
                 finish(Activity.RESULT_OK, result);
                 return;
+            }
+            if ("year-history".equals(phase) && (START_QA.equals(c.getPackageName()) || PILOT_QA.equals(c.getPackageName()))) {
+                yearHistory(c);
+                result.putString("checks","Passed "+steps+" year history checks and UI actions");
+                finish(Activity.RESULT_OK,result); return;
             }
             if ("ask-journal".equals(phase)) {
                 if (!sandbox) throw new AssertionError("requires offline sandbox");

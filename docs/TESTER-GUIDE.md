@@ -1,4 +1,4 @@
-# Enchiridion 0.37 | Android development candidate
+# Enchiridion 0.38 | Android development candidate
 
 This guide covers the full owner build. For the uncoached offline trial, use only the [pilot task card](OFFLINE-PILOT.md).
 
@@ -7,6 +7,14 @@ This guide covers the full owner build. For the uncoached offline trial, use onl
 Follow the five tour screens or choose **Skip**. Replay them from **Menu → App tour**. Log a made-up breakfast with **Meal**, select a mood with **Mood** and write a sentence in **What’s on my mind?**. Close and reopen the app. Check that all three entries are still on the same day.
 
 Open **Insights → Discoveries** after logging several days. A single day may have too little information for a comparison. **Menu → Help and troubleshooting** explains where to look and how to recover from connection problems. ChatGPT is optional.
+
+## Explore a longer history
+
+Open **Insights**, select **All** and a tracker, then **Year by year**. A zero counts as a recorded day. Days without readings are left out of the average. Check the dates because the earliest and latest year may be partial. Years without journal entries appear as gaps.
+
+**Explore** a year and tap **Monthly chart**. Choose a month to see dated values. Open a comparison for its two groups, medians and exceptions. An exception can include a tie. Each year uses its own groups. A repeated direction alone cannot explain why something changed. **Milestone weeks** compares seven days on either side without counting the milestone day. It can cross a calendar-year boundary.
+
+**Choose free writing** lets you tick dates and read them locally. In the owner build, **Ask about this year** starts with just the selected tracker’s date range, average and coverage. Check the tracker name for personal details. Adding the preceding recorded year’s figures does not add earlier writing. To include checked passages, also turn on **Include selected free writing**. Read **Preview exact text** before sending. No milestone fields are added. A follow-up starts with the previous question and reply and can therefore repeat information from them. Selecting all daily entries in the general question form requires confirmation.
 
 ## Prepare for an appointment (Android)
 
@@ -77,7 +85,7 @@ For a real appointment, check the summary for mistakes and remove sensitive deta
 
 ## Optional direct ChatGPT test for the owner
 
-External ChatGPT testing is on hold. On Android 0.36, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
+External ChatGPT testing is on hold. On Android 0.38, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
 
 ### Optional custom preview
 
