@@ -6,6 +6,14 @@ Connecting from AI summaries returns to the account controls. Choose the fiction
 
 Keep the pilot owner-only. The [local client flow](https://developers.openai.com/siwc/token-sharing-open-source) and [registered client review requirements](https://developers.openai.com/siwc/request-client-id) do not establish approval for this private beta. No external access has been confirmed.
 
+### Investigating sign-in and usage
+
+The Android pilot opens an external browser. It waits for the loopback callback, checks the state and issued client, then completes exchange and identity validation when Enchiridion is in the foreground and unlocked. The Return link targets the initiating package. It only brings the app forward. An unchanged browser login page does not establish whether the callback reached the phone. Look for **Finishing sign-in**, then the connected account in **AI summaries**. The browser can have a different session from the app.
+
+A saved connection and a successful model list confirm separate steps from generation. Check the account shown in the preview. On that account, inspect [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage) under **App limits → Enchiridion → Manage limits**, if listed. Compare the weekly cap with consumption and any displayed reset time. [OpenAI’s usage guide](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) also describes workspace controls. Leave billing and credit settings unchanged.
+
+An explicit `subscription_sharing_usage_limit_exceeded` stops generation even if it arrives inside a stream. Do not infer a specific reset time or quota pool from that code. A generic HTTP 429 alone cannot establish plan exhaustion. A temporary usage lookup failure is separate. See [provider recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery). For a persistent mismatch, give OpenAI Support the approximate time, time zone and request ID if shown. Keep credentials, callback URLs, prompts and replies private.
+
 ## Earlier results
 
 Updated 15 December 2026. See the [earlier device and simulator results](QA-2026-12-13.md), [iPhone and Android checks](QA-2026-12-14.md) and [Android access tests](QA-2026-12-15.md).

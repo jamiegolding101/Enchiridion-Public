@@ -71,12 +71,14 @@ final class JournalChatGpt {
             }
         });
     }
+    String supportReference() { return running == null ? "" : running.reference(); }
     static String explain(String code) {
         switch (code) {
             case "plan_restricted": return "ChatGPT restricted plan access for this request. Check the selected account or ask the beta organiser about access. You can keep journaling offline.";
+            case "unsupported_request": return "ChatGPT doesn’t support this request. Tell the beta organiser before trying again.";
             case "rate_limited": return "ChatGPT is limiting requests. Wait before trying again. You can keep journaling offline.";
             case "usage_check_failed": return "ChatGPT couldn’t check your allowance. Stay signed in and try later.";
-            case "usage_unavailable": return "ChatGPT reported a usage limit. It may apply just to this app. Check Settings → Usage in ChatGPT and wait before trying again.";
+            case "usage_unavailable": return "ChatGPT reported a usage limit. Check the account above and the limit for Enchiridion in Manage usage. Your general allowance can reset separately.";
             case "expired_attempt": return "Sign-in timed out. Please start again.";
             case "authorization_declined": return "Sign-in was declined. You can keep journaling offline.";
             case "different_account": return "That sign-in belongs to a different account. Choose the matching account or add another.";
@@ -96,7 +98,7 @@ final class JournalChatGpt {
         }
     }
 
-    void connect(JSONObject registration, Consumer<String> success, Consumer<String> failure) {
+    void connect(JSONObject registration, Runnable received, Consumer<String> success, Consumer<String> failure) {
         start((version, client) -> {
             long revision = store.revision();
             String selected = registration == null ? store.pendingClient() : registration.getString("client");
@@ -115,6 +117,7 @@ final class JournalChatGpt {
                 requireCurrent(version);
                 if (!foreground || System.currentTimeMillis() >= attempt.expiresAt) throw new Failure("expired_attempt");
             }
+            deliver(version, received);
             Credentials account = client.exchange(attempt, callback);
             try {
                 if (registration != null && !registration.getString("subject").equals(account.subject))

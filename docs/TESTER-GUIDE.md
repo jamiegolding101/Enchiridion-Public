@@ -86,6 +86,8 @@ Use only an account you control. Check plan limits and credit settings in ChatGP
 3. If the preview contains only test data, tap **Load ChatGPT models**, select a model and choose **Send to ChatGPT** once. This shares the preview with OpenAI and uses your account’s allowance.
 4. Reopen the saved reply and check its dates. Confirm **Share summary** gives you an editable copy. Cancel without sending.
 
+After **Continue with ChatGPT**, use **Return to Enchiridion** or Recent apps and unlock the journal if prompted. The app shows **Finishing sign-in** while verifying the connection. If the browser repeats login, return to Enchiridion and check the connection before trying again. Opening **Manage usage** can require a separate browser sign-in. Check the same account and any weekly Enchiridion limit under **App limits**.
+
 If ChatGPT restricts access, stop the test and tell the organiser whether it happened while loading models or sending. You can keep journaling offline. For a usage limit, choose **Manage usage** to check your allowance without sending another request.
 
 If your connection drops, retry from the preview. If asked to **Sign in again**, check the selected model after returning. Signing in leaves sending up to you. Retrying a long review starts again from the first part and may use more of your allowance.

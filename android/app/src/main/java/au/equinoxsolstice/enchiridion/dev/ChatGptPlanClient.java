@@ -38,6 +38,12 @@ class ChatGptPlanClient {
     private volatile String step = "connection";
     private final JSONObject diagnostics = new JSONObject();
     String step() { return step; }
+    // Transient support reference, never copied to the archive or diagnostics.
+    private String reference = "";
+    String reference() { return reference; }
+    static String safeReference(String value) {
+        return value != null && value.matches("req_[A-Za-z0-9_-]{8,96}") ? value : "";
+    }
     String safeDiagnostics() { synchronized (diagnostics) { return diagnostics.toString(); } }
     private static void note(JSONObject diagnostics, String key, Object value) {
         synchronized (diagnostics) { try { diagnostics.put(key, value); } catch (Exception ignored) {} }
@@ -56,7 +62,24 @@ class ChatGptPlanClient {
     static Failure httpFailure(String address, int status) {
         if (status == 401 || (status == 400 && address.endsWith("/oauth/token"))) return new Failure("sign_in_required");
         if (status == 403 && address.startsWith(RESOURCE + "/")) return new Failure("plan_restricted");
-        return new Failure(status == 429 ? "usage_unavailable" : "provider_error");
+        return new Failure(status == 429 ? "rate_limited" : "provider_error");
+    }
+
+    // Read only a bounded error envelope. Never persist or display provider messages.
+    static Failure httpFailure(String address, int status, Reader reader) {
+        Failure fallback = httpFailure(address, status);
+        if (reader == null || !address.startsWith(RESOURCE + "/") || status == 401 || status == 403) return fallback;
+        try {
+            char[] buffer = new char[1024];
+            StringBuilder body = new StringBuilder();
+            int count;
+            while ((count = reader.read(buffer)) != -1) {
+                if (body.length() + count > 16384) return fallback;
+                body.append(buffer, 0, count);
+            }
+            Failure specific = responseFailure(new JSONObject(body.toString()));
+            return "inference_failed".equals(specific.code) ? fallback : specific;
+        } catch (Exception ignored) { return fallback; }
     }
 
     private HttpsURLConnection open(String address, String token, String body, String contentType) throws Exception {
@@ -82,7 +105,18 @@ class ChatGptPlanClient {
         }
         check();
         int status = connection.getResponseCode();
-        if (status < 200 || status >= 300) throw httpFailure(address, status);
+        if (address.startsWith(RESOURCE + "/")) {
+            note(diagnostics, "http_status", status);
+            reference = safeReference(connection.getHeaderField("x-request-id"));
+        }
+        if (status < 200 || status >= 300) {
+            java.io.InputStream error = connection.getErrorStream();
+            if (error == null || !address.startsWith(RESOURCE + "/") || status == 401 || status == 403)
+                throw httpFailure(address, status);
+            try (Reader reader = new InputStreamReader(error, StandardCharsets.UTF_8)) {
+                throw httpFailure(address, status, reader);
+            }
+        }
         return connection;
         } catch (Exception error) {
             connection.disconnect();
@@ -222,6 +256,9 @@ class ChatGptPlanClient {
         switch (code) {
             case "subscription_sharing_usage_limit_exceeded": return new Failure("usage_unavailable");
             case "subscription_sharing_usage_unavailable": return new Failure("usage_check_failed");
+            case "subscription_sharing_unsupported_capability": return new Failure("unsupported_request");
+            case "subscription_sharing_user_not_eligible":
+            case "subscription_sharing_route_not_supported": return new Failure("plan_restricted");
             case "rate_limit_exceeded": return new Failure("rate_limited");
             case "model_not_found":
             case "model_not_supported": return new Failure("model_unavailable");

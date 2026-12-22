@@ -3205,7 +3205,7 @@ public final class JournalActivity extends Activity {
         if (!selected.isEmpty()) {
             button(content, "Try a fictional example", () -> questionPreview(overview,
                 new AiSummarySource.Preview(JournalQuestion.example(), true)));
-            label(content, "Test the connection with six sample pairs. Your entries stay on this phone.", 14, false);
+            label(content, "Connected. Review six sample pairs and choose Send to ChatGPT to test the connection. Your entries stay on this phone.", 14, false);
         }
         if (values.length() == 0) {
             button(content, "Connect ChatGPT", () -> connectChat(overview, null));
@@ -3268,10 +3268,15 @@ public final class JournalActivity extends Activity {
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             v.setEnabled(false);
             prompt.setMessage("Complete sign-in within 5 minutes. Tap Return to Enchiridion in your browser or use Recent apps. If you closed the browser, cancel and start again. No journal data is sent during sign-in.");
-            chat.connect(registration, ignored -> {
+            prompt.setTitle("Waiting for browser sign-in");
+            chat.connect(registration, () -> {
+                prompt.setTitle("Finishing sign-in");
+                prompt.setMessage("Checking your ChatGPT connection. Nothing has been sent from your journal.");
+            }, ignored -> {
                 prompt.dismiss();
                 connected.run();
             }, error -> {
+                prompt.setTitle("Couldn’t connect ChatGPT");
                 prompt.setMessage(error);
                 v.setEnabled(true);
             });
@@ -3300,6 +3305,9 @@ public final class JournalActivity extends Activity {
         content.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         Button send = button(content, quick ? "Send entire journal" : "Send to ChatGPT", () -> {});
         Button usage = button(content, "Manage usage", this::manageChatGptUsage);
+        label(content, "Usage settings may ask you to sign in separately. Check the same account, then return here. Opening settings never sends the preview.", 14, false);
+        TextView support = label(content, "", 14, false);
+        support.setVisibility(View.GONE);
         Button cancel = button(content, "Cancel request", () -> { chat.cancel(); dialog.dismiss(); });
         android.graphics.drawable.Drawable defaultSend = send.getBackground();
         Consumer<String> showFailure = code -> {
@@ -3314,7 +3322,10 @@ public final class JournalActivity extends Activity {
                 retryNote.setText("No reply was saved. The request may have used your plan. Only send again if you want to retry.");
             retryNote.setVisibility(attempted ? View.VISIBLE : View.GONE);
             reconnect.setVisibility(expired ? View.VISIBLE : View.GONE);
-            boolean retry = !expired && !"plan_restricted".equals(code);
+            String reference = chat.supportReference();
+            support.setText("OpenAI request ID for support · " + reference);
+            support.setVisibility(reference.isEmpty() ? View.GONE : View.VISIBLE);
+            boolean retry = !expired && !"plan_restricted".equals(code) && !"unsupported_request".equals(code);
             if (expired) {
                 load.setVisibility(View.GONE);
                 picker.setVisibility(View.GONE);
@@ -3351,6 +3362,7 @@ public final class JournalActivity extends Activity {
             load.setEnabled(false);
             usage.setEnabled(false);
             cancel.setVisibility(View.VISIBLE);
+            support.setVisibility(View.GONE);
             notice.setText("Loading models…");
             chat.models(id, choices -> {
                 if (!dialog.isShowing()) return;
@@ -3372,6 +3384,7 @@ public final class JournalActivity extends Activity {
                     retryNote.setVisibility(View.GONE);
                     send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
                     usage.setEnabled(false);
+                    support.setVisibility(View.GONE);
                     notice.setText("Waiting for ChatGPT…");
                     chat.generate(choices, index, preview, number -> {
                         if (preview.requests.count > 1) notice.setText("Reviewing journal · Request " + number + " of " + preview.requests.count);

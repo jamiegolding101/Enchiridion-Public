@@ -533,7 +533,7 @@ public final class LiveChecks extends Instrumentation {
                 java.util.function.Consumer<String> launch, java.util.function.BooleanSupplier current) throws Exception {
             if (!"oaiapp_synthetic".equals(selected)) throw new AssertionError("reuse the preview account");
             signIns++;
-            ui(() -> callActivityOnNewIntent(app, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)));
+            ui(() -> callActivityOnNewIntent(app, new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("enchiridion-journal://return")).setPackage(packageName)));
             ChatGptPlanProtocol.Attempt attempt = new ChatGptPlanProtocol.Attempt(host, 12345, selected, System.currentTimeMillis());
             return new Authorization(attempt, attempt.callback(attempt.redirectUri + "?code=fake&state=" + attempt.state,
                 System.currentTimeMillis()));
@@ -555,6 +555,10 @@ public final class LiveChecks extends Instrumentation {
             // After the network failure, expire on the first or second part.
             plan.expireAt = multiple ? 3 : 2;
             launch();
+            if (!multiple && START_QA.equals(c.getPackageName())) {
+                JournalData isolated=useTestJournal(c,c.getSharedPreferences("qa-single-recovery",Context.MODE_PRIVATE));
+                expect(isolated.save(Period.DAY,LocalDate.now(),new JSONObject().put("body","QA reflection kept")),"single review fixture");
+            }
             if (multiple) {
                 LocalDate today = LocalDate.now();
                 SharedPreferences notes = c.getSharedPreferences("qa-recovery-" + today, Context.MODE_PRIVATE);
@@ -2010,7 +2014,7 @@ public final class LiveChecks extends Instrumentation {
             String saved = ai.getString("summaries", "");
             String restricted = JournalChatGpt.explain("plan_restricted");
             expect(restricted.contains("restricted") && !restricted.contains("try again"), "access refusal has its own guidance");
-            expect(ChatGptPlanClient.httpFailure(ChatGptPlanProtocol.RESOURCE + "/responses", 429).code.equals("usage_unavailable")
+            expect(ChatGptPlanClient.httpFailure(ChatGptPlanProtocol.RESOURCE + "/responses", 429).code.equals("rate_limited")
                 && ChatGptPlanClient.httpFailure(ChatGptPlanProtocol.RESOURCE + "/models", 401).code.equals("sign_in_required"),
                 "limits and expired sign-in stay distinct");
             tap("Close"); tap("Close");

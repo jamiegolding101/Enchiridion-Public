@@ -27,18 +27,26 @@ The final owner build on the A069 received a stream error mapped to `usage_unava
 
 After the owner reported a reset, both phones retained sign-in, cancelled the exact fictional preview without saving and loaded models. Each owner-initiated send returned the stream classification `usage_unavailable` on the final build, indicating `subscription_sharing_usage_limit_exceeded`. Neither test reached the saved reply stage. Reopening a new live reply remains unverified on both devices. The 21 Node tests and 15 Java suites passed again. Keep main on 0.35 until both live checks pass.
 
+### Browser return and quota investigation
+
+Both phones completed a fresh browser return using their original registrations. The callback, identity verification, direct plan permissions and model list all succeeded. On the T450H, Chrome was visible again after Android ended the original instrumented process. This explained a return to the browser after testing. It does not establish that every browser login issue has the same cause. The new owner test script relaunches the owner journal after instrumentation. Both phones retained the connection and passed the live model check again in a fresh process. The private beta has no instrumentation.
+
+Both phones passed the updated offline quota and protocol cases (85 actions and checks), simulated account recovery including the browser return intent (72) and journal question checks (83). Both resolved the return link to the owner package and passed the live configuration phase without inference. That phase checks an issued client ID, required scopes, a visible model list, the exact fictional preview and the four supported request fields. It does not measure remaining usage.
+
+Earlier builds classified all HTTP 429 responses as plan limits. The fix distinguishes bare rate limiting, explicit plan exhaustion, usage lookup outages and unsupported requests. The earlier confirmed failures came from structured stream events, so the HTTP fix cannot account for those failures. On supported errors the preview can show a transient request ID for support. No provider message or request ID is copied to the journal or test output.
+
 ## Build checks
 
-All 21 Node tests and 15 Java suites passed. Both phones passed the final offline quota-retry run with 78 checks and actions including the protocol cases. The private beta APK has no test runner and verified with Android v2 and v3 signatures using the local development key.
+All 21 Node tests and 15 Java suites passed. Both phones passed the final offline quota-retry run with 85 checks and actions including the protocol cases. The private beta APK has no test runner and verified with Android v2 and v3 signatures using the local development key.
 
 | APK | SHA-256 |
 | --- | --- |
-| Private beta | `C4C28572886E1DB15D493DCFF33CD6B2F557907C1E52B03D2F2536DED202406E` |
-| Offline QA | `F86B2ED2FB3B3CBA239ECC040733DF0730C45A80618CBA3AC9636D8D3BE9C99A` |
-| Owner pilot | `67B1DE3010381164789C64E12B19A02CA06CCB49113123BE6B2A9BB4E711176E` |
+| Private beta | `CF5ACC376F33B0EC72FC8299DA43D1D364F3D3BFDCBA7B9B0C1031AD98DD04CC` |
+| Offline QA | `E9A1F32BEC0344FDE3A021497A03FE6B510F737D41986A7B36BE42F1E76EBDB6` |
+| Owner pilot | `5B830BB3846769194616890C09A0C7A47B239AA62A9337F87DC86AD427A73D6F` |
 
 ## Repeat safely
 
 Build with `scripts/Build-Android.ps1 -OnboardingQA` and use LiveChecks in the isolated `start.journalqa` package. Start with a fresh sandbox for `first-day`, followed by `day-reopen`, `quota-retry` and `connection-recovery`. Never reset a real journal to run these checks.
 
-Build `-OwnerPilot` separately. Run OwnerPilot phase `live` in `owner036` only with available plan allowance. Check the fictional preview and send once. Require one newly saved, labelled reply. Run phase `reopen` to check the archive in a fresh process. Keep credentials, account identifiers, prompts and response text out of test reports.
+Build `-OwnerPilot` separately. After installing it, use `./scripts/Test-AndroidOwner.ps1 -Serial $serial -Phase config` to verify a saved connection. The optional `reauth` phase requires one registered account and the owner completing browser sign-in. Both modes block generation. Use the same script for the following phases. Run OwnerPilot phase `live` in `owner036` only with available plan allowance. Check the fictional preview and send once. Require one newly saved, labelled reply. Run phase `reopen` to check the archive in a fresh process. Keep credentials, account identifiers, prompts and response text out of test reports.

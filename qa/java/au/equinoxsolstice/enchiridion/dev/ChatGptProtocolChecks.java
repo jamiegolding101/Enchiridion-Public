@@ -123,6 +123,15 @@ final class ChatGptProtocolChecks {
         String limited = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}\n\n";
         String nested = "{\"error\":{\"code\":\"subscription_sharing_usage_unavailable\"}}";
         rejected(() -> ChatGptPlanClient.responseText("application/json", new StringReader(nested), () -> false, new JSONObject()), "usage_check_failed");
+        String endpoint=RESOURCE + "/responses";
+        String quota=nested.replace("usage_unavailable","usage_limit_exceeded");
+        expect(ChatGptPlanClient.httpFailure(endpoint,429,new StringReader(quota)).code.equals("usage_unavailable"),"explicit HTTP quota");
+        expect(ChatGptPlanClient.httpFailure(endpoint,503,new StringReader(nested)).code.equals("usage_check_failed"),"lookup outage");
+        expect(ChatGptPlanClient.httpFailure(endpoint,429,new StringReader("untrusted")).code.equals("rate_limited"),"unknown 429 is not evidence of plan exhaustion");
+        expect(ChatGptPlanClient.httpFailure(endpoint,429,new StringReader(" ".repeat(16385)+quota)).code.equals("rate_limited"),"bounded errors");
+        expect(ChatGptPlanClient.httpFailure(endpoint,403,new StringReader(quota)).code.equals("plan_restricted"),"restriction wins");
+        expect(ChatGptPlanClient.httpFailure(endpoint,400,new StringReader(nested.replace("usage_unavailable","unsupported_capability"))).code.equals("unsupported_request"),"configuration failure");
+        expect(ChatGptPlanClient.safeReference("req_abcdefgh").equals("req_abcdefgh") && ChatGptPlanClient.safeReference("Bearer secret").isEmpty(),"reference format");
         String streamError = "data: {\"type\":\"error\",\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}\n\n";
         rejected(() -> ChatGptPlanClient.responseText("text/plain", new StringReader(partial + streamError), () -> false, new JSONObject()), "usage_unavailable");
         rejected(() -> ChatGptPlanClient.completedText(new StringReader(streamError.replace("subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded")), () -> false), "rate_limited");
