@@ -21,6 +21,8 @@ Both phones also passed discoveries (61), Ask My Journal (83), simulated keyboar
 
 Both phones completed owner sign-in, cancelled a fixed preview without saving and loaded the model list. The owner reported a generic failure on both sends. On a deliberate retry the T450H delivered a structured stream error classified as usage unavailable. The diagnostic build grouped plan limits and request rate limits together. The specific cause remains unknown. The subsequent build separates explicit rate limits, plan limits and temporary usage lookup failures and has regression cases for nested errors. No automatic resend or paid fallback was added.
 
+The final owner build on the A069 received a stream error mapped to `usage_unavailable` after one owner-initiated send. In this build that stream classification specifically means `subscription_sharing_usage_limit_exceeded`. The owner saw available usage in ChatGPT. [OpenAI recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) allows for app-specific limits. No reset time was established. Pause live requests until the limit clears. The T450H received the same final APK without a further send.
+
 ## Build checks
 
 All 21 Node tests and 15 Java suites passed. Both phones passed the final offline quota-retry run with 78 checks and actions including the protocol cases. The private beta APK has no test runner and verified with Android v2 and v3 signatures using the local development key.
