@@ -48,3 +48,11 @@ Use dedicated empty test user/profiles with fictional data, not the only copy of
 Do not uninstall or erase a working journal to create a test profile. If a restore is incomplete, preserve the encrypted file, retry with the same file before editing, and compare original and restored records before retiring the original phone.
 
 0.34 is not acceptance-ready until these recovery cases pass. See [the roadmap](ROADMAP-V1.md) and [0.33 checkpoint](QA-2026-12-22-android-033.md).
+
+## 0.34.1 offline self-test variant
+
+The separate Android package `au.equinoxsolstice.enchiridion.selftest034` uses version 0.34.1 (37), a dedicated test signer, the Enchiridion Self-Test label and no Internet permission or browser callback. The ordinary 0.34 build configuration remains unchanged.
+
+Choose **Menu → Backup & recovery → Run recovery test**. Temporary fictional preferences and an app-cache file exercise all five journal periods, two types of drafts, settings and saved replies. Two isolated targets are restored and compared, one per credential. A changed file must fail and a later edit must survive. Temporary records and files are cleared before success.
+
+Host tests passed with simulated preferences. This does not verify an existing backup, real picker, external provider, Android process restart or second phone. Keep the two-phone checks pending.

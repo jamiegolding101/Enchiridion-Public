@@ -35,6 +35,7 @@ public final class RestoreSafetyChecks {
                 (self, method, args) -> {
                     switch(method.getName()) {
                         case "putBoolean": case "putString": changes.put((String)args[0], args[1]); return self;
+                        case "clear": values.keySet().forEach(k -> changes.put(k,null)); return self;
                         case "remove": changes.put((String)args[0],null); return self;
                         case "commit":
                             changes.forEach((k,v) -> { if(v==null) values.remove(k); else values.put(k,v); });

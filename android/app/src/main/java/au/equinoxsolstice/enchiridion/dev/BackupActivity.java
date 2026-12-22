@@ -110,6 +110,11 @@ public final class BackupActivity extends Activity {
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),PICK));
         text("Checking a file never changes your journal. Restore is intended for a new or empty journal and won’t replace conflicting records.",15);
         text("Manual backups only · 8 MiB file limit. Keep a separate copy off this phone.",15);
+        action("Run recovery test",false,()->work("Testing with fictional records…",()->{
+            RecoveryCheck.run(getApplicationContext());
+            return ()->home("Recovery test passed on this phone. Both unlock methods restored the sample data. A damaged file and a conflicting edit were rejected. Your own backup was not tested.");
+        },"Recovery test incomplete. Check available storage and try again. Your journal was not used."));
+        text("Uses temporary sample data on this phone. Keep the app open until the result appears.",15);
         action("Return to journal",false,this::finish);
     }
     private void external(Intent intent,int code) {
