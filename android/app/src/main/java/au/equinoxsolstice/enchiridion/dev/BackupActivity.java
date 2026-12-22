@@ -213,13 +213,14 @@ public final class BackupActivity extends Activity {
                     plain=BackupCrypto.open(bytes,pass,useKey);
                     JournalBackup copy=JournalBackup.decode(plain);
                     byte[] fingerprint=BackupVerification.fingerprint(bytes);
-                    return ()->{verification.record(fingerprint,useKey);preview(copy);};
+                    JournalBackup.Comparison comparison=copy.compare(journal,settings,summaries);
+                    return ()->{verification.record(fingerprint,useKey);preview(copy,comparison);};
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null)Arrays.fill(plain,(byte)0);}
             },()->unlock(useKey,"Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored."));
         });
         action("Cancel",false,()->home(""));
     }
-    private void preview(JournalBackup copy){
+    private void preview(JournalBackup copy, JournalBackup.Comparison comparison){
         page("Backup verified");text(copy.description(),17);
         if (verification.passwordVerified() && verification.recoveryVerified()) {
             text("Both password and recovery key verified for this file.",16);
@@ -230,8 +231,14 @@ public final class BackupActivity extends Activity {
             text("Recovery key verified. You can also check your stored password.",16);
             action("Verify with password",false,()->unlock(false,""));
         }
-        try {
-            copy.checkTarget(journal,settings,summaries);
+        if (comparison==JournalBackup.Comparison.MATCH) {
+            text("All backed-up entries, dates, drafts, tracker settings and saved summaries match this phone. Nothing was written.",16);
+            text("After restoring, restart the app and check this file again before retiring your old phone.",16);
+        } else if (comparison==JournalBackup.Comparison.BUSY) {
+            text("The journal is busy. Verify the file again when saving finishes.",16);
+            action("Try again",false,()->unlock(false,""));
+        } else if (comparison==JournalBackup.Comparison.MISSING) {
+            text("Some backup data is missing from this phone.",16);
             text("Restore these records and tracker settings on this phone? Existing entries won’t be replaced.",16);
             action("Restore on this phone",true,()->{
                 AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage(copy.description())
@@ -239,7 +246,7 @@ public final class BackupActivity extends Activity {
                 confirm.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 confirm.show();
             });
-        } catch(Exception conflict) {
+        } else {
             text("This journal has different entries, tracker settings or summaries. Restore on a fresh journal instead. Nothing changed.",16);
         }
         action("Done",false,this::finish);

@@ -85,10 +85,28 @@ final class JournalBackup {
     // Only add absent values to an empty or partially restored journal. Check ALL stores before writing.
     // An interruption can be retried with the same file; no existing entries are removed.
     private enum Stage { BEFORE, SETTINGS, SUMMARIES, JOURNAL }
+    enum Comparison { MATCH, MISSING, DIFFERENT, BUSY }
+
+    Comparison compare(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) {
+        if (!JournalData.writing.compareAndSet(false,true)) return Comparison.BUSY;
+        try {
+            checkTarget(journal,prefs,ai,Stage.BEFORE);
+            try {
+                checkTarget(journal,prefs,ai,Stage.JOURNAL);
+                return Comparison.MATCH;
+            } catch (Conflict incomplete) {
+                return Comparison.MISSING;
+            }
+        } catch (Conflict different) {
+            return Comparison.DIFFERENT;
+        } finally {
+            JournalData.writing.set(false);
+        }
+    }
     void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) throws Exception {
         checkTarget(journal,prefs,ai,Stage.BEFORE);
     }
-    private void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai, Stage stage) throws Exception {
+    private void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai, Stage stage) throws Conflict {
         // Pending stores may be partial. Completed stores must now match in both directions.
         Map<String,?> saved=journal.getAll();
         for(Map.Entry<String,?> pair:saved.entrySet())

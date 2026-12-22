@@ -1,0 +1,6 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+set "PATH=%LOCALAPPDATA%\Android\Sdk\platform-tools;%USERPROFILE%\Downloads\platform-tools;%PATH%"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $apk='Enchiridion-0.34.2-Recovery.apk'; if ((Get-FileHash $apk).Hash -ne ((Get-Content ($apk+'.sha256') -TotalCount 1) -split ' ')[0]) {throw 'APK checksum mismatch'}; $adb=(Get-Command adb.exe -CommandType Application | Select-Object -First 1).Source; $phones=@(& $adb devices -l | Where-Object {$_ -match '^\S+\s+device\s' -and $_ -notmatch '^(emulator-|\S+[:.]\S+\s)' } | ForEach-Object {($_ -split '\s+')[0]}); if ($phones.Count -ne 2) {throw 'Connect two unlocked USB phones, approve debugging and retry.'}; foreach ($id in $phones) { $usb=(& $adb -s $id shell getprop sys.usb.state); if ($usb -notmatch 'adb') {throw 'Check USB debugging on both phones'}; & $adb -s $id shell getprop ro.product.model }; if ((Read-Host 'Install on these two phones? Type YES') -ne 'YES') {exit 1}; foreach ($id in $phones) { & $adb -s $id install $apk; if ($LASTEXITCODE) {throw 'Installation failed. No data will be cleared.'}; & $adb -s $id shell am start -W -n au.equinoxsolstice.enchiridion.recovery034/au.equinoxsolstice.enchiridion.dev.JournalActivity; if ($LASTEXITCODE) {throw 'Launch failed'} }; Write-Host 'On each phone open Menu, Backup and recovery, Run recovery test.'"
+pause

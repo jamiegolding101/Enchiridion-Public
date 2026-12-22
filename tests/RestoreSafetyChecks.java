@@ -151,7 +151,30 @@ public final class RestoreSafetyChecks {
         check(!JournalData.writing.get() && notes.commits==0 && prefs.commits==0 && ai.commits==0,"snapshot is read-only");
         System.out.println("PASS: snapshot lock contention and release");
     }
+    static void comparison() throws Exception {
+        Store n=new Store(), s=new Store(), a=new Store();
+        JournalBackup copy=fixture();
+        java.util.function.Supplier<JournalBackup.Comparison> compare=()->copy.compare(n.prefs,s.prefs,a.prefs);
+        check(compare.get()==JournalBackup.Comparison.MISSING,"fresh phone");
+        check(n.commits+s.commits+a.commits==0,"preview wrote data");
+        copy.restore(n.prefs,s.prefs,a.prefs);
+        s.values.put("reminderTime","08:30");
+        check(compare.get()==JournalBackup.Comparison.MATCH,"device-only setting");
+        for (Store store:new Store[]{n,s,a}) {
+            store.values.clear();
+            check(compare.get()==JournalBackup.Comparison.MISSING,"missing store");
+            store.values.putAll(store.disk);
+        }
+        n.values.put(DAY,EDIT);
+        check(compare.get()==JournalBackup.Comparison.DIFFERENT && EDIT.equals(n.values.get(DAY)),"changed entry");
+        JournalData.writing.set(true);
+        try { check(compare.get()==JournalBackup.Comparison.BUSY && JournalData.writing.get(),"busy journal"); }
+        finally { JournalData.writing.set(false); }
+        check(n.commits+s.commits+a.commits==3,"comparison wrote data");
+    }
+
     public static void main(String[] args) throws Exception {
+        comparison();
         snapshotGuard();
         matchingMemory();
         missingAfterCommit();

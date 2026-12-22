@@ -1,0 +1,38 @@
+name: Android recovery APK
+on:
+  workflow_dispatch:
+  push:
+    branches: ['development/android-034-recovery*']
+    paths: ['android/**', 'tests/*.java', 'scripts/build-recovery.sh', '.github/workflows/android-recovery.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK and checked host dependency
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o json.jar
+          echo '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  json.jar' | sha256sum -c -
+      - name: Compile, test and verify offline APK
+        run: JSON_JAR="$PWD/json.jar" bash scripts/build-recovery.sh
+      - run: cp scripts/Test-Two-Phones.cmd docs/RECOVERY-0342.md out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Enchiridion-0.34.2-Recovery
+          path: |
+            out/*.apk
+            out/*.apk.sha256
+            out/Test-Two-Phones.cmd
+            out/RECOVERY-0342.md
+          if-no-files-found: error
+          retention-days: 14
