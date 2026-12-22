@@ -15,7 +15,13 @@ Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy
 
 To check a file, select **Check or restore a backup**, verify the password, then choose **Verify with recovery key** to also check your stored key. You can start with the recovery key instead. The app reports both as verified only for identical file contents. Read the date and counts, then choose **Done**. A failed unlock can be retried. Checking does not change your entries. If a write is unconfirmed, preserve earlier copies and create a new backup in a location with space. Never clear a working journal to test a restore.
 
-Restore testing is for a separate, empty test journal only. This candidate pauses editing while it restores. If you see **Restore incomplete**, keep the file. Some records may already be there. Retry with the same file before adding new entries. **Restore stopped** means the journal differs from the backup. Don’t delete anything to get past that warning. Tell the organiser what happened, without sending your journal, password or key.
+The preview compares entries and reviews, journal drafts, report drafts, tracker settings and saved summaries. It lists categories without showing your writing.
+
+- **Everything matches.** Choose **Done**. After a restore, restart the app and check the same file again.
+- **Data is missing.** On a separate, empty test journal, check the categories and choose **Restore on this phone**. You can still cancel at the confirmation. Editing pauses during the restore.
+- **Data differs.** Restore is blocked to protect existing records. Use a fresh test journal. Never delete existing data to get past this warning.
+
+Keep Enchiridion open during long checks. If you see **Restore incomplete**, keep the file. Some records may already be there. Retry with the same file before adding new entries. Report any problems without sending the journal, password or recovery key.
 
 ## Install or update
 

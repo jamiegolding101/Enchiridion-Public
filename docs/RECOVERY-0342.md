@@ -1,6 +1,6 @@
 # Android 0.34.2 recovery test
 
-This branch extends the 0.34 recovery branch and its 0.33 reports work. Main still describes 0.21. The ordinary app and backup format keep their existing versions.
+This guide covers the standalone 0.34.2 test APK. The ordinary app and backup format keep their existing versions. The [automated two-phone checks](QA-ANDROID-034.md) use a separate instrumented package.
 
 The Android recovery APK workflow runs on matching development branch pushes. It compiles with SDK 35, runs five host suites, and signs an offline test APK with a new temporary key each run. Use the same artifact on both phones. Different builds cannot update each other. Never remove an existing journal to install a test. The test package ends in .recovery034.
 

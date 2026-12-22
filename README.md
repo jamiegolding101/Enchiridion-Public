@@ -2,7 +2,7 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
-**Android 0.34 (36), source candidate** · [Practitioner reports](docs/TESTER-GUIDE.md) · [0.34 recovery checks and two-phone test procedure](docs/QA-ANDROID-034.md) · [0.33 reports checkpoint](docs/QA-2026-12-22-android-033.md) · [Previous device checks](docs/QA-2026-12-21-android-032.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
+**Android 0.34 (36), development build** · [Two-phone recovery results](docs/QA-ANDROID-034.md) · [Practitioner reports and backup guide](docs/TESTER-GUIDE.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
 
 Start with the [product vision](docs/PRODUCT-VISION.md) for the priorities behind daily writing, honest whole-journal insights and graphs.
 
@@ -67,7 +67,9 @@ Version 0.13 adds a direct ChatGPT option in **Menu → AI summaries**. Enable A
 - Socialising is a daily yes/no check-in with an optional description of who you spent time with. Separate contacts or groups with commas so reviews can show repeated contacts. To delete a check-in, tap it under **Logged entries**, tap **Remove** and confirm. This clears the answer and contacts for that day.
 - **Menu → Journal reminders** shows the day for each period and previews the next reminder. Choose one local time for the selected reminders. Android can deliver reminders later than the selected time. Tap a reminder to open the corresponding entry. **Menu → App tour** reopens the guided tour. The final step offers to change the water unit or add a custom habit.
 
-Journal entries stay in the app’s private storage. ChatGPT is optional. Sending a review shares the selected records with OpenAI. Sharing a saved reply exports the edited copy only. Android supports manual encrypted files in **Menu → Backup & recovery**. Checking a file does not restore it. Keep the file and its recovery key separate. There is no automatic cloud recovery. Use an empty test journal for restore testing, never the only copy of real writing. See the [0.31.2 recovery checks](docs/QA-2026-12-21-android-0312.md). Clearing app data or uninstalling removes entries.
+Journal entries stay in the app’s private storage. ChatGPT is optional. Sending a review shares the selected records with OpenAI. Sharing a saved reply exports the edited copy only.
+
+Use **Menu → Backup & recovery** for manual encrypted files. Checking a file shows which kinds of data are missing or differ on this phone, without displaying journal text. A match leaves everything alone. A conflict blocks restore. Keep the file and recovery key separate and retain the original phone until you have checked the restored journal after a restart. There is no automatic cloud recovery. Clearing app data or uninstalling removes entries. See the [two-phone recovery checks and remaining limits](docs/QA-ANDROID-034.md).
 
 ## Build and test
 
