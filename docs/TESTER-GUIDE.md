@@ -1,4 +1,6 @@
-# Enchiridion 0.36 | Android development candidate
+# Enchiridion 0.37 | Android development candidate
+
+This guide covers the full owner build. For the uncoached offline trial, use only the [pilot task card](OFFLINE-PILOT.md).
 
 ## Try the first day offline
 

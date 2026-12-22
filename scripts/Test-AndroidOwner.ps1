@@ -7,8 +7,15 @@ $ErrorActionPreference = 'Stop'
 $adb = Join-Path $Sdk 'platform-tools\adb.exe'
 $package = 'au.equinoxsolstice.enchiridion.owner036'
 $classes = 'au.equinoxsolstice.enchiridion.dev'
-$version = & $adb -s $Serial shell dumpsys package $package | Select-String 'versionName=0\.36$'
-if (!$version) { throw 'Install the 0.36 OwnerPilot build on this phone first.' }
+$version = & $adb -s $Serial shell dumpsys package $package | Select-String 'versionName=0\.37$'
+if (!$version) { throw 'Install the 0.37 OwnerPilot build on this phone first.' }
+
+# A locked screen prevents the owner activity from resuming. Fail before launching
+# instrumentation so a blocked UI cannot be mistaken for a missing archive.
+$policy = (& $adb -s $Serial shell dumpsys window policy) -join ' '
+if ($policy -match 'mKeyguardUnlocked=\s*false|KeyguardServiceDelegate\s+showing=true') {
+    throw 'Unlock the phone before running the owner check.'
+}
 
 # Log only the runner's fixed milestones. Never print a browser URL, token or journal.
 $passed = $false

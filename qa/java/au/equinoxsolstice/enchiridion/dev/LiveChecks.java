@@ -31,9 +31,10 @@ import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
 public final class LiveChecks extends Instrumentation {
     private static final String RECOVERY_QA="au.equinoxsolstice.enchiridion.restore.journalqa";
     private static final String START_QA="au.equinoxsolstice.enchiridion.start.journalqa";
+    private static final String PILOT_QA="au.equinoxsolstice.enchiridion.offlinepilot.journalqa";
     private boolean offlineSandbox() {
         String name=getTargetContext().getPackageName();
-        return name.equals(START_QA) || name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
+        return name.equals(PILOT_QA) || name.equals(START_QA) || name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
     }
     private JournalActivity app;
     private JournalData data;
@@ -1267,6 +1268,12 @@ public final class LiveChecks extends Instrumentation {
             awaitControl("An exception"); awaitControl("4 / 10"); awaitControl("7 / 10");
             renderFixture("evidence","An exception");
             tap("Show matching dates"); awaitControl("Hide matching dates");
+            if(PILOT_QA.equals(c.getPackageName())){
+                ui(()->expect(named("Preview AI interpretation")==null && named("Ask about this discovery")==null
+                    && named("AI summaries")==null,"offline insights and evidence omit AI"));
+                expect(plan.sends==0 && ai.getAll().isEmpty() && original.equals(notes.getAll()),"local results preserve records and consent");
+                return;
+            }
             tap("Preview AI interpretation"); awaitControl("AI is off. Nothing has been sent.");
             ui(()->expect(named("Send to ChatGPT")==null && named("Load ChatGPT models")==null,"disabled AI cannot transmit"));
             tap("Close");
@@ -2118,8 +2125,17 @@ public final class LiveChecks extends Instrumentation {
                 && "QA reflection kept in original journal".contentEquals(edit("What’s on my mind?").getText())
                 && named("Start your journal")==null,"offline journal reopened without repeat tour"));
             tap("Menu");tap("App tour");awaitControl("Start your journal");tap("Skip");
-            openAiSummaries();awaitControl("Enable AI summaries");tap("Close");
+            if(PILOT_QA.equals(c.getPackageName())){
+                tap("Menu");
+                ui(()->expect(named("AI summaries")==null && named("Ask My Journal")==null,"offline menu omits AI"));
+                tap("Help and troubleshooting");awaitControl("Enchiridion 0.37 · Offline pilot");
+                ui(()->expect(named("Test ChatGPT")==null,"no pilot connection instructions"));
+                tap("Close");
+            } else {
+                openAiSummaries();awaitControl("Enable AI summaries");tap("Close");
+            }
             expect(ai.getAll().isEmpty(),"consent remains optional");
+            expect(new ChatGptAccountStore(c).activeId().isEmpty(),"reopen never activates credentials");
             return;
         }
         if ("connection-recovery".equals(phase)) {
@@ -2150,6 +2166,15 @@ public final class LiveChecks extends Instrumentation {
             expect(plan.returned.await(5,TimeUnit.SECONDS),"late reply");
             waitForIdleSync();
             expect(archive.equals(ai.getString("summaries","")) && plan.sends==3,"cancel preserved archive");
+            Map<String,?> before=new HashMap<>(data.notes.getAll());
+            tap("Withdraw AI consent");tap("Cancel");
+            expect(ai.getBoolean("enabled",false) && archive.equals(ai.getString("summaries","")) && store.connected(id),
+                "cancelling withdrawal preserves consent and archive");
+            tap("Withdraw AI consent");tap("Delete summaries and turn off");
+            awaitControl("Enable AI summaries");
+            expect(plan.disconnected.await(5,TimeUnit.SECONDS) && !store.connected(id) && store.activeId().isEmpty(),
+                "withdrawal removed active access");
+            expect(ai.getAll().isEmpty() && before.equals(data.notes.getAll()),"withdrawal removes replies and preserves journal");
         } finally {
             plan.release.countDown();store.clear(id);
             ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
@@ -2308,7 +2333,10 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
-            if (START_QA.equals(c.getPackageName()) && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry").contains(phase)) {
+            if (PILOT_QA.equals(c.getPackageName()) && !java.util.Arrays.asList("first-day","day-reopen","discoveries").contains(phase))
+                throw new AssertionError("unexpected offline pilot phase");
+            if ((START_QA.equals(c.getPackageName()) || PILOT_QA.equals(c.getPackageName()))
+                    && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry").contains(phase)) {
                 onboarding(c);result.putString("checks","Passed "+phase+" with "+steps+" checks and actions");
                 finish(Activity.RESULT_OK,result);return;
             }

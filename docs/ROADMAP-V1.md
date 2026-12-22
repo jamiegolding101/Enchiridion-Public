@@ -20,6 +20,10 @@ Android has offline Daily entries, reviews from weekly to yearly, calendar, sear
 | 0.36 | Improve first-run guidance, accessible layouts, offline failures and support. Verify actual provider sign-in, preview, cancel, quota exhaustion and deliberate retry with fictional entries. Confirm external testing permissions. | A new Android tester installs unassisted, logs meal and mood, writes offline, reopens, finds a pattern and saves/reopens a real reply. No automatic paid fallback. |
 | 0.37 | Run a small invited Android pilot after safety gates. Fix observed friction before adding more controls. | Repeat the first-run journey without coaching; verify an in-place upgrade. Record failures and close all data-loss, access and consent defects. |
 
+### 0.37 follow-up · Invited Android trial remains open
+
+The private development branch uses the owner rehearsal and both phones’ technical checks for the 0.37 merge decision. Keep the independent trial open until a new tester installs without coaching, completes the [fictional tasks](OFFLINE-PILOT.md), and reports any friction. Record the outcome and the retest of any defects in the [0.37 evidence log](QA-ANDROID-037.md). External ChatGPT access remains a separate decision.
+
 ## Next: prove the journal’s long-term value
 
 | Version | Work remaining | Exit check |

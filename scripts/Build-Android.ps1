@@ -1,6 +1,8 @@
 param(
     [switch] $QA,
     [switch] $OwnerPilot,
+    [switch] $OfflinePilot,
+    [switch] $PilotQA,
     [switch] $OnboardingQA,
     [switch] $JournalQA,
     [switch] $RecoveryQA,
@@ -16,6 +18,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $api = Join-Path $Sdk 'platforms\android-35\android.jar'
+if (($OfflinePilot -or $PilotQA) -and ($QA -or $OnboardingQA -or $JournalQA -or $RecoveryQA -or $UpgradeQA -or $Tester -or $OwnerPilot -or ($OfflinePilot -and $PilotQA))) {
+    throw 'Build one pilot variant at a time.'
+}
+if ($PilotQA) { $JournalQA = $true }
 if ($OnboardingQA) {
     if ($RecoveryQA) {throw 'Choose one offline package.'}
     $JournalQA = $true
@@ -29,6 +35,9 @@ $variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-curren
 if ($Tester) { $variant = 'tester' }
 if ($RecoveryQA) { $variant = 'recoveryqa' }
 if ($OnboardingQA) { $variant = 'onboardingqa' }
+if ($OfflinePilot) { $variant = 'offlinepilot' }
+if ($PilotQA) { $variant = 'pilotqa' }
+# Keep the existing owner app identity so the upgrade retains its local state.
 if ($OwnerPilot) { $variant = 'owner036' }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
@@ -42,6 +51,8 @@ if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
 
 if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
+if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
+if ($PilotQA) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot.journalqa' }
 if ($OwnerPilot) { $package = 'au.equinoxsolstice.enchiridion.owner036' }
 
 function Invoke-Tool($exe, [string[]] $arguments) {
@@ -56,8 +67,14 @@ $manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
 $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
 $label = if ($JournalQA) { 'Enchiridion (Sandbox)' } elseif ($QA) { 'Enchiridion (QA)' } else { 'Enchiridion (Test)' }
 if ($OwnerPilot) {
-    $label = 'Enchiridion (Owner 0.36)'
+    $label = "Enchiridion (Owner $versionName)"
     $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.OwnerPilot" android:targetPackage="' + $package + '"/></manifest>'))
+}
+if ($OfflinePilot) {
+    $label = "Enchiridion (Offline $versionName)"
+    $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
+    $manifest = [regex]::Replace($manifest, '(?s)<intent-filter>\s*<action android:name="android.intent.action.VIEW".*?</intent-filter>', '')
+    if ($manifest -match 'android.permission.INTERNET|BROWSABLE|instrumentation') { throw 'Unexpected offline pilot capability.' }
 }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
 if ($JournalQA -or $UpgradeQA) {
@@ -85,7 +102,7 @@ if ($QA) {
 Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resources.zip")
 $linkOptions = @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
     $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26','--target-sdk-version','35')
-if (!$Tester -and !$OwnerPilot) { $linkOptions += '--debug-mode' }
+if (!$Tester -and !$OwnerPilot -and !$OfflinePilot) { $linkOptions += '--debug-mode' }
 Invoke-Tool "$tools\aapt2.exe" ($linkOptions + @('--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip"))
 $sourceDirs = @("$main\java","$out\generated")
 if ($OwnerPilot) { $sourceDirs += Join-Path $root 'qa\owner' }
@@ -108,6 +125,10 @@ Invoke-Tool "$tools\zipalign.exe" @('-f','4',"$out\combined.apk","$out\aligned.a
 Invoke-Tool "$Jdk\bin\java.exe" @('-jar',"$tools\lib\apksigner.jar",'sign','--ks',$KeyStore,
     '--ks-key-alias','androiddebugkey','--ks-pass','pass:android','--key-pass','pass:android','--out',$apk,"$out\aligned.apk")
 Invoke-Tool "$Jdk\bin\java.exe" @('-jar',"$tools\lib\apksigner.jar",'verify','--verbose',$apk)
+if ($OfflinePilot) {
+    $tree = & "$tools\aapt2.exe" dump xmltree --file AndroidManifest.xml $apk
+    if ($LASTEXITCODE -or ($tree -match 'INTERNET|instrumentation|BROWSABLE|android:debuggable') -or !($tree -match 'android.intent.category.LAUNCHER')) { throw 'Unsafe offline APK.' }
+}
 if ($Tester) {
     $badging = & "$tools\aapt2.exe" dump badging $apk
     if ($LASTEXITCODE -or ($badging -match 'application-debuggable') -or !($badging -match "name='au.equinoxsolstice.enchiridion.privatebeta'")) {

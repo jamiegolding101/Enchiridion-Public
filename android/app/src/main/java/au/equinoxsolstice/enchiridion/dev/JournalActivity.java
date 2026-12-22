@@ -819,7 +819,6 @@ public final class JournalActivity extends Activity {
         menu.setOnClickListener(view -> menu());
         header.addView(menu);
         tourAnchors[4] = menu;
-        tourAnchors[3] = menu;
         boolean daily = period == Period.DAY;
         boolean otherYear = daily && date.getYear() != LocalDate.now().getYear();
         String heading = period.title(date) + (otherYear ? " " + date.getYear() : "");
@@ -855,6 +854,7 @@ public final class JournalActivity extends Activity {
         status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button insights = actionButton("✦  Insights");
         insights.setContentDescription("Insights");
+        tourAnchors[3] = insights;
         accent(insights);
         insights.setOnClickListener(v -> { if (!dirty || save()) offlineInsights(); });
         statusRow.addView(insights);
@@ -2420,8 +2420,10 @@ public final class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Milestones", this::milestones);
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
-        drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
-        drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
+        if (!offlinePilot()) {
+            drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
+            drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
+        }
         for (Period target : Period.values()) {
             Button item = button(panel, target.label, () -> { drawer.dismiss(); open(target, date); });
             item.setSelected(target == period);
@@ -2453,6 +2455,12 @@ public final class JournalActivity extends Activity {
 
     private void drawerAction(LinearLayout panel, Dialog drawer, String label, Runnable action) {
         button(panel, label, () -> { drawer.dismiss(); action.run(); });
+    }
+
+    private boolean offlinePilot() {
+        String pkg = getPackageName();
+        return pkg.equals("au.equinoxsolstice.enchiridion.offlinepilot")
+            || pkg.equals("au.equinoxsolstice.enchiridion.offlinepilot.journalqa");
     }
 
     private SharedPreferences aiSettings() { return getSharedPreferences("ai-summaries", MODE_PRIVATE); }
@@ -2505,6 +2513,7 @@ public final class JournalActivity extends Activity {
         local.setTextColor(GREEN);
         local.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button ai = button(footer, "AI summaries", () -> { dialog.dismiss(); aiSummaries(null, true); });
+        if (offlinePilot()) ai.setVisibility(View.GONE);
         ai.setTextSize(14);
         ai.setPadding(dp(4), dp(5), dp(4), dp(5));
         dialog.setContentView(sheet);
@@ -2866,8 +2875,8 @@ public final class JournalActivity extends Activity {
                 + format(check.kind.inputGap) + (check.kind == Discovery.Kind.SLEEP ? " hours. " : " minutes. "))
             + "The daily rating is the average of that day’s logs. Its group median (middle value) must differ by at least "
             + format(check.kind.ratingGap) + " points. These are rough guides, not a statistical test.", 14, false);
-        if (check.direction != 0) button(content, "Preview AI interpretation", () -> discoveryPreview(detail, check));
-        if (check.direction != 0) button(content, "Ask about this discovery", () -> askJournal(check, null));
+        if (!offlinePilot() && check.direction != 0) button(content, "Preview AI interpretation", () -> discoveryPreview(detail, check));
+        if (!offlinePilot() && check.direction != 0) button(content, "Ask about this discovery", () -> askJournal(check, null));
     }
 
     private void discoveryRows(LinearLayout rows, Discovery check, int end) {
@@ -2881,6 +2890,7 @@ public final class JournalActivity extends Activity {
     }
 
     private void askJournal(Discovery finding, JSONObject previous) {
+        if (offlinePilot()) return;
         if (locked || (dirty && !save())) return;
         LinearLayout content = form();
         boolean follow = previous != null;
@@ -3129,6 +3139,7 @@ public final class JournalActivity extends Activity {
     }
 
     private void aiSummaries(JSONObject newest, boolean quick) {
+        if (offlinePilot()) return;
         LinearLayout content = form();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -4044,14 +4055,20 @@ public final class JournalActivity extends Activity {
 
     private void journalHelp() {
         LinearLayout body = form();
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            label(body, "Enchiridion " + version + (offlinePilot() ? " · Offline pilot" : ""), 15, false);
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         label(body, "Your first entry", 19, true);
         label(body, "On Daily, tap Meal and save a description. Tap Mood to choose a rating. Write a sentence under Free writing, then return to Today to check it. All three work offline.", 16, false);
         label(body, "Find a pattern", 19, true);
         label(body, "Open Insights → Discoveries. Try logging exercise and next-day energy over several days. Choose All for a longer history. Missing days are skipped. A comparison needs at least three pairs in each group.", 16, false);
-        label(body, "Test ChatGPT", 19, true);
-        label(body, "In Menu → AI summaries, enable and connect, then choose Try a fictional example. Preview the exact text and load models. Check the account and plan before sending. Reopen replies under View summary.", 16, false);
+        if (!offlinePilot()) {
+            label(body, "Test ChatGPT", 19, true);
+            label(body, "In Menu → AI summaries, enable and connect, then choose Try a fictional example. Preview the exact text and load models. Check the account and plan before sending. Reopen replies under View summary.", 16, false);
+        }
         label(body, "If something goes wrong", 19, true);
-        label(body, "If the browser closes, cancel and reconnect. If a request stops, check your connection and plan before sending again. Keep a failed journal save open and tap its warning to retry.", 16, false);
+        label(body, offlinePilot() ? "Use fictional entries. If a save fails, keep the page open and tap the warning to retry." : "If the browser closes, cancel and reconnect. If a request stops, check your connection and plan before sending again. Keep a failed journal save open and tap its warning to retry.", 16, false);
         label(body, "For help, tell the beta organiser the phone model, app version and step that failed. Keep journal text, sign-in links, passwords and keys private.", 15, false);
         discoverySheet("Help and troubleshooting", body, "Close");
     }
@@ -4065,11 +4082,11 @@ public final class JournalActivity extends Activity {
         }
         String[] headings = {"Start your journal", "Log a meal and mood", "Write a sentence", "Look for patterns", "Choose your settings"};
         String[] instructions = {
-            "Your journal works offline. No sign-in is needed. Add an intention or a goal, or skip straight to your first entry.",
+            offlinePilot() ? "Use made-up entries for this trial. Your journal works offline. No sign-in is needed." : "Your journal works offline. No sign-in is needed. Add an intention or a goal, or skip straight to your first entry.",
             "Tap Meal, enter what you ate and save. Then tap Mood and choose a rating. Tap a saved log to edit it.",
             "Use Free writing or answer a prompt. Return to Today to check your entry. If a save fails, keep the page open and retry.",
-            "Reopen a day in Calendar. As you log more days, open Insights → Discoveries for comparisons such as exercise and next-day energy.",
-            "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu. ChatGPT is optional and starts off."
+            "Open Insights → Discoveries to compare days. Try logging exercise and next-day energy. One day alone won’t show a pattern.",
+            offlinePilot() ? "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu." : "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu. ChatGPT is optional and starts off."
         };
         View anchor = tourAnchors[step] == null ? tourAnchors[0] : tourAnchors[step];
         if (anchor == null) return;
