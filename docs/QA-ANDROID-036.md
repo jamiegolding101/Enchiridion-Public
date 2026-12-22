@@ -2,7 +2,7 @@
 
 ## Release decision
 
-Keep this candidate on the development branch. A real saved reply and a successful reopen in a new process are still required on each phone. No external tester has installed this candidate unaided. Direct ChatGPT testing remains owner-only pending [confirmation of eligibility](CHATGPT-INTEGRATION.md).
+The Android 0.36 owner checks passed on both phones on 23 December 2026. The change is ready for the private main branch. No external tester has installed this candidate unaided. Direct ChatGPT testing remains owner-only pending [confirmation of eligibility](CHATGPT-INTEGRATION.md).
 
 ## Physical devices
 
@@ -19,13 +19,26 @@ Both phones also passed discoveries (61), Ask My Journal (83), simulated keyboar
 
 ## Live results
 
+### Successful owner run on 23 December 2026
+
+The installed owner APK on each phone matched the SHA-256 below. Both devices retained sign-in, verified the exact fictional preview, cancelled without saving, loaded the live model list and checked the plan permissions and request format. The owner pressed Send once per phone. The runner rejects any prompt other than the fixed fictional example.
+
+| Device | Live request | Archive after a fresh process |
+| --- | --- | --- |
+| A069 | One new nonempty fictional reply saved | Passed, labelled reply reopened |
+| T450H | One new nonempty fictional reply saved | Passed, labelled reply reopened |
+
+Both runs verified that the archived record omitted the outgoing prompt. All 21 Node tests and 15 Java suites passed again. This establishes that generation worked at the time of the retry. The precise source and reset time of the earlier limit remain unknown.
+
+### Earlier attempts
+
 Both phones completed owner sign-in, cancelled a fixed preview without saving and loaded the model list. The owner reported a generic failure on both sends. On a deliberate retry the T450H delivered a structured stream error classified as usage unavailable. The diagnostic build grouped plan limits and request rate limits together. The specific cause remains unknown. The subsequent build separates explicit rate limits, plan limits and temporary usage lookup failures and has regression cases for nested errors. No automatic resend or paid fallback was added.
 
-The final owner build on the A069 received a stream error mapped to `usage_unavailable` after one owner-initiated send. In this build that stream classification specifically means `subscription_sharing_usage_limit_exceeded`. The owner saw available usage in ChatGPT. [OpenAI recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) allows for app-specific limits. No reset time was established. Pause live requests until the limit clears. The T450H received the same final APK without a further send.
+An earlier owner build on the A069 received a stream error mapped to `usage_unavailable` after one owner-initiated send. In this build that stream classification specifically means `subscription_sharing_usage_limit_exceeded`. The owner saw available usage in ChatGPT. [OpenAI recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) allows for app-specific limits. No reset time was established. Live requests were paused. The T450H received the same APK.
 
 ### Two-phone retry on 23 December 2026
 
-After the owner reported a reset, both phones retained sign-in, cancelled the exact fictional preview without saving and loaded models. Each owner-initiated send returned the stream classification `usage_unavailable` on the final build, indicating `subscription_sharing_usage_limit_exceeded`. Neither test reached the saved reply stage. Reopening a new live reply remains unverified on both devices. The 21 Node tests and 15 Java suites passed again. Keep main on 0.35 until both live checks pass.
+After the owner reported a reset, both phones retained sign-in, cancelled the exact fictional preview without saving and loaded models. Each owner-initiated send returned the stream classification `usage_unavailable` on that build, indicating `subscription_sharing_usage_limit_exceeded`. Neither test reached the saved reply stage. Main remained at 0.35 during the investigation.
 
 ### Browser return and quota investigation
 
