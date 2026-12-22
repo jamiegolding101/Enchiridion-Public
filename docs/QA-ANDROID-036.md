@@ -23,6 +23,10 @@ Both phones completed owner sign-in, cancelled a fixed preview without saving an
 
 The final owner build on the A069 received a stream error mapped to `usage_unavailable` after one owner-initiated send. In this build that stream classification specifically means `subscription_sharing_usage_limit_exceeded`. The owner saw available usage in ChatGPT. [OpenAI recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) allows for app-specific limits. No reset time was established. Pause live requests until the limit clears. The T450H received the same final APK without a further send.
 
+### Two-phone retry on 23 December 2026
+
+After the owner reported a reset, both phones retained sign-in, cancelled the exact fictional preview without saving and loaded models. Each owner-initiated send returned the stream classification `usage_unavailable` on the final build, indicating `subscription_sharing_usage_limit_exceeded`. Neither test reached the saved reply stage. Reopening a new live reply remains unverified on both devices. The 21 Node tests and 15 Java suites passed again. Keep main on 0.35 until both live checks pass.
+
 ## Build checks
 
 All 21 Node tests and 15 Java suites passed. Both phones passed the final offline quota-retry run with 78 checks and actions including the protocol cases. The private beta APK has no test runner and verified with Android v2 and v3 signatures using the local development key.
