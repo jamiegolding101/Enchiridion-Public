@@ -1,0 +1,129 @@
+package au.equinoxsolstice.enchiridion.dev;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
+import java.io.*;
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.UUID;
+import org.json.JSONObject;
+import static au.equinoxsolstice.enchiridion.dev.JournalData.Period;
+
+/** Offline instrumentation only. Every record and both credentials are public test fixtures. */
+final class ReplacementChecks {
+    private static final String PASSWORD="Fictional transfer check";
+    private static final String KEY="1234-5678-90ab-cdef-1234-5678-90ab-cdef";
+    private static final LocalDate DATE=LocalDate.of(2024,2,29);
+    private static final String DAY=Period.DAY.key(DATE);
+
+    private static void check(boolean ok,String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static SharedPreferences[] stores(Context c,String name,boolean reset) {
+        SharedPreferences[] result=new SharedPreferences[3];
+        for (int i=0;i<3;i++) {
+            result[i]=c.getSharedPreferences("qa-transfer-"+name+i,Context.MODE_PRIVATE);
+            if (reset) check(result[i].edit().clear().commit(),"prepare synthetic store");
+        }
+        return result;
+    }
+
+    private static JournalBackup fixture(Context c) throws Exception {
+        SharedPreferences[] source=stores(c,"source",true);
+        SharedPreferences.Editor notes=source[0].edit();
+        for (Period period:Period.values())
+            notes.putString(period.key(DATE),new JSONObject().put("body","Sample 🌿 "+period.name()).toString());
+        ReportDraft report=new ReportDraft("report/12345678-1234-4123-8123-123456789012",
+            "Fictional report","Sample text","2024-02-29T10:00:00Z");
+        check(notes.putString("draft/"+DAY,"{\"body\":\"Unfinished\"}").putString(report.key,report.json()).commit(),"seed notes");
+        check(source[1].edit().putString("habits","{\"qa\":\"Walk\"}").putString("unit/qa","km")
+            .putString("waterUnit","L").putBoolean("enabled/qa",true).putString("reminderTime","08:30").commit(),"seed settings");
+        check(source[2].edit().putString("summaries","[{\"text\":\"Sample\",\"date\":\"2024-02-29\"}]")
+            .putBoolean("enabled",true).commit(),"seed summaries");
+        return JournalBackup.capture(source[0],source[1],source[2]);
+    }
+
+    // Use a real scoped Downloads row. Do not publish it or touch existing files.
+    private static byte[] throughDownloads(Context c,byte[] bytes) throws Exception {
+        ContentResolver resolver=c.getContentResolver();
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME,"Enchiridion-QA-"+UUID.randomUUID()+".enc");
+        values.put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream");
+        values.put(MediaStore.MediaColumns.IS_PENDING,1);
+        Uri uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+        check(uri!=null,"create private provider fixture");
+        try {
+            File marker=new File(c.getNoBackupFilesDir(),"qa-transfer.pending");
+            BackupWrite.save(marker,bytes,new BackupWrite.Destination() {
+                public OutputStream open() throws IOException { return resolver.openOutputStream(uri,"wt"); }
+                public byte[] readBack() throws IOException { return JournalBackup.read(resolver.openInputStream(uri)); }
+            });
+            check(!marker.exists(),"completed readback cleared marker");
+            return JournalBackup.read(resolver.openInputStream(uri));
+        } finally {
+            check(resolver.delete(uri,null,null)==1,"remove pending test row");
+        }
+    }
+
+    private static void verify(JournalBackup expected,SharedPreferences[] target) {
+        check(expected.review(target[0],target[1],target[2]).result()==JournalBackup.Comparison.MATCH,"full portable data match");
+        check(target[0].getAll().size()==7 && target[1].getAll().size()==4 && target[2].getAll().size()==1,
+            "all periods, both drafts, settings and replies without reminders or consent");
+    }
+
+    static void run(Context c,String phase) throws Exception {
+        check(c.getPackageName().equals("au.equinoxsolstice.enchiridion.restore.journalqa")
+            && Build.VERSION.SDK_INT>=29,"dedicated Android 10+ sandbox required");
+        File out=new File(c.getCacheDir(),"transfer-out.enc"), in=new File(c.getCacheDir(),"transfer-in.enc");
+        SharedPreferences meta=c.getSharedPreferences("qa-transfer-meta",Context.MODE_PRIVATE);
+        JournalBackup expected=fixture(c);
+        int pid=android.os.Process.myPid();
+        if (phase.equals("transfer-export")) {
+            byte[] sealed=BackupCrypto.sealChecked(expected.bytes(),PASSWORD.toCharArray(),KEY);
+            byte[] saved=throughDownloads(c,sealed);
+            check(Arrays.equals(sealed,saved),"provider altered export");
+            try (OutputStream stream=new FileOutputStream(out)) { stream.write(saved); }
+            check(meta.edit().clear().commit(),"reset test state");
+            return;
+        }
+        boolean password=phase.equals("transfer-password"), key=phase.equals("transfer-key");
+        if (!password) {
+            check(meta.getInt("pid",pid)!=pid,"fresh process required");
+            verify(expected,stores(c,"password",false));
+        }
+        if (password || key) {
+            byte[] sealed=JournalBackup.read(new FileInputStream(in));
+            if (password) sealed=throughDownloads(c,sealed);
+            else check(Arrays.equals(BackupVerification.fingerprint(sealed),
+                android.util.Base64.decode(meta.getString("file",""),android.util.Base64.NO_WRAP)),"same file required");
+            JournalBackup copy=JournalBackup.decode(BackupCrypto.open(sealed,(key?KEY:PASSWORD).toCharArray(),key));
+            SharedPreferences[] target=stores(c,key?"key":"password",true);
+            check(copy.review(target[0],target[1],target[2]).result()==JournalBackup.Comparison.MISSING,"empty replacement");
+            copy.restore(target[0],target[1],target[2]);
+            verify(expected,target);
+            check(meta.edit().putInt("pid",pid).putBoolean("both",key).putString("file",
+                android.util.Base64.encodeToString(BackupVerification.fingerprint(sealed),android.util.Base64.NO_WRAP)).commit(),"record process");
+            return;
+        }
+        check(phase.equals("transfer-verify") && meta.getBoolean("both",false),"verify both after restart");
+        SharedPreferences[] target=stores(c,"key",false);
+        verify(expected,target);
+        check(target[0].edit().putString(DAY,"{}").commit(),"later edit");
+        check(expected.review(target[0],target[1],target[2]).result()==JournalBackup.Comparison.DIFFERENT,"detect edit");
+        try {
+            expected.restore(target[0],target[1],target[2]);
+            throw new AssertionError("accepted conflicting journal");
+        } catch (JournalBackup.Conflict conflict) {
+            check("{}".equals(target[0].getString(DAY,null)),"preserve later edit");
+        }
+        check(in.delete() && out.delete(),"remove test files");
+        for (String name:new String[]{"password","key","source"}) stores(c,name,true);
+        check(meta.edit().clear().commit(),"clear test state");
+    }
+}

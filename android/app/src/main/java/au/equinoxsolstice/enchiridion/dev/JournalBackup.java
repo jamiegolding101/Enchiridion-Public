@@ -87,41 +87,85 @@ final class JournalBackup {
     private enum Stage { BEFORE, SETTINGS, SUMMARIES, JOURNAL }
     enum Comparison { MATCH, MISSING, DIFFERENT, BUSY }
 
-    Comparison compare(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) {
-        if (!JournalData.writing.compareAndSet(false,true)) return Comparison.BUSY;
-        try {
-            checkTarget(journal,prefs,ai,Stage.BEFORE);
-            try {
-                checkTarget(journal,prefs,ai,Stage.JOURNAL);
-                return Comparison.MATCH;
-            } catch (Conflict incomplete) {
-                return Comparison.MISSING;
-            }
-        } catch (Conflict different) {
-            return Comparison.DIFFERENT;
-        } finally {
-            JournalData.writing.set(false);
+    enum Part {
+        ENTRIES("Entries and reviews"), DRAFTS("Journal drafts"), REPORTS("Report drafts"),
+        SETTINGS("Tracker settings"), SUMMARIES("Saved summaries");
+        final String label;
+        Part(String label) { this.label=label; }
+
+        static Part note(String key) {
+            if (key.startsWith(ReportDraft.PREFIX)) return REPORTS;
+            return key.startsWith("draft/") ? DRAFTS : ENTRIES;
         }
     }
+
+    // Only category names leave the comparison. Never show an entry or a tracker name here.
+    static final class Review {
+        final EnumSet<Part> missing=EnumSet.noneOf(Part.class);
+        final EnumSet<Part> different=EnumSet.noneOf(Part.class);
+        private boolean busy;
+
+        Comparison result() {
+            if (busy) return Comparison.BUSY;
+            if (!different.isEmpty()) return Comparison.DIFFERENT;
+            return missing.isEmpty() ? Comparison.MATCH : Comparison.MISSING;
+        }
+
+        String details() {
+            List<String> lines=new ArrayList<>();
+            for (Part part:Part.values()) {
+                if (different.contains(part)) lines.add(part.label+" differ on this phone");
+                else if (missing.contains(part)) lines.add(part.label+" missing from this phone");
+            }
+            return String.join("\n",lines);
+        }
+
+        private void compareValues(JSONObject backup, Map<String,?> current, boolean preferences) {
+            for (Map.Entry<String,?> pair:current.entrySet()) {
+                String key=pair.getKey();
+                if (preferences && !setting(key)) continue;
+                if (!Objects.equals(pair.getValue(),backup.opt(key)))
+                    different.add(preferences ? Part.SETTINGS : Part.note(key));
+            }
+            for (Iterator<String> it=backup.keys();it.hasNext();) {
+                String key=it.next();
+                if (!current.containsKey(key)) missing.add(preferences ? Part.SETTINGS : Part.note(key));
+            }
+        }
+    }
+
+    Review review(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) {
+        if (!JournalData.writing.compareAndSet(false,true)) {
+            Review review=new Review();
+            review.busy=true;
+            return review;
+        }
+        try { return inspect(journal,prefs,ai); }
+        finally { JournalData.writing.set(false); }
+    }
+
+    private Review inspect(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) {
+        Review review=new Review();
+        review.compareValues(notes,journal.getAll(),false);
+        review.compareValues(settings,prefs.getAll(),true);
+        String existing=ai.getString("summaries","[]");
+        if (!existing.equals(summaries.toString())) {
+            if (existing.equals("[]")) review.missing.add(Part.SUMMARIES);
+            else review.different.add(Part.SUMMARIES);
+        }
+        return review;
+    }
+
     void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) throws Exception {
         checkTarget(journal,prefs,ai,Stage.BEFORE);
     }
     private void checkTarget(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai, Stage stage) throws Conflict {
-        // Pending stores may be partial. Completed stores must now match in both directions.
-        Map<String,?> saved=journal.getAll();
-        for(Map.Entry<String,?> pair:saved.entrySet())
-            if (!pair.getValue().equals(notes.opt(pair.getKey()))) throw new Conflict();
-        if (stage==Stage.JOURNAL && saved.size()!=notes.length()) throw new Conflict();
-        int matched=0;
-        for(Map.Entry<String,?> pair:prefs.getAll().entrySet()) {
-            if (!setting(pair.getKey())) continue;
-            if (!pair.getValue().equals(settings.opt(pair.getKey()))) throw new Conflict();
-            matched++;
-        }
-        if (stage!=Stage.BEFORE && matched!=settings.length()) throw new Conflict();
-        String existing=ai.getString("summaries","[]");
-        boolean pending=stage==Stage.BEFORE || stage==Stage.SETTINGS;
-        if (!(pending && existing.equals("[]")) && !existing.equals(summaries.toString())) throw new Conflict();
+        // Recheck the current stores. A user may have edited the journal since preview.
+        Review review=inspect(journal,prefs,ai);
+        if (!review.different.isEmpty()) throw new Conflict();
+        if (stage!=Stage.BEFORE && review.missing.contains(Part.SETTINGS)) throw new Conflict();
+        if ((stage==Stage.SUMMARIES || stage==Stage.JOURNAL) && review.missing.contains(Part.SUMMARIES)) throw new Conflict();
+        if (stage==Stage.JOURNAL && !review.missing.isEmpty()) throw new Conflict();
     }
     private static void writeValues(SharedPreferences prefs,JSONObject values) throws Exception {
         Map<String,?> before=prefs.getAll();

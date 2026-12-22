@@ -154,7 +154,7 @@ public final class RestoreSafetyChecks {
     static void comparison() throws Exception {
         Store n=new Store(), s=new Store(), a=new Store();
         JournalBackup copy=fixture();
-        java.util.function.Supplier<JournalBackup.Comparison> compare=()->copy.compare(n.prefs,s.prefs,a.prefs);
+        java.util.function.Supplier<JournalBackup.Comparison> compare=()->copy.review(n.prefs,s.prefs,a.prefs).result();
         check(compare.get()==JournalBackup.Comparison.MISSING,"fresh phone");
         check(n.commits+s.commits+a.commits==0,"preview wrote data");
         copy.restore(n.prefs,s.prefs,a.prefs);
@@ -173,7 +173,41 @@ public final class RestoreSafetyChecks {
         check(n.commits+s.commits+a.commits==3,"comparison wrote data");
     }
 
+    static void reviewCategories() throws Exception {
+        Store n=new Store(), s=new Store(), a=new Store();
+        fixture().restore(n.prefs,s.prefs,a.prefs);
+        ReportDraft report=ReportDraft.create("Sensitive title","Private report");
+        n.values.put(report.key,report.json());
+        n.values.put("draft/"+DAY,EDIT);
+        JournalBackup copy=JournalBackup.capture(n.prefs,s.prefs,a.prefs);
+        n.values.remove(report.key);
+        n.values.remove("draft/"+DAY);
+        s.values.clear();
+        a.values.clear();
+        JournalBackup.Review partial=copy.review(n.prefs,s.prefs,a.prefs);
+        check(partial.result()==JournalBackup.Comparison.MISSING && partial.missing.equals(
+            EnumSet.complementOf(EnumSet.of(JournalBackup.Part.ENTRIES))),"missing categories on a partial restore");
+        copy.restore(n.prefs,s.prefs,a.prefs);
+        check(copy.review(n.prefs,s.prefs,a.prefs).details().isEmpty(),"matched categories need no warning");
+        n.values.put(report.key,report.edit("Changed").json());
+        n.values.remove(DAY);
+        n.values.put("draft/"+DAY,ENTRY);
+        s.values.put("unit/Private habit","miles");
+        a.values.put("summaries","[{\"date\":\"2024-02-29\",\"text\":\"New reply\"}]");
+        JournalBackup.Review conflict=copy.review(n.prefs,s.prefs,a.prefs);
+        check(conflict.result()==JournalBackup.Comparison.DIFFERENT && conflict.different.equals(partial.missing)
+            && conflict.missing.equals(EnumSet.of(JournalBackup.Part.ENTRIES)),"differences take priority over missing data");
+        String details=conflict.details();
+        for (String secret:List.of("Sensitive","Private","Changed","New reply",DAY,report.key,"2024","Synthetic"))
+            check(!details.contains(secret),"comparison exposed record details");
+        try { copy.restore(n.prefs,s.prefs,a.prefs); throw new AssertionError("conflict ignored"); }
+        catch (JournalBackup.Conflict expected) { }
+        check(!n.values.containsKey(DAY),"no missing entry written after conflict");
+        System.out.println("PASS: private category preview, partial retry and conflict priority");
+    }
+
     public static void main(String[] args) throws Exception {
+        reviewCategories();
         comparison();
         snapshotGuard();
         matchingMemory();

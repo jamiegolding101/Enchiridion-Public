@@ -213,14 +213,15 @@ public final class BackupActivity extends Activity {
                     plain=BackupCrypto.open(bytes,pass,useKey);
                     JournalBackup copy=JournalBackup.decode(plain);
                     byte[] fingerprint=BackupVerification.fingerprint(bytes);
-                    JournalBackup.Comparison comparison=copy.compare(journal,settings,summaries);
-                    return ()->{verification.record(fingerprint,useKey);preview(copy,comparison);};
+                    JournalBackup.Review review=copy.review(journal,settings,summaries);
+                    return ()->{verification.record(fingerprint,useKey);preview(copy,review);};
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null)Arrays.fill(plain,(byte)0);}
             },()->unlock(useKey,"Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored."));
         });
         action("Cancel",false,()->home(""));
     }
-    private void preview(JournalBackup copy, JournalBackup.Comparison comparison){
+    private void preview(JournalBackup copy, JournalBackup.Review review){
+        JournalBackup.Comparison comparison=review.result();
         page("Backup verified");text(copy.description(),17);
         if (verification.passwordVerified() && verification.recoveryVerified()) {
             text("Both password and recovery key verified for this file.",16);
@@ -236,18 +237,19 @@ public final class BackupActivity extends Activity {
             text("After restoring, restart the app and check this file again before retiring your old phone.",16);
         } else if (comparison==JournalBackup.Comparison.BUSY) {
             text("The journal is busy. Verify the file again when saving finishes.",16);
-            action("Try again",false,()->unlock(false,""));
+            action("Try again",false,()->unlock(verification.recoveryVerified(),""));
         } else if (comparison==JournalBackup.Comparison.MISSING) {
-            text("Some backup data is missing from this phone.",16);
-            text("Restore these records and tracker settings on this phone? Existing entries won’t be replaced.",16);
+            text(review.details(),16);
+            text("Only missing data will be added. Existing records won’t be replaced.",16);
             action("Restore on this phone",true,()->{
-                AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage(copy.description())
+                AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage(copy.description()+"\n\n"+review.details())
                     .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->restore(copy)).create();
                 confirm.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 confirm.show();
             });
         } else {
-            text("This journal has different entries, tracker settings or summaries. Restore on a fresh journal instead. Nothing changed.",16);
+            text(review.details(),16);
+            text("Restore stopped to protect the data on this phone. Use a fresh journal instead. Nothing changed.",16);
         }
         action("Done",false,this::finish);
     }
@@ -263,6 +265,10 @@ public final class BackupActivity extends Activity {
     }
     private void work(String message,Callable<Runnable> task,Runnable failure) {
         busy=true;page(message);
+        // A slow password check can outlast the display timeout. Keep only the
+        // progress view awake. Replacing it or backgrounding the app releases it.
+        form.setKeepScreenOn(true);
+        text("Keep Enchiridion open. This can take a few minutes on some phones.",16);
         WORK.execute(()->{
             try {Runnable done=task.call();runOnUiThread(()->{if(!closed&&!isFinishing()){busy=false;done.run();}});}
             catch(Exception e){runOnUiThread(()->{if(!closed&&!isFinishing()){busy=false;failure.run();}});}

@@ -1,6 +1,7 @@
 param(
     [switch] $QA,
     [switch] $JournalQA,
+    [switch] $RecoveryQA,
     [switch] $UpgradeQA,
     [switch] $Previous,
     [switch] $Tester,
@@ -13,11 +14,13 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $api = Join-Path $Sdk 'platforms\android-35\android.jar'
+if ($RecoveryQA) { $JournalQA = $true }
 if (($QA -and $JournalQA) -or ($UpgradeQA -and ($QA -or $JournalQA))) { throw 'Choose one QA variant.' }
 if ($Previous -and !$UpgradeQA) { throw 'The previous source tree is for upgrade tests only.' }
 if ($Tester -and ($QA -or $JournalQA -or $UpgradeQA)) { throw 'Tester builds cannot contain QA instrumentation.' }
 $variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-current' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
 if ($Tester) { $variant = 'tester' }
+if ($RecoveryQA) { $variant = 'recoveryqa' }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
 $sourceRoot = if ($Previous) { Join-Path $root 'build\upgrade-012' } else { $root }
@@ -27,6 +30,7 @@ $versionCode = [regex]::Match($config, 'versionCode\s+(\d+)').Groups[1].Value
 $versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Value
 $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
 if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
+if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
 
 function Invoke-Tool($exe, [string[]] $arguments) {
     & $exe @arguments
@@ -49,7 +53,7 @@ if ($JournalQA -or $UpgradeQA) {
     $manifest = $manifest.Replace('android:exported="true"', 'android:exported="false"')
     if ($manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
     if ($JournalQA) {
-        $manifest = $manifest.Replace('</application>', '<provider android:name=".BackupTestDocument" android:authorities="au.equinoxsolstice.enchiridion.journalqa.backup" android:exported="false"/></application>')
+        $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
     $runner = if ($UpgradeQA) { 'UpgradeChecks' } else { 'LiveChecks' }
     $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.' + $runner + '" android:targetPackage="' + $package + '"/></manifest>'))

@@ -29,6 +29,11 @@ import org.json.*;
 import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
 
 public final class LiveChecks extends Instrumentation {
+    private static final String RECOVERY_QA="au.equinoxsolstice.enchiridion.restore.journalqa";
+    private boolean offlineSandbox() {
+        String name=getTargetContext().getPackageName();
+        return name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
+    }
     private JournalActivity app;
     private JournalData data;
     private int steps;
@@ -87,12 +92,33 @@ public final class LiveChecks extends Instrumentation {
         });
     }
     private void awaitBackupView(String label) {
+        awaitBackupView(label,8000);
+    }
+    private void awaitBackupWork(String label) {
+        // An older physical device may spend over a minute on password derivation.
+        awaitBackupView(label,180000);
+    }
+    private void awaitBackupView(String label,long timeoutMs) {
         boolean[] shown={false};
-        for(int i=0;i<80 && !shown[0];i++) {
+        long until=SystemClock.elapsedRealtime()+timeoutMs;
+        while(!shown[0] && SystemClock.elapsedRealtime()<until) {
             ui(()->shown[0]=named(label)!=null);
-            if (!shown[0]) SystemClock.sleep(80);
+            if (!shown[0]) SystemClock.sleep(timeoutMs>8000 ? 300 : 80);
         }
         expect(shown[0],"expected backup screen: "+label);
+    }
+    private void backupStores(BackupActivity activity,SharedPreferences... stores) {
+        if (!offlineSandbox() || stores.length!=3) throw new AssertionError("offline backup stores");
+        ui(()->{
+            try {
+                int i=0;
+                for (String name:new String[]{"journal","settings","summaries"}) {
+                    java.lang.reflect.Field f=BackupActivity.class.getDeclaredField(name);
+                    f.setAccessible(true);
+                    f.set(activity,stores[i++]);
+                }
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        });
     }
     // Draw only the sandbox view hierarchy with synthetic data, not the device screen.
     private void renderFixture(String frame) {
@@ -101,7 +127,7 @@ public final class LiveChecks extends Instrumentation {
     private void renderFixture(String frame, String control) {
         boolean daily = ("daily-layout".equals(phase) || "review-flow".equals(phase)) && control == null;
         boolean insights = ("appointment".equals(phase) || "ask-journal".equals(phase) || "discoveries".equals(phase) || "milestones".equals(phase) || "search-filters".equals(phase) || "journal-search".equals(phase) || "insight-windows".equals(phase) || "calendar-periods".equals(phase)) && control != null;
-        if ((!daily && !insights) || !getTargetContext().getPackageName().equals("au.equinoxsolstice.enchiridion.journalqa")) throw new AssertionError();
+        if ((!daily && !insights) || !offlineSandbox()) throw new AssertionError();
         waitForIdleSync();
         ui(()->{
             View canvasView=daily?app.findViewById(android.R.id.content):named(control).getRootView().findViewById(android.R.id.content);
@@ -762,16 +788,12 @@ public final class LiveChecks extends Instrumentation {
             expect(backup!=null,"backup opened");
             awaitBackupView("Create encrypted backup");
             // Inject only the verified preview; backup-ui covers the picker and secrets.
+            backupStores(backup,fail?interceptCommit(notes,()->{},true):notes,paused,ai);
+            JournalBackup.Review review=copy.review(notes,settings,ai);
             ui(()->{
                 try {
-                    Object[] stores={fail?interceptCommit(notes,()->{},true):notes,paused,ai};
-                    int i=0;
-                    for (String name:new String[]{"journal","settings","summaries"}) {
-                        java.lang.reflect.Field f=BackupActivity.class.getDeclaredField(name);
-                        f.setAccessible(true); f.set(backup,stores[i++]);
-                    }
-                    java.lang.reflect.Method preview=BackupActivity.class.getDeclaredMethod("preview",JournalBackup.class);
-                    preview.setAccessible(true); preview.invoke(backup,copy);
+                    java.lang.reflect.Method preview=BackupActivity.class.getDeclaredMethod("preview",JournalBackup.class,JournalBackup.Review.class);
+                    preview.setAccessible(true); preview.invoke(backup,copy,review);
                 } catch (ReflectiveOperationException e) {throw new AssertionError(e);}
             });
             tap("Restore on this phone"); tap("Restore");
@@ -2066,11 +2088,19 @@ public final class LiveChecks extends Instrumentation {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
-            boolean sandbox = c.getPackageName().equals("au.equinoxsolstice.enchiridion.journalqa");
+            boolean sandbox = offlineSandbox();
             if (!sandbox && !c.getPackageName().equals("au.equinoxsolstice.enchiridion.qacheck")) throw new AssertionError("unexpected test package");
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (RECOVERY_QA.equals(c.getPackageName())) {
+                expect(data.settings.edit().putBoolean("tourSeen",true).commit(),"prepare offline test profile");
+                if (phase!=null && phase.startsWith("transfer-")) {
+                    ReplacementChecks.run(c,phase);
+                    result.putString("checks","Passed "+phase);
+                    finish(Activity.RESULT_OK,result); return;
+                }
+            }
             if ("manual-lock".equals(phase)) {
                 if (!sandbox) throw new AssertionError("offline sandbox required");
                 SharedPreferences prefs=c.getSharedPreferences("privacy", Context.MODE_PRIVATE);
@@ -2279,8 +2309,18 @@ public final class LiveChecks extends Instrumentation {
             }
             if ("backup-ui".equals(phase)) {
                 if (!sandbox) throw new AssertionError("offline only");
+                ActivityMonitor opened=addMonitor(BackupActivity.class.getName(),null,false);
                 launch(); checkHeader(); tap("Menu"); tap("Backup & recovery");
+                BackupActivity backup=(BackupActivity)waitForMonitorWithTimeout(opened,5000);
+                removeMonitor(opened);
+                expect(backup!=null,"open backup screen");
                 awaitBackupView("Create encrypted backup");
+                SharedPreferences notes=BackupChecks.store(c,"ui-notes");
+                SharedPreferences options=BackupChecks.store(c,"ui-options");
+                SharedPreferences replies=BackupChecks.store(c,"ui-replies");
+                ReportDraft draft=ReportDraft.create("Fictional title","Private draft text");
+                expect(notes.edit().putString(draft.key,draft.json()).commit(),"seed synthetic report");
+                backupStores(backup,notes,options,replies);
                 final boolean[] allow={false}, fileChosen={false};
                 ActivityMonitor monitor=new ActivityMonitor(){
                     @Override public ActivityResult onStartActivity(Intent intent){
@@ -2289,7 +2329,7 @@ public final class LiveChecks extends Instrumentation {
                             return new ActivityResult(allow[0]?Activity.RESULT_OK:Activity.RESULT_CANCELED,null);
                         if(Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()) || Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) {
                             if(!fileChosen[0])return new ActivityResult(Activity.RESULT_CANCELED,null);
-                            return new ActivityResult(Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://au.equinoxsolstice.enchiridion.journalqa.backup/fixture")));
+                            return new ActivityResult(Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://"+c.getPackageName()+".backup/fixture")));
                         }
                         return null;
                     }
@@ -2321,15 +2361,20 @@ public final class LiveChecks extends Instrumentation {
                     });
                     type("Last four characters",secret[0].substring(secret[0].length()-4));
                     tap("I saved the key");tap("Select save location");
-                    awaitBackupView("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
+                    awaitBackupWork("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
                     tap("Check or restore a backup");awaitBackupView("Verify file");
                     type("Password or recovery key","Wrong synthetic password");tap("Verify file");
-                    awaitBackupView("Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored.");
+                    awaitBackupWork("Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored.");
                     type("Password or recovery key","Another synthetic password");tap("Verify file");
-                    awaitBackupView("Password verified. You can also check your stored recovery key.");
+                    awaitBackupWork("Password verified. You can also check your stored recovery key.");
+                    awaitBackupView("All backed-up entries, dates, drafts, tracker settings and saved summaries match this phone. Nothing was written.");
+                    ui(()->expect(named("Restore on this phone")==null,"matching backup is read-only"));
+                    SharedPreferences empty=BackupChecks.store(c,"ui-replacement");
+                    backupStores(backup,empty,options,replies);
                     tap("Verify with recovery key");
                     type("Password or recovery key",secret[0]);tap("Verify file");
                     awaitBackupView("Both password and recovery key verified for this file.");
+                    awaitBackupView("Report drafts missing from this phone");
                     tap("Restore on this phone"); awaitBackupView("Restore this backup?");
                     ui(()->{
                         View dialog=named("Restore this backup?").getRootView();
@@ -2339,6 +2384,21 @@ public final class LiveChecks extends Instrumentation {
                     });
                     tap("Cancel"); awaitBackupView("Restore on this phone");
                     ui(()->expect(named("Restore this backup?")==null,"cancel closes the confirmation"));
+                    expect(empty.getAll().isEmpty(),"cancel writes no draft");
+                    expect(empty.edit().putString(draft.key,draft.edit("Different report").json()).commit(),"create conflict");
+                    tap("Done");
+                    opened=addMonitor(BackupActivity.class.getName(),null,false);
+                    awaitBackupView("Menu"); tap("Menu"); tap("Backup & recovery");
+                    backup=(BackupActivity)waitForMonitorWithTimeout(opened,5000);
+                    removeMonitor(opened);
+                    expect(backup!=null,"reopen backup screen");
+                    awaitBackupView("Check or restore a backup");
+                    backupStores(backup,empty,options,replies);
+                    tap("Check or restore a backup"); awaitBackupView("Verify file");
+                    type("Password or recovery key",secret[0]); tap("Use my recovery key"); tap("Verify file");
+                    awaitBackupView("Report drafts differ on this phone");
+                    ui(()->expect(named("Restore on this phone")==null,"different report blocks restore"));
+                    expect(empty.getString(draft.key,"").contains("Different report"),"preserve changed report");
                     expect(new java.io.File(c.getCacheDir(),"qa-roundtrip.enc").delete(),"remove synthetic document");
 
                 } finally { removeMonitor(monitor); }
