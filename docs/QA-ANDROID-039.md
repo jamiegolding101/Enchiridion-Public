@@ -1,0 +1,42 @@
+# Android 0.39 (48) verification
+
+23 December 2026 · Private Android development
+
+## Behaviour
+
+**Menu → Journal reminders** keeps the five review schedules and their common local time. There is one independently editable alert each for a change check-in and appointment preparation. An alert opens Milestones or the appointment form through the journal's existing lock flow. There is no automatic draft creation, analysis or sharing. Reminder dates stay on the device and are excluded from journal backups.
+
+Android schedules inexact alarms. Time changes and package replacement reschedule them in local time. A missed one-time alert more than a day old is discarded. These are journal prompts, unsuitable for time-critical alerts.
+
+Each Send covers the current preview, account and chosen model for one attempt. The 15-minute window starts when the preview opens and includes time asleep. The client checks access before each part, after obtaining credentials and before writing the request body. Closing or cancelling invalidates the worker. A completed response to an already submitted request may arrive after the window closes. No recurring AI consent is stored. Withdrawal also disconnects access and removes the archive by design.
+
+## Physical checks
+
+The A069 and T450H upgraded the isolated journal app from 0.38 in place. Install times and checksums for journal, settings, privacy and AI preferences were unchanged. Both reopened the synthetic meal, mood and writing.
+
+On each offline test app the reminders phase exercised cancel, save, stale delivery rejection and disabling the schedules. It then set two short timers using Android AlarmManager. The test inspected the two real generic alerts and invoked their content intents. Milestones and the appointment form opened without changing journal entries or granting consent. Notification permission returned to its original denied state. This short test did not wait through a reboot or a time zone change.
+
+The quota test used a simulated provider and clock. A failed request preserved the previous completed reply. Trying again at the 15-minute boundary made no further provider call. Cancelling a pending request discarded its late response. Withdrawing consent removed credentials and summaries while retaining the journal.
+
+All 21 Node tests and 16 Java suites passed. The signed private tester APK excluded instrumentation. The offline pilot package passed signature, manifest, checksum and ZIP checks. The independent invited trial remains open. No package was distributed.
+
+| Offline phase | Checks and actions on each phone |
+| --- | ---: |
+| Reminder scheduling and notification routes | 37 |
+| Quota, expiry, cancellation and consent | 103 |
+| Connection recovery | 72 |
+| Year history | 110 |
+| Ask My Journal | 83 |
+| Discoveries | 61 |
+| Insight windows | 65 |
+| Manual lock | 22 |
+| Appointment reports | 83 |
+| Daily reopen | 14 |
+
+To repeat the reminders phase, use the isolated OnboardingQA app with the first-day fixture, no existing reminders and Android notifications allowed for this test only. Run LiveChecks with phase `reminders`, then restore the prior notification permission. The other phases use the same offline build. The owner app uses a separate ID and accepts only the fixed fictional exercise and energy example for the live check.
+
+Both phones also passed 58 annual history checks in the separate offline pilot QA build, with 16 daily reopen checks before and after. Both owner apps upgraded in place from 0.38, reopened earlier fictional replies, retained sign-in, cancelled a preview and loaded the live model list without sending any example text.
+
+## Live confirmation pending
+
+The A069 lost its USB connection during the live phase. The T450H timed out waiting for the owner to send. Neither run confirmed a new reply. Check for any completed request before repeating the fictional test, then verify the saved result in a new process on each device before updating main.

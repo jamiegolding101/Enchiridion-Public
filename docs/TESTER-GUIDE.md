@@ -1,4 +1,4 @@
-# Enchiridion 0.38 | Android development candidate
+# Enchiridion 0.39 | Android development candidate
 
 This guide covers the full owner build. For the uncoached offline trial, use only the [pilot task card](OFFLINE-PILOT.md).
 
@@ -15,6 +15,12 @@ Open **Insights**, select **All** and a tracker, then **Year by year**. A zero c
 **Explore** a year and tap **Monthly chart**. Choose a month to see dated values. Open a comparison for its two groups, medians and exceptions. An exception can include a tie. Each year uses its own groups. A repeated direction alone cannot explain why something changed. **Milestone weeks** compares seven days on either side without counting the milestone day. It can cross a calendar-year boundary.
 
 **Choose free writing** lets you tick dates and read them locally. In the owner build, **Ask about this year** starts with just the selected tracker’s date range, average and coverage. Check the tracker name for personal details. Adding the preceding recorded year’s figures does not add earlier writing. To include checked passages, also turn on **Include selected free writing**. Read **Preview exact text** before sending. No milestone fields are added. A follow-up starts with the previous question and reply and can therefore repeat information from them. Selecting all daily entries in the general question form requires confirmation.
+
+## Set a reminder
+
+In **Menu → Journal reminders**, choose the reviews to repeat and set their shared local time. For a single alert, select **Change check-in** or **Appointment preparation**, then tap its date and time. Pick a future time and choose **Save reminders**. Uncheck an item and save to cancel it. Allow notifications if you want the alerts. Android can delay delivery.
+
+A generic alert opens the selected review, Milestones or the appointment form after unlock. It never generates a summary, saves a report or sends anything. A saved report is a local draft. Review it separately before choosing to share.
 
 ## Prepare for an appointment (Android)
 
@@ -85,7 +91,9 @@ For a real appointment, check the summary for mistakes and remove sensitive deta
 
 ## Optional direct ChatGPT test for the owner
 
-External ChatGPT testing is on hold. On Android 0.38, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
+External ChatGPT testing is on hold. On Android 0.39, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
+
+Each Send authorises one analysis, including any parts shown in its preview. After 15 minutes, close the preview and check a fresh one. Cancel stops further requests but cannot recall a part already sent. If generation fails, the last completed reply stays available. Withdrawing AI consent deliberately removes saved replies.
 
 ### Optional custom preview
 

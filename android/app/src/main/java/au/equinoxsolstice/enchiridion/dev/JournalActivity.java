@@ -18,6 +18,10 @@ import android.view.inputmethod.InputConnection;
 import android.widget.*;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import au.equinoxsolstice.enchiridion.dev.JournalReminders.Once;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -84,13 +88,16 @@ public final class JournalActivity extends Activity {
         else open(period, date);
     }
 
+    private String reminderTarget;
     private void destination(Intent intent) {
+        reminderTarget = null;
         if (!JournalReminders.OPEN.equals(intent.getAction())) return;
         try {
             Period target = Period.valueOf(intent.getStringExtra("period"));
             LocalDate day = LocalDate.parse(intent.getStringExtra("date"));
             period = target;
             date = day;
+            reminderTarget = intent.getStringExtra("once");
         } catch (RuntimeException ignored) { }
     }
 
@@ -564,7 +571,11 @@ public final class JournalActivity extends Activity {
         draw();
         if (dirty) save();
         if (hit != null && note != null) positionMatch(hit);
+        String route = reminderTarget;
+        reminderTarget = null;
         if (note != null && period == Period.DAY && !data.settings.getBoolean("tourSeen", false)) tour(0);
+        else if (Once.APPOINTMENT.name().equals(route)) appointment();
+        else if (Once.CHANGE.name().equals(route)) milestones();
     }
 
     private boolean save() {
@@ -3474,6 +3485,8 @@ public final class JournalActivity extends Activity {
         });
     }
 
+    java.util.function.LongSupplier elapsed = SystemClock::elapsedRealtime;
+
     private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview, boolean quick) {
         String id = chat.store.activeId();
         JSONObject registration;
@@ -3485,6 +3498,8 @@ public final class JournalActivity extends Activity {
         label(content, chat.displayName(registration), 17, true).setPadding(0, dp(16), 0, dp(4));
         TextView notice = label(content, "Choose a model from your ChatGPT account. Loading models sends no journal data.", 15, false);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        long deadline = elapsed.getAsLong() + 15 * 60_000L;
+        label(content, "Each Send authorises one analysis of this preview, including all listed parts. Reopen after 15 minutes. Cancel stops further requests. It cannot recall text already sent.", 14, false);
         TextView retryNote = label(content, "Sending again restarts the review from the first part and may use more of your plan.", 14, false);
         retryNote.setVisibility(View.GONE);
         Button load = button(content, "Load ChatGPT models", () -> {});
@@ -3516,7 +3531,7 @@ public final class JournalActivity extends Activity {
             String reference = chat.supportReference();
             support.setText("OpenAI request ID for support · " + reference);
             support.setVisibility(reference.isEmpty() ? View.GONE : View.VISIBLE);
-            boolean retry = !expired && !"plan_restricted".equals(code) && !"unsupported_request".equals(code);
+            boolean retry = !"preview_expired".equals(code) && !expired && !"plan_restricted".equals(code) && !"unsupported_request".equals(code);
             if (expired) {
                 load.setVisibility(View.GONE);
                 picker.setVisibility(View.GONE);
@@ -3571,13 +3586,17 @@ public final class JournalActivity extends Activity {
                 send.setOnClickListener(action -> {
                     int index = picker.getSelectedItemPosition();
                     if (!send.isEnabled() || !resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
+                    if (!dialog.isShowing() || !id.equals(chat.store.activeId()) || elapsed.getAsLong() >= deadline) {
+                        showFailure.accept("preview_expired");
+                        return;
+                    }
                     picker.setTag(choices.slugs.get(index));
                     retryNote.setVisibility(View.GONE);
                     send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
                     usage.setEnabled(false);
                     support.setVisibility(View.GONE);
                     notice.setText("Waiting for ChatGPT…");
-                    chat.generate(choices, index, preview, number -> {
+                    chat.generate(choices, index, preview, deadline, number -> {
                         if (preview.requests.count > 1) notice.setText("Reviewing journal · Request " + number + " of " + preview.requests.count);
                     }, reply -> {
                         if (!dialog.isShowing() || !aiSettings().getBoolean("enabled", false)) return;
@@ -4324,7 +4343,7 @@ public final class JournalActivity extends Activity {
 
     private void reminderSettings() {
         LinearLayout form = form();
-        label(form, "Choose the journals you want a reminder for. All selected reminders use the same time.", 15, false);
+        label(form, "Review reminders repeat at the same local time. Android may deliver them late.", 15, false);
         String[] schedule = {"Every day", "Every Sunday", "Last day of the month",
             "31 Mar, 30 Jun, 30 Sep and 31 Dec", "31 December"};
         CheckBox[] checks = new CheckBox[Period.values().length];
@@ -4335,6 +4354,11 @@ public final class JournalActivity extends Activity {
         LocalTime[] time = {JournalReminders.time(this)};
         TextView next = label(form, "", 14, false);
         Button changeTime = button(form, "Reminder time · " + reminderTime(time[0]), () -> {});
+        label(form, "One-time reminders", 18, true);
+        label(form, "Choose when to open Milestones or prepare for a visit. Alerts are private. Nothing is sent or shared.", 15, false);
+        CheckBox[] once = new CheckBox[Once.values().length];
+        LocalDateTime[] due = new LocalDateTime[once.length];
+        Button[] choose = new Button[once.length];
         Runnable preview = () -> {
             java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
             java.time.ZonedDateTime soonest = null;
@@ -4343,11 +4367,38 @@ public final class JournalActivity extends Activity {
                 java.time.ZonedDateTime candidate = JournalReminders.next(period, now, time[0]);
                 if (soonest == null || candidate.isBefore(soonest)) soonest = candidate;
             }
+            changeTime.setEnabled(soonest != null);
+            for (int i = 0; i < once.length; i++) {
+                choose[i].setVisibility(once[i].isChecked() ? View.VISIBLE : View.GONE);
+                if (!once[i].isChecked()) continue;
+                ZonedDateTime candidate = due[i].atZone(now.getZone());
+                choose[i].setText(candidate.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")) +
+                    " · " + reminderTime(candidate.toLocalTime()));
+                if (soonest == null || candidate.isBefore(soonest)) soonest = candidate;
+            }
             next.setText(soonest == null ? "Reminders are off."
                 : "Next reminder · " + soonest.format(DateTimeFormatter.ofPattern("EEE, d MMM")) +
                     " at " + reminderTime(soonest.toLocalTime()));
-            changeTime.setEnabled(soonest != null);
         };
+        for (Once item : Once.values()) {
+            int i = item.ordinal();
+            LocalDateTime saved = item.read(data.settings);
+            due[i] = saved == null ? LocalDate.now().plusDays(1).atTime(time[0]) : saved;
+            once[i] = checkbox(form, item.label, saved != null);
+            once[i].setOnCheckedChangeListener((view, checked) -> preview.run());
+            choose[i] = button(form, "", () -> {
+                LocalDateTime previous = due[i];
+                DatePickerDialog dates = new DatePickerDialog(this, (picker, year, month, day) ->
+                    showDialog(new TimePickerDialog(this, (clock, hour, minute) -> {
+                        due[i] = LocalDateTime.of(year, month + 1, day, hour, minute)
+                            .atZone(ZoneId.systemDefault()).toLocalDateTime();
+                        preview.run();
+                    }, previous.getHour(), previous.getMinute(), android.text.format.DateFormat.is24HourFormat(this))),
+                    previous.getYear(), previous.getMonthValue() - 1, previous.getDayOfMonth());
+                dates.getDatePicker().setMinDate(LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());
+                showDialog(dates);
+            });
+        }
         changeTime.setOnClickListener(view -> showDialog(new TimePickerDialog(this, (picker, hour, minute) -> {
             time[0] = LocalTime.of(hour, minute);
             changeTime.setText("Reminder time · " + reminderTime(time[0]));
@@ -4364,8 +4415,9 @@ public final class JournalActivity extends Activity {
         }
         ScrollView container = new ScrollView(this);
         container.addView(form);
-        showDialog(new AlertDialog.Builder(this).setTitle("Journal reminders").setView(container).setNegativeButton("Cancel", null)
-            .setPositiveButton("Save reminders", (dialog, which) -> {
+        AlertDialog settings = showDialog(new AlertDialog.Builder(this).setTitle("Journal reminders").setView(container)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save reminders", null).create());
+        settings.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                 SharedPreferences.Editor edit = data.settings.edit().putString("reminderTime", time[0].toString());
                 boolean any = false;
                 for (Period item : Period.values()) {
@@ -4373,13 +4425,26 @@ public final class JournalActivity extends Activity {
                     any |= checked;
                     edit.putBoolean("reminder/" + item.name(), checked);
                 }
+                for (Once item : Once.values()) {
+                    int i = item.ordinal();
+                    if (!once[i].isChecked()) edit.remove(item.key());
+                    else {
+                        if (!due[i].atZone(ZoneId.systemDefault()).isAfter(ZonedDateTime.now())) {
+                            message(item.label + " needs a future date and time.");
+                            return;
+                        }
+                        any = true;
+                        edit.putString(item.key(), due[i].toString());
+                    }
+                }
                 if (!edit.commit()) { message("Reminders could not be saved."); return; }
+                settings.dismiss();
                 JournalReminders.reschedule(this);
                 if (any && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3);
                 }
-            }).create());
+            });
     }
 
     private String reminderTime(LocalTime time) {

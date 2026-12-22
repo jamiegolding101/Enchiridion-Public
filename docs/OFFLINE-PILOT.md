@@ -1,4 +1,4 @@
-# Enchiridion 0.38 | Offline Android trial
+# Enchiridion 0.39 | Offline Android trial
 
 Thank you for trying the journal. Participation is optional. Stop at any point. Use only fictional information, including names and dates. No ChatGPT account or payment is needed. The offline app has no internet permission. You can still use Android to export or share data, so please avoid sending files or reports during this trial.
 

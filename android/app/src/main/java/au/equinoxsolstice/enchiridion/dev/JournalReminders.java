@@ -15,6 +15,52 @@ public final class JournalReminders extends BroadcastReceiver {
     private static final String CHANNEL = "journal_reminders";
     private static final int BASE_ID = 410;
 
+    enum Once {
+        CHANGE("Change check-in"), APPOINTMENT("Appointment preparation");
+        final String label;
+        Once(String label) { this.label = label; }
+        String key() { return "once/" + name(); }
+        int id() { return 430 + ordinal(); }
+
+        LocalDateTime read(SharedPreferences settings) {
+            String value = settings.getString(key(), null);
+            return value == null ? null : LocalDateTime.parse(value);
+        }
+
+        PendingIntent alarm(Context context, LocalDateTime due) {
+            Intent intent = new Intent(context, JournalReminders.class).setAction(ALARM).putExtra("once", name());
+            if (due != null) intent.putExtra("due", due.toString());
+            return PendingIntent.getBroadcast(context, id(), intent, PendingIntent.FLAG_IMMUTABLE |
+                (due == null ? PendingIntent.FLAG_NO_CREATE : PendingIntent.FLAG_CANCEL_CURRENT));
+        }
+
+        void schedule(Context context, boolean replace) {
+            SharedPreferences settings = new JournalData(context).settings;
+            LocalDateTime due = read(settings);
+            PendingIntent old = alarm(context, null);
+            if (old != null && !replace && due != null) return;
+            AlarmManager manager = context.getSystemService(AlarmManager.class);
+            if (old != null) { manager.cancel(old); old.cancel(); }
+            if (due == null) return;
+            ZonedDateTime when = due.atZone(ZoneId.systemDefault());
+            if (when.isBefore(ZonedDateTime.now().minusDays(1))) {
+                settings.edit().remove(key()).apply();
+                return;
+            }
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when.toInstant().toEpochMilli(), alarm(context, due));
+        }
+
+        void receive(Context context, Intent intent) {
+            SharedPreferences settings = new JournalData(context).settings;
+            LocalDateTime due = read(settings);
+            if (due == null || !due.toString().equals(intent.getStringExtra("due"))) return;
+            ZonedDateTime now = ZonedDateTime.now(), when = due.atZone(now.getZone());
+            if (when.isAfter(now)) { schedule(context, true); return; }
+            if (!settings.edit().remove(key()).commit()) return;
+            if (!when.isBefore(now.minusDays(1))) notifyLocal(context, id(), Period.DAY, now.toLocalDate().toString(), name());
+        }
+    }
+
     static boolean enabled(Context context, Period period) {
         return new JournalData(context).settings.getBoolean("reminder/" + period.name(), false);
     }
@@ -42,6 +88,7 @@ public final class JournalReminders extends BroadcastReceiver {
     }
 
     static void ensureScheduled(Context context) {
+        for (Once item : Once.values()) item.schedule(context, false);
         for (Period period : Period.values()) {
             if (enabled(context, period) && operation(context, period, PendingIntent.FLAG_NO_CREATE, null) == null) {
                 schedule(context, period);
@@ -50,6 +97,7 @@ public final class JournalReminders extends BroadcastReceiver {
     }
 
     static void reschedule(Context context) {
+        for (Once item : Once.values()) item.schedule(context, true);
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         for (Period period : Period.values()) {
             PendingIntent old = operation(context, period, PendingIntent.FLAG_NO_CREATE, null);
@@ -70,9 +118,17 @@ public final class JournalReminders extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         if (!ALARM.equals(intent.getAction())) { reschedule(context); return; }
+        if (intent.hasExtra("once")) {
+            Once.valueOf(intent.getStringExtra("once")).receive(context, intent);
+            return;
+        }
         Period period = Period.valueOf(intent.getStringExtra("period"));
         if (!enabled(context, period)) return;
         schedule(context, period);
+        notifyLocal(context, BASE_ID + period.ordinal(), period, intent.getStringExtra("date"), null);
+    }
+
+    private static void notifyLocal(Context context, int id, Period period, String date, String once) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager notifications = context.getSystemService(NotificationManager.class);
@@ -80,8 +136,7 @@ public final class JournalReminders extends BroadcastReceiver {
             CHANNEL, "Journal reminders", NotificationManager.IMPORTANCE_DEFAULT));
         Intent open = new Intent(context, JournalActivity.class).setAction(OPEN)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("period", period.name()).putExtra("date", intent.getStringExtra("date"));
-        int id = BASE_ID + period.ordinal();
+            .putExtra("period", period.name()).putExtra("date", date).putExtra("once", once);
         PendingIntent destination = PendingIntent.getActivity(context, id, open,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new Notification.Builder(context, CHANNEL)

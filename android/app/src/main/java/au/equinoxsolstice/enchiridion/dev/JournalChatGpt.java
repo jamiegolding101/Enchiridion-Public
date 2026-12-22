@@ -78,6 +78,7 @@ final class JournalChatGpt {
             case "unsupported_request": return "ChatGPT doesn’t support this request. Tell the beta organiser before trying again.";
             case "rate_limited": return "ChatGPT is limiting requests. Wait before trying again. You can keep journaling offline.";
             case "usage_check_failed": return "ChatGPT couldn’t check your allowance. Stay signed in and try later.";
+            case "preview_expired": return "This preview has expired. Close it and review a fresh preview before sending.";
             case "usage_unavailable": return "ChatGPT reported a usage limit. Check the account above and the limit for Enchiridion in Manage usage. Your general allowance can reset separately.";
             case "expired_attempt": return "Sign-in timed out. Please start again.";
             case "authorization_declined": return "Sign-in was declined. You can keep journaling offline.";
@@ -188,11 +189,16 @@ final class JournalChatGpt {
     void models(String id, Consumer<Choices> success, Consumer<String> failure) {
         start((version, client) -> new Choices(id, client.models(active(id, version))), success, failure);
     }
-    void generate(Choices choices, int index, AiSummarySource.Preview preview, Consumer<Integer> progress, Consumer<String> success, Consumer<String> failure) {
+    void generate(Choices choices, int index, AiSummarySource.Preview preview, long deadline, Consumer<Integer> progress, Consumer<String> success, Consumer<String> failure) {
         start((version, client) -> {
+            // Each Send owns one worker generation. Never persist or renew its deadline.
+            client.authorizeWrite = () -> current(version) && choices.id.equals(store.activeId())
+                && activity.elapsed.getAsLong() < deadline;
             String response = preview.requests.run((part, number) -> {
+                client.requirePermission();
                 Credentials account = active(choices.id, version);
                 deliver(version, () -> progress.accept(number));
+                client.requirePermission();
                 return client.generate(account, choices.slugs.get(index), part);
             });
             requireCurrent(version);

@@ -17,6 +17,8 @@ import android.view.inspector.WindowInspector;
 import android.widget.*;
 import java.lang.reflect.Proxy;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import au.equinoxsolstice.enchiridion.dev.JournalReminders.Once;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -2181,6 +2183,55 @@ public final class LiveChecks extends Instrumentation {
         expect(store.activeId().isEmpty() && !store.connected(registrations.getJSONObject(0).getString("id")),
             "no restored access after update");
     }
+    private void reminders(Context c, SharedPreferences ai) throws Exception {
+        android.app.NotificationManager manager = c.getSystemService(android.app.NotificationManager.class);
+        SharedPreferences settings = data.settings;
+        Map<String,?> before = new HashMap<>(data.notes.getAll());
+        TestPlan plan = new TestPlan();
+        launch();
+        ui(() -> app.chatFactory = () -> plan);
+        expect(manager.areNotificationsEnabled(), "allow notifications in offline sandbox");
+        try {
+            tap("Menu"); tap("Journal reminders");
+            tap("Change check-in"); tap("Appointment preparation"); tap("Cancel");
+            expect(Once.CHANGE.read(settings)==null && Once.APPOINTMENT.read(settings)==null, "cancel edits");
+            tap("Menu"); tap("Journal reminders");
+            tap("Weekly · Every Sunday"); tap("Change check-in"); tap("Appointment preparation"); tap("Save reminders");
+            expect(JournalReminders.enabled(c, Period.WEEK), "review enabled");
+            for (Once item : Once.values()) {
+                expect(item.read(settings).isAfter(LocalDateTime.now()) && item.alarm(c,null)!=null, "future alarm registered");
+                Intent obsolete = new Intent().putExtra("due",LocalDateTime.now().minusHours(1).toString());
+                ui(() -> item.receive(c, obsolete));
+                expect(item.read(settings)!=null, "old delivery ignored");
+            }
+            tap("Menu"); tap("Journal reminders");
+            tap("Weekly · Every Sunday"); tap("Change check-in"); tap("Appointment preparation"); tap("Save reminders");
+            expect(!JournalReminders.enabled(c, Period.WEEK), "review off");
+            for (Once item : Once.values()) expect(item.alarm(c,null)==null, "cancel alarm");
+            String due = LocalDateTime.now().plusSeconds(4).toString();
+            settings.edit().putString(Once.CHANGE.key(),due).putString(Once.APPOINTMENT.key(),due).commit();
+            ui(() -> JournalReminders.reschedule(c));
+            long stop = SystemClock.elapsedRealtime()+90000;
+            while (manager.getActiveNotifications().length<2 && SystemClock.elapsedRealtime()<stop) SystemClock.sleep(250);
+            expect(manager.getActiveNotifications().length==2, "two real alarm notifications");
+            for (android.service.notification.StatusBarNotification alert : manager.getActiveNotifications()) {
+                android.app.Notification n = alert.getNotification();
+                expect(n.visibility==android.app.Notification.VISIBILITY_SECRET &&
+                    "You have a reminder.".equals(n.extras.getString(android.app.Notification.EXTRA_TEXT)), "private alert");
+                boolean change = alert.getId()==Once.CHANGE.id();
+                n.contentIntent.send();
+                awaitControl(change ? "Add milestone" : "Review report");
+                tap(change ? "Close" : "Cancel");
+            }
+            for (Once item : Once.values()) expect(item.read(settings)==null, "one-shot consumed");
+            expect(ai.getAll().isEmpty() && plan.sends==0 && before.equals(data.notes.getAll()), "no consent, sends or journal edits");
+        } finally {
+            manager.cancelAll();
+            settings.edit().remove(Once.CHANGE.key()).remove(Once.APPOINTMENT.key()).remove("reminder/WEEK").commit();
+            ui(() -> JournalReminders.reschedule(c));
+        }
+    }
+
     private void onboarding(Context c) throws Exception {
         SharedPreferences ai=c.getSharedPreferences("ai-summaries",0);
         if ("first-day".equals(phase)) {
@@ -2213,7 +2264,7 @@ public final class LiveChecks extends Instrumentation {
             if(PILOT_QA.equals(c.getPackageName())){
                 tap("Menu");
                 ui(()->expect(named("AI summaries")==null && named("Ask My Journal")==null,"offline menu omits AI"));
-                tap("Help and troubleshooting");awaitControl("Enchiridion 0.38 · Offline pilot");
+                tap("Help and troubleshooting");awaitControl("Enchiridion 0.39 · Offline pilot");
                 ui(()->expect(named("Test ChatGPT")==null,"no pilot connection instructions"));
                 tap("Close");
             } else {
@@ -2223,6 +2274,7 @@ public final class LiveChecks extends Instrumentation {
             expect(new ChatGptAccountStore(c).activeId().isEmpty(),"reopen never activates credentials");
             return;
         }
+        if ("reminders".equals(phase)) { reminders(c, ai); return; }
         if ("connection-recovery".equals(phase)) {
             checkRecovery(c,false);checkRecovery(c,true);return;
         }
@@ -2251,6 +2303,16 @@ public final class LiveChecks extends Instrumentation {
             expect(plan.returned.await(5,TimeUnit.SECONDS),"late reply");
             waitForIdleSync();
             expect(archive.equals(ai.getString("summaries","")) && plan.sends==3,"cancel preserved archive");
+            java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+            ui(() -> app.elapsed = clock::get);
+            plan.history=true;plan.failAt=4;
+            tap("Try a fictional example");tap("Load ChatGPT models");awaitControl("Send to ChatGPT");
+            tap("Send to ChatGPT");awaitControl(JournalChatGpt.explain("usage_unavailable"));
+            expect(plan.sends==4 && archive.equals(ai.getString("summaries","")), "failure preserves completed reply");
+            clock.set(900000);
+            tap("Send to ChatGPT");awaitControl(JournalChatGpt.explain("preview_expired"));
+            expect(plan.sends==4 && archive.equals(ai.getString("summaries","")), "expired retry blocked");
+            tap("Close");
             Map<String,?> before=new HashMap<>(data.notes.getAll());
             tap("Withdraw AI consent");tap("Cancel");
             expect(ai.getBoolean("enabled",false) && archive.equals(ai.getString("summaries","")) && store.connected(id),
@@ -2421,7 +2483,7 @@ public final class LiveChecks extends Instrumentation {
             if (PILOT_QA.equals(c.getPackageName()) && !java.util.Arrays.asList("first-day","day-reopen","discoveries","year-history").contains(phase))
                 throw new AssertionError("unexpected offline pilot phase");
             if ((START_QA.equals(c.getPackageName()) || PILOT_QA.equals(c.getPackageName()))
-                    && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry").contains(phase)) {
+                    && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry","reminders").contains(phase)) {
                 onboarding(c);result.putString("checks","Passed "+phase+" with "+steps+" checks and actions");
                 finish(Activity.RESULT_OK,result);return;
             }

@@ -7,9 +7,9 @@ $ErrorActionPreference = 'Stop'
 $adb = Join-Path $Sdk 'platform-tools\adb.exe'
 $package = 'au.equinoxsolstice.enchiridion.owner036'
 $classes = 'au.equinoxsolstice.enchiridion.dev'
-$version = & $adb -s $Serial shell dumpsys package $package | Select-String 'versionName=0\.38$'
+$version = & $adb -s $Serial shell dumpsys package $package | Select-String 'versionName=0\.39$'
 if ($LASTEXITCODE) { throw 'Check the USB connection and debugging authorisation before retrying.' }
-if (!$version) { throw 'Install the 0.38 OwnerPilot build on this phone first.' }
+if (!$version) { throw 'Install the 0.39 OwnerPilot build on this phone first.' }
 
 # A locked screen prevents the owner activity from resuming. Fail before launching
 # instrumentation so a blocked UI cannot be mistaken for a missing archive.

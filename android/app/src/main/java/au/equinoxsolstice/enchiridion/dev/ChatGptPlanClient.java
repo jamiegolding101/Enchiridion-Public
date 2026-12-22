@@ -33,6 +33,11 @@ class ChatGptPlanClient {
         }
     }
     private volatile boolean cancelled;
+    BooleanSupplier authorizeWrite = () -> true;
+
+    final void requirePermission() throws Failure {
+        if (!authorizeWrite.getAsBoolean()) throw new Failure("preview_expired");
+    }
     private volatile HttpsURLConnection active;
     private volatile ServerSocket listener;
     private volatile String step = "connection";
@@ -101,7 +106,11 @@ class ChatGptPlanClient {
             connection.setRequestMethod("POST"); connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", contentType);
             connection.setFixedLengthStreamingMode(bytes.length);
-            try (java.io.OutputStream output = connection.getOutputStream()) { check(); output.write(bytes); }
+            try (java.io.OutputStream output = connection.getOutputStream()) {
+                check();
+                requirePermission();
+                output.write(bytes);
+            }
         }
         check();
         int status = connection.getResponseCode();
