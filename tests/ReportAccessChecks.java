@@ -11,10 +11,16 @@ public final class ReportAccessChecks {
     private static final String OWNER = "sample-owner";
     private static final Recipient SAM = new Recipient("sam", "fern", true);
     private static final String SAMPLE = "Only this fictional edit.";
+    private static Membership current = Membership.VERIFIED;
+    private static final Directory DIRECTORY = (person, practice) -> {
+        if (!person.equals(SAM.person) || !practice.equals(SAM.practice))
+            throw new AssertionError("checked visitor instead of original recipient");
+        return current;
+    };
     private static int checks;
 
     private static ReportAccess approve(Recipient person, boolean consent, String report) {
-        return new ReportAccess(OWNER, person, report, Lifetime.ONE_HOUR, consent, true, () -> now);
+        return new ReportAccess(OWNER, person, report, Lifetime.ONE_HOUR, consent, true, () -> now, DIRECTORY);
     }
 
     private static void check(boolean passed, String reason) {
@@ -32,7 +38,48 @@ public final class ReportAccessChecks {
         catch (SecurityException expected) { checks++; }
     }
 
+    private static void checkPracticeChanges() {
+        current = Membership.UNAVAILABLE;
+        invalid(() -> approve(SAM, true, SAMPLE));
+        current = Membership.VERIFIED;
+        ReportAccess grant = approve(SAM, true, SAMPLE);
+        String link = grant.linkFor(OWNER);
+        current = Membership.UNAVAILABLE;
+        check(grant.open(link, SAM) == null, "outage blocks previously verified visitor");
+        check(grant.status(OWNER) == State.PAUSED, "temporary pause");
+        check(grant.linkFor(OWNER) == null && grant.replaceLink(OWNER) == null, "no issuance during outage");
+        check(grant.history(OWNER).stream().filter(e -> e.action == Action.CHECK_UNAVAILABLE).count() == 1,
+            "repeat status checks do not create duplicate alerts");
+        current = Membership.VERIFIED;
+        check(SAMPLE.equals(grant.open(link, SAM)), "same practice confirmed before expiry");
+        current = Membership.UNAVAILABLE;
+        grant.revoke(OWNER);
+        current = Membership.VERIFIED;
+        check(grant.open(link, SAM) == null && grant.status(OWNER) == State.REVOKED, "revoke while paused");
+
+        for (Membership changed : new Membership[]{Membership.LEFT_PRACTICE, Membership.NO_LONGER_VERIFIED}) {
+            grant = approve(SAM, true, SAMPLE);
+            link = grant.linkFor(OWNER);
+            current = changed;
+            check(grant.open(link, SAM) == null, "old verified session rejected");
+            check(grant.status(OWNER) == State.ENDED, "membership loss ends grant");
+            current = Membership.VERIFIED;
+            check(grant.open(link, SAM) == null && grant.replaceLink(OWNER) == null, "return needs fresh consent");
+        }
+        grant = approve(SAM, true, SAMPLE);
+        link = grant.linkFor(OWNER);
+        current = null;
+        check(grant.open(link, SAM) == null, "missing directory answer");
+        now = START.plusSeconds(3600);
+        current = Membership.VERIFIED;
+        check(grant.open(link, SAM) == null && grant.status(OWNER) == State.EXPIRED, "outage cannot extend consent");
+        now = START;
+        invalid(() -> new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_DAY, true, true, () -> now,
+            (person, practice) -> { throw new IllegalStateException("offline"); }));
+    }
+
     public static void main(String[] args) {
+        checkPracticeChanges();
         Recipient clinic = new Recipient(null, "fern", false);
         Recipient unverified = new Recipient("sam", "fern", false);
         invalid(() -> approve(clinic, true, SAMPLE));
@@ -40,8 +87,8 @@ public final class ReportAccessChecks {
         invalid(() -> approve(SAM, false, SAMPLE));
         invalid(() -> approve(SAM, true, "   "));
         invalid(() -> approve(SAM, true, "a".repeat(25001)));
-        ReportAccess day = new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_DAY, true, false, () -> now);
-        ReportAccess week = new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_WEEK, true, true, () -> now);
+        ReportAccess day = new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_DAY, true, false, () -> now, DIRECTORY);
+        ReportAccess week = new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_WEEK, true, true, () -> now, DIRECTORY);
         check(day.expiresAt.equals(START.plusSeconds(86400)), "24 hours");
         check(week.expiresAt.equals(START.plusSeconds(7 * 86400)), "seven days");
         day.setAlerts(OWNER, true);

@@ -23,6 +23,7 @@ public final class SharingDemoActivity extends Activity {
         .withZone(ZoneId.systemDefault());
     private LinearLayout page;
     private ReportAccess access;
+    private Membership sampleMembership;
     private String currentLink;
     private String previousLink;
     private boolean alerts = true;
@@ -31,7 +32,8 @@ public final class SharingDemoActivity extends Activity {
     private final android.os.Handler timer = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refreshExpiry = () -> {
         if (access == null || isFinishing()) return;
-        if (access.status(OWNER) == State.ACTIVE) {
+        State current = access.status(OWNER);
+        if (current == State.ACTIVE || current == State.PAUSED) {
             scheduleExpiry();
         } else {
             if (preview != null) preview.dismiss();
@@ -108,6 +110,7 @@ public final class SharingDemoActivity extends Activity {
     private void review() {
         timer.removeCallbacks(refreshExpiry);
         access = null;
+        sampleMembership = Membership.VERIFIED;
         currentLink = null;
         previousLink = null;
         simulatedTime = null;
@@ -141,7 +144,7 @@ public final class SharingDemoActivity extends Activity {
             if (selected == null) return;
             alerts = notify.isChecked();
             access = new ReportAccess(OWNER, SAM, REPORT, (Lifetime) selected.getTag(),
-                consent.isChecked(), alerts, this::now);
+                consent.isChecked(), alerts, this::now, this::checkPractice);
             currentLink = access.linkFor(OWNER);
             manage("");
         });
@@ -155,17 +158,35 @@ public final class SharingDemoActivity extends Activity {
         return simulatedTime == null ? Instant.now() : simulatedTime;
     }
 
+    private Membership checkPractice(String person, String practice) {
+        if (!SAM.person.equals(person) || !SAM.practice.equals(practice)) return Membership.UNAVAILABLE;
+        return sampleMembership;
+    }
+
+    private void simulateMembership(Membership change) {
+        sampleMembership = change;
+        manage("");
+    }
+
     // 2. A real recipient would sign in separately. Buttons stand in for that service here.
     private void manage(String notice) {
         screen("Manage access");
         text("Sam Reed · Fern Practice", 18, true);
         State state = access.status(OWNER);
-        if (state == State.ACTIVE) {
+        boolean canRevoke = state == State.ACTIVE || state == State.PAUSED;
+        if (canRevoke) {
             scheduleExpiry();
-            text("Active until " + dates.format(access.expiresAt), 16, true);
+            if (state == State.PAUSED) {
+                text("Access paused", 18, true);
+                text("We can’t check Sam’s practice right now. The report stays closed until verification succeeds. You can still revoke access.", 15, false);
+            }
+            text("Expires " + dates.format(access.expiresAt), 16, true);
         } else {
             timer.removeCallbacks(refreshExpiry);
-            text(state == State.REVOKED ? "Access revoked" : "Link expired", 18, true);
+            if (state == State.ENDED) {
+                text("Access ended", 18, true);
+                text("Sam is no longer verified at Fern Practice. This link cannot be reactivated. Sharing again requires new consent.", 15, false);
+            } else text(state == State.REVOKED ? "Access revoked" : "Link expired", 18, true);
         }
         if (!notice.isEmpty()) text(notice, 16, true);
         text("Proposed invitation address", 16, true);
@@ -181,6 +202,8 @@ public final class SharingDemoActivity extends Activity {
                     currentLink = replacement;
                     manage("Link replaced. The old address no longer works.");
                 }));
+        }
+        if (canRevoke) {
             button("Revoke access", () -> dialog("Revoke access for Sam Reed?",
                 "The demo link will stop working immediately.", () -> {
                     access.revoke(OWNER);
@@ -197,7 +220,15 @@ public final class SharingDemoActivity extends Activity {
         button("Open as another practitioner", () -> attempt(currentLink, JO));
         button("Open as the clinic inbox", () -> attempt(currentLink, INBOX));
         if (previousLink != null) button("Try the old link", () -> attempt(previousLink, SAM));
-        if (state == State.ACTIVE) button("Simulate expiry", () -> {
+        if (canRevoke) {
+            text("Test a change in access", 18, true);
+            if (state == State.ACTIVE)
+                button("Simulate a directory outage", () -> simulateMembership(Membership.UNAVAILABLE));
+            else button("Restore directory check", () -> simulateMembership(Membership.VERIFIED));
+            button("Sam leaves the practice", () -> simulateMembership(Membership.LEFT_PRACTICE));
+            button("Sam loses verification", () -> simulateMembership(Membership.NO_LONGER_VERIFIED));
+        }
+        if (canRevoke) button("Simulate expiry", () -> {
             simulatedTime = access.expiresAt;
             manage("Demo time advanced to the expiry date.");
         });
@@ -207,7 +238,7 @@ public final class SharingDemoActivity extends Activity {
             Event event = history.get(i);
             text(describe(event.action) + "\n" + dates.format(event.time), 15, false);
         }
-        if (state != State.ACTIVE) button("Reset demo and clear history", this::review);
+        if (!canRevoke) button("Reset demo and clear history", this::review);
         button("Close demo", this::finish);
     }
 
@@ -225,6 +256,10 @@ public final class SharingDemoActivity extends Activity {
         switch (action) {
             case APPROVED: return "Approved appointment notes for Sam Reed at Fern Practice";
             case REPLACED: return "You replaced the invitation link";
+            case CHECK_UNAVAILABLE: return "Access paused during a directory outage";
+            case CHECK_RESTORED: return "Sam’s practice membership was confirmed again";
+            case PRACTICE_LEFT: return "Sam left Fern Practice";
+            case VERIFICATION_LOST: return "Sam’s verification ended";
             case BLOCKED: return "Access attempt blocked";
             case OPENED: return "Sam Reed opened the report";
             case REVOKED: return "You revoked access";

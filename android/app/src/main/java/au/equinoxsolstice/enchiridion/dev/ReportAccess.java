@@ -13,8 +13,16 @@ import java.util.function.Supplier;
  * practice membership and time independently of the phone requesting access.
  */
 final class ReportAccess {
-    enum State { ACTIVE, EXPIRED, REVOKED }
-    enum Action { APPROVED, REPLACED, OPENED, BLOCKED, REVOKED, EXPIRED, ALERTS_ON, ALERTS_OFF }
+    enum State { ACTIVE, PAUSED, ENDED, EXPIRED, REVOKED }
+    enum Action { APPROVED, REPLACED, OPENED, BLOCKED, REVOKED, EXPIRED, ALERTS_ON, ALERTS_OFF,
+        CHECK_UNAVAILABLE, CHECK_RESTORED, PRACTICE_LEFT, VERIFICATION_LOST }
+
+    // A signed-in visitor may still have a session from before a change of practice.
+    // Ask about the approved person and practice, never a replacement chosen by a visitor.
+    enum Membership { VERIFIED, UNAVAILABLE, LEFT_PRACTICE, NO_LONGER_VERIFIED }
+    interface Directory {
+        Membership check(String person, String practice);
+    }
     enum Lifetime {
         ONE_HOUR(Duration.ofHours(1)), ONE_DAY(Duration.ofDays(1)), ONE_WEEK(Duration.ofDays(7));
         final Duration duration;
@@ -60,6 +68,7 @@ final class ReportAccess {
     private final String owner;
     private ReportInvitation invitation = new ReportInvitation();
     private final Supplier<Instant> now;
+    private final Directory directory;
     private final List<Event> events = new ArrayList<>();
     private final Instant approvedAt;
     final Instant expiresAt;
@@ -69,12 +78,15 @@ final class ReportAccess {
     private boolean alerts;
 
     ReportAccess(String owner, Recipient recipient, String reviewedCopy, Lifetime lifetime,
-                 boolean confirmed, boolean alerts, Supplier<Instant> now) {
+                 boolean confirmed, boolean alerts, Supplier<Instant> now, Directory directory) {
         if (!confirmed || owner == null || owner.trim().isEmpty() || recipient == null ||
                 !recipient.eligible() || !SummaryShare.valid(reviewedCopy) || lifetime == null)
             throw new IllegalArgumentException("Review the copy, recipient and expiry before approving.");
         this.owner = owner;
         this.recipient = recipient;
+        this.directory = directory;
+        if (membership() != Membership.VERIFIED)
+            throw new IllegalArgumentException("Cannot confirm this practitioner at the selected practice.");
         this.snapshot = reviewedCopy;
         this.alerts = alerts;
         this.now = now;
@@ -87,6 +99,16 @@ final class ReportAccess {
         if (!owner.equals(account)) throw new SecurityException("Owner access required");
     }
 
+    private Membership membership() {
+        try {
+            Membership result = directory.check(recipient.person, recipient.practice);
+            return result == null ? Membership.UNAVAILABLE : result;
+        } catch (RuntimeException unavailable) {
+            // An unavailable directory must never grant access using yesterday's answer.
+            return Membership.UNAVAILABLE;
+        }
+    }
+
     synchronized String linkFor(String account) {
         requireOwner(account);
         return status(account) == State.ACTIVE ? invitation.address() : null;
@@ -97,25 +119,43 @@ final class ReportAccess {
     synchronized String replaceLink(String account) {
         requireOwner(account);
         Instant time = now.get();
-        checkExpiry(time);
+        refresh(time);
         if (state != State.ACTIVE) return null;
         invitation = new ReportInvitation();
         events.add(new Event(time, Action.REPLACED, false));
         return invitation.address();
     }
 
-    // Expiry is final, including if the clock subsequently moves backwards.
-    private void checkExpiry(Instant time) {
-        if (state == State.ACTIVE && (time.isBefore(approvedAt) || !time.isBefore(expiresAt))) {
+    // An outage pauses the grant. A confirmed loss of membership ends it
+    // permanently, even if the person later rejoins the original practice.
+    private void refresh(Instant time) {
+        if (state != State.ACTIVE && state != State.PAUSED) return;
+        if (time.isBefore(approvedAt) || !time.isBefore(expiresAt)) {
             state = State.EXPIRED;
             snapshot = null;
             events.add(new Event(time, Action.EXPIRED, false));
+            return;
+        }
+        Membership current = membership();
+        if (current == Membership.UNAVAILABLE) {
+            if (state == State.PAUSED) return;
+            state = State.PAUSED;
+            events.add(new Event(time, Action.CHECK_UNAVAILABLE, alerts));
+        } else if (current == Membership.VERIFIED) {
+            if (state == State.ACTIVE) return;
+            state = State.ACTIVE;
+            events.add(new Event(time, Action.CHECK_RESTORED, alerts));
+        } else {
+            state = State.ENDED;
+            snapshot = null;
+            Action reason = current == Membership.LEFT_PRACTICE ? Action.PRACTICE_LEFT : Action.VERIFICATION_LOST;
+            events.add(new Event(time, reason, alerts));
         }
     }
 
     synchronized State status(String account) {
         requireOwner(account);
-        checkExpiry(now.get());
+        refresh(now.get());
         return state;
     }
 
@@ -124,7 +164,7 @@ final class ReportAccess {
     synchronized String open(String presentedLink, Recipient visitor) {
         if (!invitation.matches(presentedLink)) return null;
         Instant time = now.get();
-        checkExpiry(time);
+        refresh(time);
         boolean allowed = state == State.ACTIVE && recipient.matches(visitor);
         events.add(new Event(time, allowed ? Action.OPENED : Action.BLOCKED, alerts));
         return allowed ? snapshot : null;
@@ -133,8 +173,8 @@ final class ReportAccess {
     synchronized void revoke(String account) {
         requireOwner(account);
         Instant time = now.get();
-        checkExpiry(time);
-        if (state != State.ACTIVE) return;
+        refresh(time);
+        if (state != State.ACTIVE && state != State.PAUSED) return;
         state = State.REVOKED;
         snapshot = null;
         events.add(new Event(time, Action.REVOKED, false));
@@ -149,7 +189,7 @@ final class ReportAccess {
 
     synchronized List<Event> history(String account) {
         requireOwner(account);
-        checkExpiry(now.get());
+        refresh(now.get());
         return Collections.unmodifiableList(new ArrayList<>(events));
     }
 }

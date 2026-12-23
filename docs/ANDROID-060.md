@@ -44,6 +44,16 @@ The rehearsal has no Android web intent filter. Before enabling a live route, de
 
 The domain and replacement update passed 52 checks and actions on each phone in the isolated package. All 19 host suites passed, including 53 access checks. These include the public Squarespace host, alternate addresses, changed links, expiry after replacement and unauthorised replacement attempts. No live website was used for these tests.
 
+## Practice membership trial
+
+The demo now checks the approved individual and practice against a simulated directory, separately from the visitor's session. A stale session alone cannot reopen a report. No directory or internet service is connected.
+
+1. Open the report as Sam, then simulate a directory outage. The same visitor is refused. The owner can revoke but cannot replace the invitation.
+2. Restore the directory check while the link is still valid. A confirmed match can resume access until the original deadline. Recovery after revocation or expiry cannot reopen it.
+3. Simulate leaving the practice or loss of verification. Both permanently end that approval. Returning to the practice requires fresh consent.
+
+On 24 December, A069 and T450H each passed the expanded 81 checks and actions. All 19 host suites passed, including 69 report access checks. The model detects changes it observes. A real directory must also track membership changes between requests, for example by assigning a new membership identifier after someone rejoins. The online service must use a bounded timeout and confirm current time after remote checks before releasing any report.
+
 ## Proposed online service for independent review
 
 Keep real reports out of this workflow until the service design and implementation have been independently reviewed. This section describes work still to do.

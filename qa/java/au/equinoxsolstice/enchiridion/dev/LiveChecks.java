@@ -2757,6 +2757,17 @@ public final class LiveChecks extends Instrumentation {
         awaitBackupView("Sample report");
         tap("Done");
         awaitBackupView("Demo alert · Sam Reed opened the report");
+        tap("Simulate a directory outage");
+        awaitBackupView("Access paused");
+        ui(() -> expect(named("Replace demo link") == null, "cannot replace while paused"));
+        tap("Open as Sam Reed");
+        awaitBackupView("Access denied");
+        tap("Done");
+        tap("Restore directory check");
+        tap("Open as Sam Reed");
+        awaitBackupView("Sample report");
+        tap("Done");
+        tap("Simulate a directory outage");
         tap("Show access alerts in this demo");
         tap("Revoke access");
         tap("Cancel");
@@ -2767,6 +2778,17 @@ public final class LiveChecks extends Instrumentation {
         awaitBackupView("Access denied");
         tap("Done");
         ui(() -> expect(named("Demo alert · Access attempt blocked") == null, "alerts off"));
+        for (String change : new String[]{"Sam leaves the practice", "Sam loses verification"}) {
+            tap("Reset demo and clear history");
+            tap(approve);
+            tap("Create demo link");
+            tap(change);
+            awaitBackupView("Access ended");
+            tap("Open as Sam Reed");
+            awaitBackupView("Access denied");
+            tap("Done");
+            ui(() -> expect(named("Replace demo link") == null, "ended links cannot be reissued"));
+        }
         tap("Reset demo and clear history");
         tap(approve);
         tap("Create demo link");

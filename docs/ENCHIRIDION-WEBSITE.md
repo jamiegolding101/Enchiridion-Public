@@ -1,21 +1,25 @@
 # Enchiridion
 
-## A private journal for the days between appointments
+**Make time for yourself, one day at a time.**
 
-What helped you sleep last week? When did you start feeling more like yourself? It can be hard to remember these details when you sit down for an appointment.
+What helped you sleep last week? When did you start feeling more like yourself? Enchiridion is a private wellbeing journal we’re building at Equinox and Solstice Health and Wellness to help you remember the details that matter to you.
 
-Equinox and Solstice Health and Wellness is building Enchiridion to help you record everyday experiences, look back over time and decide what you want to discuss with your care team.
+## Write in your own way
 
-### Write in your own way
+Start with a blank page or follow a prompt. Jot down how you feel, track a habit or set a goal for tomorrow. You can write and look back over your entries offline on your phone.
 
-Start with a blank page or use a prompt. Record the things that matter to you, from meals and mood to personal goals. You can write and review entries offline on your phone.
+## Prepare for your next appointment
 
-### Bring your own notes to the conversation
+Choose what you’d like to discuss with your healthcare team. Review your summary, change the wording and leave out anything you’d prefer to keep private. In the Android test version, you can save a draft or create a password-protected PDF.
 
-Choose what to include in an appointment summary. Read it, change the wording and remove anything you want to keep private. The Android test version lets you save a draft or create a password-protected PDF. You decide whether to share it.
+You decide whether to share the PDF. If you do, send the password separately. Once someone has a copy, you can’t recall it.
 
-### Where we are today
+## Availability
 
-Enchiridion is in private Android testing. We’re exploring time-limited access for individual practitioners using fictional reports. Live sharing links and practitioner accounts aren’t available yet.
+**Android** is in private testing. We’ll post download details here when a public release is ready.
 
-Please keep personal journal entries and health information out of website enquiries.
+**iPhone** availability will be announced in the future.
+
+We’re testing how time-limited invitations could let you give one practitioner access to a report. The demo uses fictional reports. Live sharing links and practitioner accounts are not available yet.
+
+Check our Blog for development updates. Enchiridion is not a substitute for medical advice.
