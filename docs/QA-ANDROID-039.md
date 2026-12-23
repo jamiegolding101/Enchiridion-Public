@@ -46,3 +46,17 @@ The owner-only runner now records the archive count before a live check and a fl
 Keep the existing owner036 application ID and signing key. Update the installed app in place. The two current offline instrumentation packages have no launcher entries. Both phones have one Enchiridion launcher after removal of the older builds with Android's keep-data option.
 
 On 23 December 2026 the final retry passed on the A069 and T450H. Both phones retained sign-in and reopened three previous fictional replies before the test. Each cancelled the first preview, loaded the live model list and waited for the owner to send the fictional example. Each saved exactly one new reply. A fresh process on each phone verified the fictional label, nonempty reply, absence of an outgoing prompt field and archive growth from three to four. No personal journal entries were used.
+
+## Follow-up on 23 December 2026
+
+Run `./scripts/Test-AndroidHost.ps1` in PowerShell with Android Studio, SDK 35 and Build Tools 35.0.0. It builds the current sources and synthetic Java tests without a signing key, ADB or a phone. All 17 suites passed. The new [24 reminder checks](../tests/ReminderScheduleChecks.java) exercised repeating schedules across leap day, year end, Sydney’s skipped and repeated hours, and a switch to Perth at the same instant. Actual alarm delivery after a reboot or a time-zone change still needs a separate device check.
+
+The connected A069 reported Owner 0.39 (48). Its owner and both offline QA APKs matched their local files by SHA-256. The owner, private tester and offline trial APKs all passed Android signature verification. The offline trial APK has no internet permission. Its copy in the trial ZIP matched the checked standalone file. No installation, live request or external distribution occurred in this follow-up.
+
+| Local build | SHA-256 |
+| --- | --- |
+| Owner | `07839A03941D7A43CEF53E699F787660AAD7EC6B148A245F3BAD3FB93F65C2A0` |
+| Offline trial | `BF6E0832CBFF0A2B845A8A7F2D72F6282150229AEF869B8AE1D47605DD2D5F2B` |
+| Private tester | `0E5979B0770E482FC63A1E866480BA28AA53C2F78BFF633F75E24152ABD90E11` |
+
+The [independent Android trial](QA-ANDROID-037.md#independent-trial-record) remains open. Use only the offline trial kit for that task.
