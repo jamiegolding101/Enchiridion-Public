@@ -58,7 +58,7 @@ On 24 December, A069 and T450H each passed the expanded 81 checks and actions. A
 
 This is a separate Android test app. The owner app and Sharing demo do not connect to it. The server accepts exactly one fictional sentence. It has no connection to Squarespace, Google Drive or a real practice.
 
-1. From the repository root on Windows, run `node --test backend/accounts.test.mjs backend/sharing.test.mjs` with Node 24. The ten tests cover access decisions, account sessions, storage and restart behaviour.
+1. In PowerShell 7 at the repository root, set `$env:TRIAL_PWSH = Join-Path $PSHOME 'pwsh.exe'`. Use Node 24 to run `node --test backend/windows-key.test.mjs backend/accounts.test.mjs backend/sharing.test.mjs`. The Windows suite checks key protection, account recovery, sharing rules and restart behaviour.
 2. Build with `./scripts/Build-Android.ps1 -BackendQA`. This creates a separate app with internet permission, no launcher and package name `au.equinoxsolstice.enchiridion.backend.journalqa`. The offline AccessQA build stays separate.
 3. Connect one authorised A069 and one T450H by USB. Run `node backend/phones.mjs`. The script uses the Android SDK and Android Studio's bundled JDK. Set ANDROID_HOME or TRIAL_JDK for custom tool locations.
 4. Check for two passing directions and two USB route removals. If interrupted, inspect `adb reverse --list` on each phone and remove only the trial mapping. The test app stays installed for reuse.
@@ -71,7 +71,27 @@ This is a separate Android test app. The owner app and Sharing demo do not conne
 
 [The vault](../backend/vault.mjs) encrypts a snapshot containing the account records, recent failures, approvals, fictional report copies, invitation addresses, access events and latest observed time. SQLite stores the AES-256-GCM ciphertext, fresh nonce and authentication tag. A nonce is a value used for one encryption. The tag lets the service reject a changed record or incorrect key. A transaction commits the decision and history together before returning success. One snapshot is suitable for this small trial. It does not provide rollback protection against replacing the whole database with an older valid version.
 
-To initialise a new database, pass a new path, a separate random 32-byte key, fictional accounts and the directory to accountService. To reopen it, supply the same path and key and omit accounts. The service refuses to overwrite an existing database during setup. [The trial server](../backend/trial-server.mjs) receives these settings privately from the runner. The runner holds the key in memory through eight complete server process restarts and removes its temporary database after testing. There is no recovery after losing the key. Durable key custody, real identity verification, account recovery and a production deployment remain open.
+### Local server key management
+
+[The Windows key helper](../backend/windows-key.mjs) creates a fresh 32-byte database key. [PowerShell](../backend/Protect-TrialKey.ps1) uses the Windows Data Protection API (DPAPI) under the current Windows user to protect it. The protected file lives under `%LOCALAPPDATA%\Enchiridion\TrialKeys`, separate from the database. The server receives a key identifier. Every server process opens the protected file itself. The test harness never passes the plaintext key to Android.
+
+For a new fictional vault, create the protected key once with createProtectedKey and keep its identifier with the server configuration. Supply the database path, key identifier and initial accounts on first startup. Reopen with the same path and identifier under the same Windows profile, omitting initial accounts. A duplicate key, missing file, failed unlock or failed database verification stops startup. Do not generate a replacement for a missing key. The phone runner deliberately removes its own disposable key and database after the test.
+
+A recovery code cannot reconstruct the database key. Losing that key or its Windows profile could make the data inaccessible. Other processes running as the same Windows user may also be able to unlock the key. Independent key backup, rotation, disaster recovery and production hosting remain open.
+
+### Recovering a fictional account
+
+The runner simulates giving each account holder two independent random recovery codes at enrolment. It keeps them in memory for the trial. The server stores only their digests. Android submits an account ID, one unused code and a new password over HTTPS. The old password used by the test to simulate an existing session is never part of the recovery request.
+
+A successful transaction consumes that code, changes the password and advances the account's session generation. Every protected operation checks this number so even a session on another running service instance loses access. Recovery preserves the owner, sharing history and current permissions. Five invalid codes in a minute temporarily block further recovery attempts while leaving ordinary login available. The other unused code remains valid. There is no user-facing recovery kit, replenishment process or assisted identity verification yet.
+
+### Recovery results · 24 December 2026 AEDT
+
+The legacy Windows PowerShell runtime refused the helper before testing began. Using the workspace's PowerShell 7 runtime resolved that without changing system policy. BackendQA 0.60 (51) then passed 19 scenarios in each direction between A069 and T450H. Each phone recovered the other phone's fictional account. Invalid codes, the previous password, an earlier session and code reuse failed. The recovered account retained its history and could replace and revoke the invitation. Ten complete server restarts reopened the protected key and encrypted database.
+
+All 14 backend tests and 19 Android host suites passed. Both USB mappings, the disposable database and its protected key were removed. The two daily backup jobs remained queued in their original windows with unchanged configuration hashes. The second natural write was still pending.
+
+### Earlier encrypted storage trial
 
 On 24 December 2026 AEDT the first anonymous test stopped because the runner sent a null account. Omitting that field fixed the client input. The complete rerun passed 15 scenarios in each direction on A069 and T450H, including wrong passwords, anonymous access, authenticated sharing and logout. Each direction restarted the server after creation, replacement, revocation and a simulated hour of elapsed time. Both temporary USB routes were removed. Both daily backup jobs retained their scheduled windows and identical configuration hashes. The natural second write was still pending. All ten backend tests and 19 Android host suites passed.
 

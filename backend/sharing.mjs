@@ -91,11 +91,11 @@ export function sharingServer(tls, handle) {
       });
       response.end(JSON.stringify(body));
     }
-    const route = /^\/v1\/(login|logout|create|open|replace|history|revoke)$/.exec(request.url);
+    const route = /^\/v1\/(recover|login|logout|create|open|replace|history|revoke)$/.exec(request.url);
     if (!route || request.method !== 'POST') return send(unavailable(404));
     if (request.headers['content-type'] !== 'application/json') return send(unavailable(415));
     const credentials = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.authorization ?? '');
-    if (!credentials && route[1] !== 'login') return send(unavailable(401));
+    if (!credentials && !['login', 'recover'].includes(route[1])) return send(unavailable(401));
     let body;
     try {
       const chunks = [];

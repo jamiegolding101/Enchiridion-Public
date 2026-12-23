@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
+import { createProtectedKey, protectedKeyPath } from './windows-key.mjs';
 
 const adb = join(process.env.ANDROID_HOME || join(process.env.LOCALAPPDATA, 'Android', 'Sdk'),
   'platform-tools', 'adb.exe');
@@ -49,15 +50,17 @@ function findPhone(model) {
 
 const phones = ['A069', 'T450H'].map(findPhone);
 const { certificate, tls } = trialCertificate();
-// The launcher keeps the random database key outside the server and database.
+// Keep the protected key outside the database folder. Each server unlocks it independently.
 const folder = mkdtempSync(join(tmpdir(), 'enchiridion-accounts-'));
 const path = join(folder, 'trial.sqlite');
-const key = randomBytes(32);
+const keyId = randomBytes(16).toString('hex');
 const accounts = [
   ...phones.map(phone => ({ id: phone.model, role: 'owner', password: secret() })),
   { id: 'sam', role: 'practitioner', password: secret() },
   { id: 'colleague', role: 'practitioner', password: secret() }
 ];
+// Simulate an offline recovery kit for each fictional user.
+for (const account of accounts) account.recoveryCodes = [secret(), secret()];
 let offset = 0;
 let child;
 let port = 0;
@@ -81,13 +84,12 @@ async function startServer() {
     child.once('exit', () => reject(new Error('Server startup failed')));
     child.once('error', reject);
   });
-  child.send({ path, key, accounts: port ? undefined : accounts, tls, port, offset });
+  child.send({ path, keyId, accounts: port ? undefined : accounts, tls, port, offset });
   port = await ready;
   console.log('Trial process ready');
 }
 
-await startServer();
-const socket = 'tcp:' + port;
+let socket;
 const connected = [];
 
 async function check(phone, actor, action, body, expected, events) {
@@ -125,6 +127,15 @@ async function exercise(sender, reader) {
   await check(reader, { role: 'practitioner', id: 'colleague' }, 'open', original, 404);
   await check(reader, practitioner, 'open', original, 200);
   await check(reader, { role: 'owner', id: reader.model }, 'revoke', original, 404);
+  // Use the other phone as a replacement device, then return to the original.
+  const record = accounts.find(account => account.id === owner.id);
+  const reset = { id: owner.id, code: record.recoveryCodes[0], newPassword: secret() };
+  await check(reader, null, 'recover', { ...reset, code: secret() }, 401);
+  await check(reader, owner, 'recover', reset, 200);
+  record.password = reset.newPassword;
+  await startServer();
+  await check(sender, null, 'recover', { ...reset, newPassword: secret() }, 401);
+  await check(sender, owner, 'history', original, 200, 'approved,opened');
   const replacement = await check(sender, owner, 'replace', original, 200);
   await startServer();
   await check(reader, practitioner, 'open', original, 404);
@@ -141,7 +152,12 @@ async function exercise(sender, reader) {
   console.log('Passed', sender.model, 'to', reader.model);
 }
 
+let createdKey = false;
 try {
+  createProtectedKey(keyId);
+  createdKey = true;
+  await startServer();
+  socket = 'tcp:' + port;
   for (const phone of phones) {
     const installed = phone.command(['install', '-r', apk]).toString();
     if (!installed.includes('Success')) throw new Error('Backend QA install failed');
@@ -162,8 +178,8 @@ try {
     }
   }
   await stopServer();
-  key.fill(0);
+  if (createdKey) unlinkSync(protectedKeyPath(keyId));
   if (existsSync(path)) unlinkSync(path);
   rmdirSync(folder);
-  console.log('Removed fictional trial database');
+  console.log('Removed fictional trial database and protected key');
 }

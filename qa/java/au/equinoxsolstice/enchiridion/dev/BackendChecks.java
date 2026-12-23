@@ -56,7 +56,12 @@ final class BackendChecks {
             if (!request.delete()) throw new Exception("Could not remove trial input");
         }
         String action = trial.getString("action");
-        if (!action.matches("create|open|replace|revoke|history")) throw new Exception("Unknown action");
+        if (!action.matches("create|open|replace|revoke|history|recover")) throw new Exception("Unknown action");
+        if ("recover".equals(action)) {
+            checkRecovery(trial);
+            result.putString("checks", "Passed backend");
+            return;
+        }
         // Sign in over HTTPS. The password and token never enter instrumentation results.
         String token = null;
         if (trial.has("account")) {
@@ -80,6 +85,30 @@ final class BackendChecks {
         }
         if (status == 200) verifyReply(action, trial, reply, result);
         result.putString("checks", "Passed backend");
+    }
+
+    private static void checkRecovery(JSONObject trial) throws Exception {
+        JSONObject reset = trial.getJSONObject("body");
+        if (trial.getInt("expected") == 401) {
+            post(trial, "recover", reset, null, 401);
+            return;
+        }
+
+        // Hold a session from before the reset to simulate a lost phone.
+        // Only the recovery code and new password go to the reset endpoint.
+        JSONObject previous = trial.getJSONObject("account");
+        String oldSession = post(trial, "login", previous, null, 200).getString("token");
+        JSONObject reply = post(trial, "recover", reset, null, 200);
+        if (!reply.getBoolean("recovered") || reply.length() != 1)
+            throw new Exception("Unexpected recovery response");
+        post(trial, "history", new JSONObject(), oldSession, 401);
+        post(trial, "login", previous, null, 401);
+        post(trial, "recover", reset, null, 401);
+
+        JSONObject current = new JSONObject().put("id", reset.getString("id"))
+                .put("password", reset.getString("newPassword"));
+        String fresh = post(trial, "login", current, null, 200).getString("token");
+        post(trial, "logout", new JSONObject(), fresh, 200);
     }
 
     private static JSONObject post(JSONObject trial, String action, JSONObject body,
