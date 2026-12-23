@@ -2804,6 +2804,12 @@ public final class LiveChecks extends Instrumentation {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
+            if ("au.equinoxsolstice.enchiridion.backend.journalqa".equals(c.getPackageName())) {
+                expect("backend".equals(phase), "expected backend trial");
+                BackendChecks.run(c, result);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if ("au.equinoxsolstice.enchiridion.access.journalqa".equals(c.getPackageName())) {
                 expect("sharing".equals(phase), "expected sharing demo");
                 expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline sharing trial");

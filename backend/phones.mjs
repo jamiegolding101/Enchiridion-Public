@@ -1,0 +1,131 @@
+// Run from the repository root after Build-Android.ps1 -BackendQA.
+import { execFile, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { createSharing, sharingServer } from './sharing.mjs';
+
+const adb = join(process.env.ANDROID_HOME || join(process.env.LOCALAPPDATA, 'Android', 'Sdk'),
+  'platform-tools', 'adb.exe');
+const packageName = 'au.equinoxsolstice.enchiridion.backend.journalqa';
+const apk = 'build/android-backendqa/enchiridion-backendqa.apk';
+const secret = () => randomBytes(32).toString('hex');
+
+function run(program, args, options = {}) {
+  const result = spawnSync(program, args, { windowsHide: true, timeout: 60000, ...options });
+  if (result.status !== 0) throw new Error('Tool failed during ' + args[0] + ' / ' + (args[2] || 'setup'));
+  return result.stdout;
+}
+
+// Create one temporary certificate. Neither phone installs it as a system certificate.
+function trialCertificate() {
+  const keytool = join(process.env.TRIAL_JDK || 'C:/Program Files/Android/Android Studio/jbr', 'bin', 'keytool.exe');
+  const folder = mkdtempSync(join(tmpdir(), 'enchiridion-'));
+  const file = join(folder, 'trial.p12');
+  const passphrase = secret();
+  const options = { env: { ...process.env, TRIAL_PASSWORD: passphrase } };
+  const common = ['-alias', 'local', '-storetype', 'PKCS12', '-keystore', file, '-storepass:env', 'TRIAL_PASSWORD'];
+  try {
+    run(keytool, ['-genkeypair', ...common, '-keyalg', 'RSA', '-keysize', '2048', '-validity', '2',
+      '-startdate', '-1H', '-dname', 'CN=localhost', '-ext', 'SAN=ip:127.0.0.1'], options);
+    const certificate = run(keytool, ['-exportcert', ...common], options).toString('base64');
+    return { certificate, tls: { pfx: readFileSync(file), passphrase } };
+  } finally {
+    try { unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    rmdirSync(folder);
+  }
+}
+
+function findPhone(model) {
+  const rows = run(adb, ['devices', '-l']).toString().split(/\r?\n/);
+  const matches = rows.filter(line => /^\S+\s+device\s/.test(line) && line.includes('model:' + model + ' '));
+  if (matches.length !== 1) throw new Error('Connect one ' + model);
+  const serial = matches[0].split(/\s/)[0];
+  return { model, command: (args, options) => run(adb, ['-s', serial, ...args], options), serial };
+}
+
+const phones = ['A069', 'T450H'].map(findPhone);
+const { certificate, tls } = trialCertificate();
+const sessions = new Map();
+const directory = new Map([['sam', { type: 'individual', verified: true, practice: 'fern' }]]);
+let time = Date.now();
+const server = sharingServer(tls, createSharing({ sessions, directory, now: () => time }));
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const port = server.address().port;
+const socket = 'tcp:' + port;
+const connected = [];
+
+async function check(phone, actor, action, body, expected, events) {
+  const token = actor ? secret() : undefined;
+  if (actor) sessions.set(token, actor);
+  console.log(phone.model, action, actor?.id || 'anonymous', 'expect', expected);
+  try {
+    // Use stdin so credentials never appear in command arguments or test results.
+    const input = JSON.stringify({ token, certificate, port, action, body, expected, events });
+    const echoed = phone.command(['shell', '-T', 'run-as', packageName, 'tee', 'trial.json'], { input });
+    if (echoed.toString() !== input) throw new Error('Trial input transfer failed');
+    // Keep the Node event loop free to answer the phone while instrumentation runs.
+    const { stdout } = await promisify(execFile)(adb, ['-s', phone.serial, 'shell', 'am', 'instrument',
+      '-w', '-e', 'phase', 'backend', packageName + '/au.equinoxsolstice.enchiridion.dev.LiveChecks'],
+      { windowsHide: true, timeout: 30000 });
+    if (!stdout.includes('checks=Passed backend') || !stdout.includes('INSTRUMENTATION_CODE: -1')) {
+      const detail = stdout.match(/Unexpected HTTP status \d+|[A-Za-z]+Exception|Wrong access history|Trial message too large/);
+      throw new Error('Phone check failed: ' + (detail?.[0] || 'instrumentation'));
+    }
+    const link = stdout.match(/link=(https:\S+)/)?.[1];
+    if (expected === 200 && ['create', 'replace'].includes(action) && !link)
+      throw new Error('Missing invitation');
+    return { link };
+  } finally {
+    sessions.delete(token);
+  }
+}
+
+async function exercise(sender, reader) {
+  const owner = { role: 'owner', id: sender.model };
+  const practitioner = { role: 'practitioner', id: 'sam' };
+  const approval = { approved: true, hours: 1, recipient: 'sam', practice: 'fern' };
+  const original = await check(sender, owner, 'create', approval, 200);
+  await check(reader, null, 'open', original, 401);
+  await check(reader, { role: 'practitioner', id: 'colleague' }, 'open', original, 404);
+  await check(reader, practitioner, 'open', original, 200);
+  await check(reader, { role: 'owner', id: reader.model }, 'revoke', original, 404);
+  const replacement = await check(sender, owner, 'replace', original, 200);
+  await check(reader, practitioner, 'open', original, 404);
+  await check(reader, practitioner, 'open', replacement, 200);
+  await check(sender, owner, 'revoke', replacement, 200);
+  await check(reader, practitioner, 'open', replacement, 404);
+  await check(sender, owner, 'history', replacement, 200, 'approved,opened,replaced,opened,revoked');
+  const temporary = await check(sender, owner, 'create', approval, 200);
+  time += 3600000; // Only the server's fictional clock changes.
+  await check(reader, practitioner, 'open', temporary, 404);
+  await check(sender, owner, 'history', temporary, 200, 'approved,expired');
+  console.log('Passed', sender.model, 'to', reader.model);
+}
+
+try {
+  for (const phone of phones) {
+    const installed = phone.command(['install', '-r', apk]).toString();
+    if (!installed.includes('Success')) throw new Error('Backend QA install failed');
+    phone.command(['reverse', '--no-rebind', socket, socket]);
+    connected.push(phone);
+  }
+  await exercise(phones[0], phones[1]);
+  await exercise(phones[1], phones[0]);
+} finally {
+  server.close();
+  server.closeAllConnections();
+  for (const phone of connected) {
+    try {
+      phone.command(['reverse', '--remove', socket]);
+      console.log('Removed USB route', phone.model);
+    } catch {
+      console.error('Check USB route', phone.model, socket);
+      process.exitCode = 1;
+    }
+  }
+}

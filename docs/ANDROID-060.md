@@ -54,6 +54,25 @@ The demo now checks the approved individual and practice against a simulated dir
 
 On 24 December, A069 and T450H each passed the expanded 81 checks and actions. All 19 host suites passed, including 69 report access checks. The model detects changes it observes. A real directory must also track membership changes between requests, for example by assigning a new membership identifier after someone rejoins. The online service must use a bounded timeout and confirm current time after remote checks before releasing any report.
 
+## Local HTTPS backend trial
+
+This is a separate Android test app. The owner app and Sharing demo do not connect to it. The server accepts exactly one fictional sentence. It has no connection to Squarespace, Google Drive or a real practice.
+
+1. From the repository root on Windows, run `node --test backend/sharing.test.mjs` with Node 24. The five tests exercise access decisions with a controlled clock.
+2. Build with `./scripts/Build-Android.ps1 -BackendQA`. This creates a separate app with internet permission, no launcher and package name `au.equinoxsolstice.enchiridion.backend.journalqa`. The offline AccessQA build stays separate.
+3. Connect one authorised A069 and one T450H by USB. Run `node backend/phones.mjs`. The script uses the Android SDK and Android Studio's bundled JDK. Set ANDROID_HOME or TRIAL_JDK for custom tool locations.
+4. Check for two passing directions and two USB route removals. If interrupted, inspect `adb reverse --list` on each phone and remove only the trial mapping. The test app stays installed for reuse.
+
+[The runner](../backend/phones.mjs) creates a temporary certificate, listens on the computer's loopback address and forwards one unused port over USB per phone. [The Android client](../qa/java/au/equinoxsolstice/enchiridion/dev/BackendChecks.java) reads its short-lived session from private test storage, deletes the input and checks the HTTPS response. The runner passes the fictional invitation to the other phone. It never opens the proposed web address.
+
+[The service](../backend/sharing.mjs) checks each request against host-issued identities. Replacement changes the address and preserves the deadline. A missing directory record pauses access. An observed change of practice, verification loss or shared mailbox ends access. The service keeps approvals, sessions and history in memory. Stopping it discards everything. There is no real sign-in, persistent consent record, reliable notification delivery or production deployment.
+
+### Two-phone result · 24 December 2026 AEDT
+
+Both directions passed 14 requests each on BackendQA 0.60 (51). Each phone created an invitation, replaced it, revoked it and checked history as owner. Each also read the correct copy as the approved practitioner. The service denied anonymous and unrelated readers, another owner's revocation, stale invitations, revoked access and access at the expiry boundary. Only the test server clock advanced. Both USB mappings were removed.
+
+The backup schedule file hashes matched before and after on both phones. Both daily jobs remained waiting for their original windows. A natural second backup was still pending. All five backend tests and all 19 Android host suites passed.
+
 ## Proposed online service for independent review
 
 Keep real reports out of this workflow until the service design and implementation have been independently reviewed. This section describes work still to do.

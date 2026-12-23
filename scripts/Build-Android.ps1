@@ -9,6 +9,7 @@ param(
     [switch] $ScheduleQA,
     [switch] $PdfQA,
     [switch] $AccessQA,
+    [switch] $BackendQA,
     [switch] $UpgradeQA,
     [switch] $Previous,
     [switch] $Tester,
@@ -18,9 +19,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$isolatedTests = @($ScheduleQA, $PdfQA, $AccessQA) | Where-Object { $_ }
+$isolatedTests = @($ScheduleQA, $PdfQA, $AccessQA, $BackendQA) | Where-Object { $_ }
 if (@($isolatedTests).Count -gt 1) { throw 'Build one isolated test package at a time.' }
-if ($ScheduleQA -or $PdfQA -or $AccessQA) {
+if ($ScheduleQA -or $PdfQA -or $AccessQA -or $BackendQA) {
     if ($RecoveryQA -or $OnboardingQA -or $Previous) { throw 'Build isolated checks separately.' }
     $JournalQA = $true
 }
@@ -46,6 +47,7 @@ if ($RecoveryQA) { $variant = 'recoveryqa' }
 if ($ScheduleQA) { $variant = 'scheduleqa' }
 if ($PdfQA) { $variant = 'pdfqa' }
 if ($AccessQA) { $variant = 'accessqa' }
+if ($BackendQA) { $variant = 'backendqa' }
 if ($OnboardingQA) { $variant = 'onboardingqa' }
 if ($OfflinePilot) { $variant = 'offlinepilot' }
 if ($PilotQA) { $variant = 'pilotqa' }
@@ -64,6 +66,7 @@ if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa'
 if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
 if ($PdfQA) { $package = 'au.equinoxsolstice.enchiridion.pdf.journalqa' }
 if ($AccessQA) { $package = 'au.equinoxsolstice.enchiridion.access.journalqa' }
+if ($BackendQA) { $package = 'au.equinoxsolstice.enchiridion.backend.journalqa' }
 
 if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
 if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
@@ -99,13 +102,18 @@ if ($OfflinePilot) {
 }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
 if ($JournalQA -or $UpgradeQA) {
-    $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
+    # Only the separate USB backend trial needs HTTPS. Keep every offline check offline.
+    if (!$BackendQA) {
+        $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
+    } elseif ($package -ne 'au.equinoxsolstice.enchiridion.backend.journalqa') {
+        throw 'Unexpected package for backend test.'
+    }
     $manifest = $manifest.Replace('android:scheme="enchiridion-journal"', 'android:scheme="enchiridion-sandbox"')
     # Only instrumentation needs to start the synthetic activity. Leave the
     # normal launcher free of look-alike test journals.
     $manifest = $manifest.Replace('<category android:name="android.intent.category.LAUNCHER"/>','')
     $manifest = $manifest.Replace('android:exported="true"', 'android:exported="false"')
-    if ($manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
+    if (!$BackendQA -and $manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
     if ($JournalQA) {
         $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
