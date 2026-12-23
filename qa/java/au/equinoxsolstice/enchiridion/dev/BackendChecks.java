@@ -1,6 +1,8 @@
 package au.equinoxsolstice.enchiridion.dev;
 
 import android.content.Context;
+import android.app.Instrumentation;
+import android.content.Intent;
 import android.os.Bundle;
 import android.util.Base64;
 import java.io.ByteArrayInputStream;
@@ -46,7 +48,7 @@ final class BackendChecks {
         return tls;
     }
 
-    static void run(Context context, Bundle result) throws Exception {
+    static void run(Instrumentation runner, Context context, Bundle result) throws Exception {
         // The host writes one fictional account into this test app's private directory.
         File request = new File(context.getApplicationInfo().dataDir, "trial.json");
         JSONObject trial;
@@ -58,7 +60,7 @@ final class BackendChecks {
         String action = trial.getString("action");
         if (!action.matches("create|open|replace|revoke|history|recover")) throw new Exception("Unknown action");
         if ("recover".equals(action)) {
-            checkRecovery(trial);
+            checkRecovery(runner, trial);
             result.putString("checks", "Passed backend");
             return;
         }
@@ -87,10 +89,53 @@ final class BackendChecks {
         result.putString("checks", "Passed backend");
     }
 
-    private static void checkRecovery(JSONObject trial) throws Exception {
+    private static void recoveryForm(Instrumentation runner, JSONObject trial) throws Exception {
+        Intent intent = new Intent(runner.getTargetContext(), AccountRecoveryActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        AccountRecoveryActivity form = (AccountRecoveryActivity) runner.startActivitySync(intent);
+        JSONObject fields = trial.getJSONObject("body");
+        JSONObject endpoint = new JSONObject().put("port", trial.getInt("port"))
+                .put("certificate", trial.getString("certificate"));
+        String id = fields.getString("id");
+        String code = fields.getString("code");
+        String password = fields.getString("newPassword");
+        try {
+            runner.runOnMainSync(() -> {
+                form.connect(endpoint);
+                form.account.setText(id);
+                form.code.setText(code);
+            });
+            if (trial.optBoolean("manual")) {
+                // Allow the tester to type a fictional password, submit and close.
+                for (int i = 0; i < 1200 && !form.isFinishing(); i++) Thread.sleep(100);
+                return;
+            }
+            runner.runOnMainSync(() -> {
+                form.password.setText(password);
+                form.confirmation.setText("different");
+                form.submit.performClick();
+            });
+            if (!"The passwords do not match.".contentEquals(form.message.getText()))
+                throw new Exception("Missing mismatch message");
+            runner.runOnMainSync(() -> {
+                form.confirmation.setText(password);
+                form.submit.performClick();
+            });
+            for (int i = 0; i < 150 && !form.completed; i++) Thread.sleep(100);
+            boolean expected = trial.getInt("expected") == 200;
+            String prefix = expected ? "Password changed." : "Recovery failed.";
+            if (!form.completed || form.successful != expected || !form.message.getText().toString().startsWith(prefix)
+                    || form.code.length() + form.password.length() + form.confirmation.length() != 0)
+                throw new Exception("Unexpected recovery form state");
+        } finally {
+            runner.runOnMainSync(form::finish);
+        }
+    }
+
+    private static void checkRecovery(Instrumentation runner, JSONObject trial) throws Exception {
         JSONObject reset = trial.getJSONObject("body");
-        if (trial.getInt("expected") == 401) {
-            post(trial, "recover", reset, null, 401);
+        if (trial.optBoolean("manual") || trial.getInt("expected") == 401) {
+            recoveryForm(runner, trial);
             return;
         }
 
@@ -98,9 +143,7 @@ final class BackendChecks {
         // Only the recovery code and new password go to the reset endpoint.
         JSONObject previous = trial.getJSONObject("account");
         String oldSession = post(trial, "login", previous, null, 200).getString("token");
-        JSONObject reply = post(trial, "recover", reset, null, 200);
-        if (!reply.getBoolean("recovered") || reply.length() != 1)
-            throw new Exception("Unexpected recovery response");
+        recoveryForm(runner, trial);
         post(trial, "history", new JSONObject(), oldSession, 401);
         post(trial, "login", previous, null, 401);
         post(trial, "recover", reset, null, 401);
@@ -111,7 +154,7 @@ final class BackendChecks {
         post(trial, "logout", new JSONObject(), fresh, 200);
     }
 
-    private static JSONObject post(JSONObject trial, String action, JSONObject body,
+    static JSONObject post(JSONObject trial, String action, JSONObject body,
             String token, int expected) throws Exception {
         URL url = new URL("https", "127.0.0.1", trial.getInt("port"), "/v1/" + action);
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
@@ -132,7 +175,9 @@ final class BackendChecks {
             }
 
             int status = connection.getResponseCode();
-            if (status != expected) throw new Exception("Unexpected HTTP status " + status);
+            // The interactive form accepts success or an ordinary denial. Other errors are uncertain.
+            boolean accepted = expected == 0 ? status == 200 || status == 401 : status == expected;
+            if (!accepted) throw new Exception("Unexpected HTTP status " + status);
             if (!"no-store".equals(connection.getHeaderField("Cache-Control"))) throw new Exception("Cache policy");
             JSONObject reply = readJson(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
             if (status >= 400) {

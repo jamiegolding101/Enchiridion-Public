@@ -61,5 +61,6 @@ export function openVault(path, key, initialState) {
     }
   }
 
-  return { update, close: () => database.close() };
+  // Offline maintenance reads a verified snapshot without writing to the source.
+  return { read, update, close: () => database.close() };
 }

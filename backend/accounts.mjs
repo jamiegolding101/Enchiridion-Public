@@ -43,6 +43,21 @@ function provision(accounts) {
   return { accounts: records, grants: [], latest: 0, unknownFailures: [] };
 }
 
+// A disaster snapshot may contain a password or recovery code that was retired
+// after the snapshot. Issue fresh fictional credentials before reopening service.
+export function resetRestoredAccounts(state) {
+  const kits = state.accounts.map(({ id, role }) => ({
+    id, role, password: randomBytes(32).toString('hex'),
+    recoveryCodes: [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')]
+  }));
+  const replacements = provision(kits).accounts;
+  replacements.forEach((account, index) => {
+    account.generation = (state.accounts[index].generation ?? 0) + 1;
+  });
+  state.accounts = replacements;
+  return kits;
+}
+
 export function accountService({ path, key, accounts, directory, now = Date.now }) {
   const vault = openVault(path, key, accounts ? provision(accounts) : undefined);
   const sessions = new Map();

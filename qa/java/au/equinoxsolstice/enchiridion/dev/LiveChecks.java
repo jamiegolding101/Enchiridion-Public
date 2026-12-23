@@ -2806,7 +2806,7 @@ public final class LiveChecks extends Instrumentation {
             Context c=getTargetContext();
             if ("au.equinoxsolstice.enchiridion.backend.journalqa".equals(c.getPackageName())) {
                 expect("backend".equals(phase), "expected backend trial");
-                BackendChecks.run(c, result);
+                BackendChecks.run(this, c, result);
                 finish(Activity.RESULT_OK, result);
                 return;
             }
