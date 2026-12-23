@@ -52,6 +52,20 @@ adb -s SERIAL shell am instrument -w -e phase PHASE "$package/au.equinoxsolstice
 3. Run `offline` after B succeeds. It opens both documents, compares the records and simulates a missing validated network. The service should request a retry without advancing the success time. Run the job again with connectivity and wait for a verified A.
 4. Run `disable`. This simulates exhausted storage, releases the test grant for B, checks that the failed attempt preserves the previous success, and turns backups off through the screen. Run `disabled` again to verify cleanup after a process restart. For an interrupted trial, `stop` removes just this sandbox's schedule, grants and key. Drive documents remain.
 
-### Remaining checks
+### Schedule trial on 23 December
 
-These were immediate writes and isolated restores on two real phones. The full Owner setup screens, persisted grants after reboot, unattended daily scheduling, battery restrictions, real quota exhaustion, lost access, offline retry and disabling still need a separate trial with fictional records. Keep an independent manual backup.
+On T450H, the setup screen rejected a missing key and mismatched passwords. The initial write verified A. Android queued another write immediately with the original schedule. The test process ended during that second attempt, leaving an unconfirmed status and A's verified time intact.
+
+After installing the timing fix and rescheduling the same pair, Android reported a 20–24 hour window. The job survived a physical reboot. Android killed the first early run under memory pressure. A second early run wrote B successfully. The ten checks in `offline` passed, including reading and decrypting both files, checking both persisted grants and confirming the retry request. Restricting background work for this package alone changed Android's scheduler state to waiting. Restoring the original allowed mode made the job runnable again.
+
+The T450H online retry eventually verified A again after further process interruptions. The 22 checks in `disable` and five in `disabled` passed. The simulated quota refusal left the last success intact. Releasing access to B caused an unconfirmed attempt. Cancelling shutdown preserved the schedule, then confirming it removed both grants, the job, the saved configuration and the device key. The process restart confirmed cleanup.
+
+On A069, two setup attempts used Downloads. Those schedules were stopped before the Drive trial. The Drive setup passed all 24 checks. Both file addresses belonged to the Google Drive provider, and A passed readback.
+
+The A069 retained the 20–24 hour window through a physical reboot and verified B with the app closed. All ten offline checks passed. Android held the job while background work was restricted and allowed it again when the restriction was removed. An early online run verified A. The 22 failure and shutdown checks and five fresh-process checks passed.
+
+Both phones ended with job 4101 absent, the sandbox background mode restored to allowed and no sandbox backup key or persisted file grants. The encrypted test documents remain in Drive and the A069 Downloads folder. Neither Owner app was changed in this trial. The fixed tester and Owner builds were signed locally. All 18 host suites passed.
+
+### Limits of this trial
+
+Both phones used the production backup screen and service in an isolated test package. Android ran the jobs early on command. A full unattended day, extended power-saving behaviour and automatic retry timing remain unverified. The offline check supplied a missing network signal to the worker. The quota check simulated a refused write without filling the account. The restriction test changed only the sandbox's background setting. Provider readback alone cannot prove each scheduled file reached a second phone. Keep an independent manual backup.
