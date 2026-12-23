@@ -34,7 +34,7 @@ final class ReplacementChecks {
         return result;
     }
 
-    private static JournalBackup fixture(Context c) throws Exception {
+    static JournalBackup fixture(Context c) throws Exception {
         SharedPreferences[] source=stores(c,"source",true);
         SharedPreferences.Editor notes=source[0].edit();
         for (Period period:Period.values())
@@ -135,11 +135,7 @@ final class ReplacementChecks {
         if (phase.equals("transfer-fail") || phase.equals("transfer-retry")) {
             File marker=new File(c.getNoBackupFilesDir(),"qa-transfer.pending");
             byte[] sample={1,2,3,4};
-            if (phase.equals("transfer-interrupt") || phase.equals("transfer-resume")) {
-            interruptWrite(c,phase.equals("transfer-resume"));
-            return;
-        }
-        if (phase.equals("transfer-fail")) {
+            if (phase.equals("transfer-fail")) {
                 ContentResolver resolver=c.getContentResolver();
                 ContentValues values=new ContentValues();
                 values.put(MediaStore.MediaColumns.DISPLAY_NAME,"QA-"+UUID.randomUUID()+".enc");
@@ -206,7 +202,8 @@ final class ReplacementChecks {
         } catch (JournalBackup.Conflict conflict) {
             check("{}".equals(target[0].getString(DAY,null)),"preserve later edit");
         }
-        check(in.delete() && out.delete(),"remove test files");
+        // A direct Drive download has no USB export file on the receiving phone.
+        check(in.delete() && (!out.exists() || out.delete()),"remove test files");
         for (String name:new String[]{"password","key","source"}) stores(c,name,true);
         check(meta.edit().clear().commit(),"clear test state");
     }

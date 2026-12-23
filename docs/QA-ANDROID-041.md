@@ -21,6 +21,21 @@ Android’s [document picker](https://developer.android.com/training/data-storag
 - The A069's isolated `start.journalqa` installation upgraded from 0.39 to 0.41 in place. Four preference file hashes matched before upgrade, after upgrade and after the test. The owner installation stayed at 0.39.
 - The device phase `automatic-backup` passed eight checks with the existing fictional journal. It used the real Android Keystore, reopened protected settings, created a portable encrypted snapshot, checked both credentials against the original records and removed test settings. It did not grant cloud access or schedule an export.
 
-## Before relying on a provider
+## Two-phone Google Drive checks · 23 December 2026
 
-Use only an isolated fictional journal and a private test folder. Check cancellation, real picker grants for both files, first save, A/B rotation over multiple scheduled runs, reboot, battery restrictions, no network, full quota, access revocation and disabling. Verify the copies from a second phone independently. Restore into empty test storage with each credential and compare dates, drafts, settings and summaries after restart. Record provider and OS versions and outcomes without credentials, document addresses or journal contents. Google Drive compatibility, long-running delivery, remote durability and replacement-phone restore remain open for 0.41.
+Both Owner installations upgraded in place from 0.39 (48) to 0.41 (49). The package signer matched before installation. Both original install times stayed the same and both installed APKs matched the signed Owner build, SHA-256 `8256E58897F875861033CC62F720883141D71B22A97AE1C4137067AECCD48670`. Neither Owner journal was opened or enrolled in automatic backups.
+
+The A069 ran Android 17. The T450H ran Android 15. Both had Drive 2.26.502.0.all.alldpi. All transfers used the separate recovery test package and a fictional leap-day journal. Its password and recovery key are public test constants. Never put personal records into this test.
+
+1. **Computer-assisted round trip.** Each phone exported an encrypted fixture. Both files went through Google Drive, were downloaded and checked byte for byte, then transferred to the opposite phone over USB. Both phones passed the password, key and restart checks.
+2. **Direct Android round trip.** Both phones created two new documents in My Drive through Android's picker. Both obtained ongoing file permissions and completed the A, B, A sequence using the app's encryption, rotation and provider code. The test released the write grants. Each phone then opened the other phone's A document directly in Drive. Both received the exact SHA-256 of the third write. Only the expected fingerprint travelled through the computer during this download.
+
+Both direct downloads passed all three recovery phases. The password and the recovery key each independently restored the file into separate empty test stores. Fresh processes verified all daily through yearly records, the unfinished journal draft, practitioner report, tracker settings and saved summary. Reminder time and AI consent stayed out. A conflicting restore preserved the later test edit. The tests used fresh stores inside the sandbox, without resetting either phone.
+
+### Repeat the direct test
+
+Use `./scripts/Build-Android.ps1 -RecoveryQA` and the `LiveChecks` runner in `au.equinoxsolstice.enchiridion.restore.journalqa`. Run `drive-picker` on each device. Choose My Drive twice and keep the generated filenames. The first Base64 fingerprint in the result identifies A. Convert its bytes to lowercase hex and pass it as the `expectedDriveHash` instrumentation argument for `drive-receive` on the other phone. Choose that A file. A mismatch stops the test before restore. After a match, run `transfer-password`, `transfer-key` and `transfer-verify` in separate processes. See [DriveCheckActivity](../qa/java/au/equinoxsolstice/enchiridion/dev/DriveCheckActivity.java) for the picker and [ReplacementChecks](../qa/java/au/equinoxsolstice/enchiridion/dev/ReplacementChecks.java) for the comparison.
+
+### Remaining checks
+
+These were immediate writes and isolated restores on two real phones. The full Owner setup screens, persisted grants after reboot, unattended daily scheduling, battery restrictions, real quota exhaustion, lost access, offline retry and disabling still need a separate trial with fictional records. Keep an independent manual backup.

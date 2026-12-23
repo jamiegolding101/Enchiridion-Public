@@ -161,7 +161,7 @@ public final class AutomaticBackup extends JobService {
         return context.getSystemService(JobScheduler.class).getPendingJob(JOB) != null;
     }
 
-    private static BackupWrite.Destination file(ContentResolver resolver, Uri uri) {
+    static BackupWrite.Destination file(ContentResolver resolver, Uri uri) {
         return new BackupWrite.Destination() {
             public OutputStream open() throws IOException { return resolver.openOutputStream(uri, "wt"); }
             public byte[] readBack() throws IOException { return JournalBackup.read(resolver.openInputStream(uri)); }

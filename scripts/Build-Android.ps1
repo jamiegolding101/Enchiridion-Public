@@ -94,6 +94,10 @@ if ($JournalQA -or $UpgradeQA) {
     if ($JournalQA) {
         $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
+    # This private picker test belongs only to the synthetic replacement-phone app.
+    if ($RecoveryQA) {
+        $manifest = $manifest.Replace('</application>', '<activity android:name=".DriveCheckActivity" android:exported="false"/></application>')
+    }
     $runner = if ($UpgradeQA) { 'UpgradeChecks' } else { 'LiveChecks' }
     $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.' + $runner + '" android:targetPackage="' + $package + '"/></manifest>'))
 }

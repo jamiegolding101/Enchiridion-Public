@@ -45,9 +45,11 @@ public final class LiveChecks extends Instrumentation {
     private boolean verifySharing;
     private boolean verifyHistory;
     private String phase;
+    private String expectedDriveHash;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         phase = args == null ? null : args.getString("phase");
+        expectedDriveHash = args == null ? null : args.getString("expectedDriveHash");
         verifyUpdate = args != null && "verify-update".equals(args.getString("phase"));
         verifySharing = args != null && "verify-sharing".equals(args.getString("phase"));
         verifyHistory = args != null && "verify-history".equals(args.getString("phase"));
@@ -2525,6 +2527,14 @@ public final class LiveChecks extends Instrumentation {
                 finish(Activity.RESULT_OK,result);return;
             }
             if (RECOVERY_QA.equals(c.getPackageName())) {
+                if ("drive-picker".equals(phase) || "drive-receive".equals(phase)) {
+                    boolean receiving = "drive-receive".equals(phase);
+                    if (receiving && (expectedDriveHash == null || !expectedDriveHash.matches("[0-9a-f]{64}")))
+                        throw new AssertionError("Provide the other phone's SHA-256");
+                    DriveCheckActivity.run(this, c, result, receiving ? expectedDriveHash : null);
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
                 expect(data.settings.edit().putBoolean("tourSeen",true).commit(),"prepare offline test profile");
                 if (phase!=null && phase.startsWith("privacy-")) {
                     privacyPhase(c,result);finish(Activity.RESULT_OK,result);return;
