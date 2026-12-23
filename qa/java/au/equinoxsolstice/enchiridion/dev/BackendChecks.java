@@ -47,7 +47,7 @@ final class BackendChecks {
     }
 
     static void run(Context context, Bundle result) throws Exception {
-        // The host writes one short-lived session into this test app's private directory.
+        // The host writes one fictional account into this test app's private directory.
         File request = new File(context.getApplicationInfo().dataDir, "trial.json");
         JSONObject trial;
         try {
@@ -57,6 +57,33 @@ final class BackendChecks {
         }
         String action = trial.getString("action");
         if (!action.matches("create|open|replace|revoke|history")) throw new Exception("Unknown action");
+        // Sign in over HTTPS. The password and token never enter instrumentation results.
+        String token = null;
+        if (trial.has("account")) {
+            JSONObject credentials = trial.getJSONObject("account");
+            int expected = trial.optBoolean("wrongPassword") ? 401 : 200;
+            JSONObject login = post(trial, "login", credentials, null, expected);
+            if (expected == 401) {
+                result.putString("checks", "Passed backend");
+                return;
+            }
+            token = login.getString("token");
+            if (!token.matches("[a-f0-9]{64}")) throw new Exception("Invalid session");
+        }
+        JSONObject body = trial.getJSONObject("body");
+        if ("create".equals(action)) body.put("report", "Fictional Sam walked by the river.");
+        int status = trial.getInt("expected");
+        JSONObject reply = post(trial, action, body, token, status);
+        if (token != null) {
+            post(trial, "logout", new JSONObject(), token, 200);
+            post(trial, "history", new JSONObject(), token, 401);
+        }
+        if (status == 200) verifyReply(action, trial, reply, result);
+        result.putString("checks", "Passed backend");
+    }
+
+    private static JSONObject post(JSONObject trial, String action, JSONObject body,
+            String token, int expected) throws Exception {
         URL url = new URL("https", "127.0.0.1", trial.getInt("port"), "/v1/" + action);
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
         try {
@@ -68,38 +95,41 @@ final class BackendChecks {
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json");
-            if (trial.has("token")) {
-                connection.setRequestProperty("Authorization", "Bearer " + trial.getString("token"));
+            if (token != null) {
+                connection.setRequestProperty("Authorization", "Bearer " + token);
             }
-            JSONObject body = trial.getJSONObject("body");
-            if ("create".equals(action)) body.put("report", "Fictional Sam walked by the river.");
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(body.toString().getBytes("UTF-8"));
             }
 
             int status = connection.getResponseCode();
-            if (status != trial.getInt("expected")) throw new Exception("Unexpected HTTP status " + status);
+            if (status != expected) throw new Exception("Unexpected HTTP status " + status);
             if (!"no-store".equals(connection.getHeaderField("Cache-Control"))) throw new Exception("Cache policy");
             JSONObject reply = readJson(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
             if (status >= 400) {
                 if (reply.length() != 1 || !"Unavailable".equals(reply.optString("error")))
                     throw new Exception("Unexpected denial details");
-            } else if ("open".equals(action)) {
-                if (!"Fictional Sam walked by the river.".equals(reply.getString("report")))
-                    throw new Exception("Wrong report");
-            } else if ("history".equals(action)) {
-                if (!trial.getString("events").equals(reply.getJSONArray("events").join(",").replace("\"", "")))
-                    throw new Exception("Wrong access history");
-            } else if ("create".equals(action) || "replace".equals(action)) {
-                // Relay only the fictional invitation, never the session or report.
-                String link = reply.getString("link");
-                if (!link.matches("https://" + java.util.regex.Pattern.quote(ReportInvitation.HOST)
-                        + "/r/[a-f0-9-]{36}")) throw new Exception("Unexpected invitation");
-                result.putString("link", link);
             }
-            result.putString("checks", "Passed backend");
+            return reply;
         } finally {
             connection.disconnect();
+        }
+    }
+
+    private static void verifyReply(String action, JSONObject trial, JSONObject reply,
+            Bundle result) throws Exception {
+        if ("open".equals(action)) {
+            if (!"Fictional Sam walked by the river.".equals(reply.getString("report")))
+                throw new Exception("Wrong report");
+        } else if ("history".equals(action)) {
+            if (!trial.getString("events").equals(reply.getJSONArray("events").join(",").replace("\"", "")))
+                throw new Exception("Wrong access history");
+        } else if ("create".equals(action) || "replace".equals(action)) {
+            // Relay only the fictional invitation, never the session or report.
+            String link = reply.getString("link");
+            if (!link.matches("https://" + java.util.regex.Pattern.quote(ReportInvitation.HOST)
+                    + "/r/[a-f0-9-]{36}")) throw new Exception("Unexpected invitation");
+            result.putString("link", link);
         }
     }
 }

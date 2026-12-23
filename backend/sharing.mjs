@@ -13,9 +13,7 @@ function exactFields(body, fields) {
 }
 
 // Identity and practice records come from the host, never from claims in the request.
-export function createSharing({ sessions, directory, now = Date.now }) {
-  const grants = new Map();
-  let latestTime = 0;
+export function createSharing({ sessions, directory, now = Date.now, grants = new Map(), clock = { latest: 0 } }) {
 
   function newLink(grant) {
     const link = invitationPrefix + randomUUID();
@@ -46,7 +44,7 @@ export function createSharing({ sessions, directory, now = Date.now }) {
   return function handle(token, action, body) {
     const actor = sessions.get(token);
     if (!actor) return unavailable(401);
-    latestTime = Math.max(latestTime, now());
+    const latestTime = clock.latest = Math.max(clock.latest, now());
     if (action === 'create') {
       if (actor.role !== 'owner') return unavailable(404);
       return approve(actor.id, body, latestTime);
@@ -93,11 +91,11 @@ export function sharingServer(tls, handle) {
       });
       response.end(JSON.stringify(body));
     }
-    const route = /^\/v1\/(create|open|replace|history|revoke)$/.exec(request.url);
+    const route = /^\/v1\/(login|logout|create|open|replace|history|revoke)$/.exec(request.url);
     if (!route || request.method !== 'POST') return send(unavailable(404));
     if (request.headers['content-type'] !== 'application/json') return send(unavailable(415));
     const credentials = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.authorization ?? '');
-    if (!credentials) return send(unavailable(401));
+    if (!credentials && route[1] !== 'login') return send(unavailable(401));
     let body;
     try {
       const chunks = [];
@@ -111,6 +109,11 @@ export function sharingServer(tls, handle) {
     } catch {
       return send(unavailable(400));
     }
-    send(handle(credentials[1], route[1], body));
+    try {
+      send(handle(credentials?.[1], route[1], body));
+    } catch {
+      // Never acknowledge a change if its storage transaction failed.
+      send(unavailable(503));
+    }
   });
 }

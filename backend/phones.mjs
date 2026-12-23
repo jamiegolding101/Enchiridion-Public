@@ -1,12 +1,12 @@
 // Run from the repository root after Build-Android.ps1 -BackendQA.
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawnSync, fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { createSharing, sharingServer } from './sharing.mjs';
+import { existsSync } from 'node:fs';
 
 const adb = join(process.env.ANDROID_HOME || join(process.env.LOCALAPPDATA, 'Android', 'Sdk'),
   'platform-tools', 'adb.exe');
@@ -49,59 +49,93 @@ function findPhone(model) {
 
 const phones = ['A069', 'T450H'].map(findPhone);
 const { certificate, tls } = trialCertificate();
-const sessions = new Map();
-const directory = new Map([['sam', { type: 'individual', verified: true, practice: 'fern' }]]);
-let time = Date.now();
-const server = sharingServer(tls, createSharing({ sessions, directory, now: () => time }));
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
-const port = server.address().port;
+// The launcher keeps the random database key outside the server and database.
+const folder = mkdtempSync(join(tmpdir(), 'enchiridion-accounts-'));
+const path = join(folder, 'trial.sqlite');
+const key = randomBytes(32);
+const accounts = [
+  ...phones.map(phone => ({ id: phone.model, role: 'owner', password: secret() })),
+  { id: 'sam', role: 'practitioner', password: secret() },
+  { id: 'colleague', role: 'practitioner', password: secret() }
+];
+let offset = 0;
+let child;
+let port = 0;
+
+async function stopServer() {
+  if (!child?.connected) return;
+  const finished = once(child, 'exit');
+  child.disconnect();
+  const [code] = await finished;
+  if (code !== 0) throw new Error('Server shutdown failed');
+}
+
+async function startServer() {
+  await stopServer();
+  child = fork(new URL('./trial-server.mjs', import.meta.url), [], {
+    serialization: 'advanced', windowsHide: true
+  });
+  // Only the first boot receives passwords. Subsequent boots must use stored hashes.
+  const ready = new Promise((resolve, reject) => {
+    child.once('message', resolve);
+    child.once('exit', () => reject(new Error('Server startup failed')));
+    child.once('error', reject);
+  });
+  child.send({ path, key, accounts: port ? undefined : accounts, tls, port, offset });
+  port = await ready;
+  console.log('Trial process ready');
+}
+
+await startServer();
 const socket = 'tcp:' + port;
 const connected = [];
 
 async function check(phone, actor, action, body, expected, events) {
-  const token = actor ? secret() : undefined;
-  if (actor) sessions.set(token, actor);
+  const wrongPassword = Boolean(actor?.wrongPassword);
+  // Omit the field entirely for anonymous requests. JSON null is still a field on Android.
+  const account = actor ? { id: actor.id, password: wrongPassword ? secret()
+    : accounts.find(record => record.id === actor.id).password } : undefined;
   console.log(phone.model, action, actor?.id || 'anonymous', 'expect', expected);
-  try {
-    // Use stdin so credentials never appear in command arguments or test results.
-    const input = JSON.stringify({ token, certificate, port, action, body, expected, events });
-    const echoed = phone.command(['shell', '-T', 'run-as', packageName, 'tee', 'trial.json'], { input });
-    if (echoed.toString() !== input) throw new Error('Trial input transfer failed');
-    // Keep the Node event loop free to answer the phone while instrumentation runs.
-    const { stdout } = await promisify(execFile)(adb, ['-s', phone.serial, 'shell', 'am', 'instrument',
-      '-w', '-e', 'phase', 'backend', packageName + '/au.equinoxsolstice.enchiridion.dev.LiveChecks'],
-      { windowsHide: true, timeout: 30000 });
-    if (!stdout.includes('checks=Passed backend') || !stdout.includes('INSTRUMENTATION_CODE: -1')) {
-      const detail = stdout.match(/Unexpected HTTP status \d+|[A-Za-z]+Exception|Wrong access history|Trial message too large/);
-      throw new Error('Phone check failed: ' + (detail?.[0] || 'instrumentation'));
-    }
-    const link = stdout.match(/link=(https:\S+)/)?.[1];
-    if (expected === 200 && ['create', 'replace'].includes(action) && !link)
-      throw new Error('Missing invitation');
-    return { link };
-  } finally {
-    sessions.delete(token);
+  // Use stdin so credentials never appear in command arguments or test results.
+  const input = JSON.stringify({ account, wrongPassword, certificate, port, action, body, expected, events });
+  const echoed = phone.command(['shell', '-T', 'run-as', packageName, 'tee', 'trial.json'], { input });
+  if (echoed.toString() !== input) throw new Error('Trial input transfer failed');
+  // Keep the Node event loop free to answer the phone while instrumentation runs.
+  const { stdout } = await promisify(execFile)(adb, ['-s', phone.serial, 'shell', 'am', 'instrument',
+    '-w', '-e', 'phase', 'backend', packageName + '/au.equinoxsolstice.enchiridion.dev.LiveChecks'],
+    { windowsHide: true, timeout: 30000 });
+  if (!stdout.includes('checks=Passed backend') || !stdout.includes('INSTRUMENTATION_CODE: -1')) {
+    const detail = stdout.match(/Unexpected HTTP status \d+|[A-Za-z]+Exception|Wrong access history|Trial message too large/);
+    throw new Error('Phone check failed: ' + (detail?.[0] || 'instrumentation'));
   }
+  const link = stdout.match(/link=(https:\S+)/)?.[1];
+  if (expected === 200 && ['create', 'replace'].includes(action) && !link)
+    throw new Error('Missing invitation');
+  return { link };
 }
 
 async function exercise(sender, reader) {
   const owner = { role: 'owner', id: sender.model };
   const practitioner = { role: 'practitioner', id: 'sam' };
   const approval = { approved: true, hours: 1, recipient: 'sam', practice: 'fern' };
+  await check(sender, { ...owner, wrongPassword: true }, 'history', {}, 401);
   const original = await check(sender, owner, 'create', approval, 200);
+  await startServer();
   await check(reader, null, 'open', original, 401);
   await check(reader, { role: 'practitioner', id: 'colleague' }, 'open', original, 404);
   await check(reader, practitioner, 'open', original, 200);
   await check(reader, { role: 'owner', id: reader.model }, 'revoke', original, 404);
   const replacement = await check(sender, owner, 'replace', original, 200);
+  await startServer();
   await check(reader, practitioner, 'open', original, 404);
   await check(reader, practitioner, 'open', replacement, 200);
   await check(sender, owner, 'revoke', replacement, 200);
+  await startServer();
   await check(reader, practitioner, 'open', replacement, 404);
   await check(sender, owner, 'history', replacement, 200, 'approved,opened,replaced,opened,revoked');
   const temporary = await check(sender, owner, 'create', approval, 200);
-  time += 3600000; // Only the server's fictional clock changes.
+  offset += 3600000; // Only the server's fictional clock changes.
+  await startServer();
   await check(reader, practitioner, 'open', temporary, 404);
   await check(sender, owner, 'history', temporary, 200, 'approved,expired');
   console.log('Passed', sender.model, 'to', reader.model);
@@ -117,8 +151,7 @@ try {
   await exercise(phones[0], phones[1]);
   await exercise(phones[1], phones[0]);
 } finally {
-  server.close();
-  server.closeAllConnections();
+
   for (const phone of connected) {
     try {
       phone.command(['reverse', '--remove', socket]);
@@ -128,4 +161,9 @@ try {
       process.exitCode = 1;
     }
   }
+  await stopServer();
+  key.fill(0);
+  if (existsSync(path)) unlinkSync(path);
+  rmdirSync(folder);
+  console.log('Removed fictional trial database');
 }
