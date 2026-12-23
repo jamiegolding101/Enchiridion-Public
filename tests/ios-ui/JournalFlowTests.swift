@@ -276,10 +276,22 @@ final class JournalFlowTests: XCTestCase {
         type("0.25", in: amount, name: "water amount")
         app.buttons["Save"].tap()
 
+        let food = app.buttons["Add food"]
+        reveal(food, name: "meal log")
+        food.tap()
+        type("Sample breakfast", in: app.textFields["log-value"], name: "fictional meal")
+        app.buttons["Save"].tap()
+
         let energy = app.buttons["Add energy"]
         reveal(energy, name: "energy log")
         energy.tap()
         type("9", in: app.textFields["log-value"], name: "ten-point energy rating")
+        app.buttons["Save"].tap()
+
+        let mood = app.buttons["Add mood"]
+        reveal(mood, name: "mood log")
+        mood.tap()
+        type("4", in: app.textFields["log-value"], name: "five-point mood rating")
         app.buttons["Save"].tap()
 
         let next = app.buttons["next-day"]
@@ -300,6 +312,12 @@ final class JournalFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(writing.waitForExistence(timeout: 10))
         XCTAssertTrue((writing.value as? String)?.contains("Synthetic private daily writing") == true)
+
+        for value in ["Sample breakfast Meal", "4 / 5"] {
+            let record = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+            reveal(record, name: "reopened " + value)
+            XCTAssertTrue(record.exists)
+        }
 
         menu("Weekly")
         XCTAssertTrue(app.navigationBars["Weekly review"].waitForExistence(timeout: 5))
