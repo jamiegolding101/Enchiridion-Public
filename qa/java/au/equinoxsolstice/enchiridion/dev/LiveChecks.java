@@ -2723,10 +2723,63 @@ public final class LiveChecks extends Instrumentation {
         return (java.util.concurrent.ExecutorService) worker.get(null);
     }
 
+    // Use the real menu and the fictional demo. Never open a report draft.
+    private void sharingDemo() {
+        launch();
+        awaitBackupView("Menu");
+        tap("Menu");
+        tap("Sharing demo");
+        awaitBackupView("Review a sample report");
+        String approve = "I approve this sample copy for Sam Reed at Fern Practice";
+        ui(() -> expect(!named("Create demo link").isEnabled(), "consent starts off"));
+        tap(approve);
+        tap("24 hours");
+        ui(() -> expect(!named("Create demo link").isEnabled(), "expiry change resets consent"));
+        tap(approve);
+        tap("Create demo link");
+        awaitBackupView("Manage access");
+        for (String actor : new String[]{"Open as another practitioner", "Open as the clinic inbox"}) {
+            tap(actor);
+            awaitBackupView("Access denied");
+            tap("Done");
+        }
+        tap("Open as Sam Reed");
+        awaitBackupView("Sample report");
+        tap("Done");
+        awaitBackupView("Demo alert · Sam Reed opened the report");
+        tap("Show access alerts in this demo");
+        tap("Revoke access");
+        tap("Cancel");
+        tap("Revoke access");
+        tap("Revoke");
+        awaitBackupView("Access revoked");
+        tap("Open as Sam Reed");
+        awaitBackupView("Access denied");
+        tap("Done");
+        ui(() -> expect(named("Demo alert · Access attempt blocked") == null, "alerts off"));
+        tap("Reset demo and clear history");
+        tap(approve);
+        tap("Create demo link");
+        tap("Simulate expiry");
+        tap("Open as Sam Reed");
+        awaitBackupView("Access denied");
+        tap("Done");
+        tap("Close demo");
+        awaitBackupView("Menu");
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
+            if ("au.equinoxsolstice.enchiridion.access.journalqa".equals(c.getPackageName())) {
+                expect("sharing".equals(phase), "expected sharing demo");
+                expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline sharing trial");
+                sharingDemo();
+                result.putString("checks", "Passed sharing demo with " + steps + " checks and actions");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if ("au.equinoxsolstice.enchiridion.pdf.journalqa".equals(c.getPackageName())) {
                 expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline PDF test");
                 if (Arrays.asList("pdf","pdf-local","pdf-drive","pdf-cancel").contains(phase)) {

@@ -2436,6 +2436,12 @@ public class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
         if (!offlinePilot()) {
+            drawerAction(panel, drawer, "Sharing demo", () -> {
+                if (resumed && !locked && (!dirty || save()))
+                    startActivity(new Intent(this, SharingDemoActivity.class));
+            });
+        }
+        if (!offlinePilot()) {
             drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
             drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
         }

@@ -1,0 +1,96 @@
+package au.equinoxsolstice.enchiridion.dev;
+
+import java.time.Instant;
+import java.util.List;
+import static au.equinoxsolstice.enchiridion.dev.ReportAccess.*;
+
+/** Test all times deterministically without waiting or changing a device clock. */
+public final class ReportAccessChecks {
+    private static final Instant START = Instant.parse("2026-12-24T00:00:00Z");
+    private static Instant now = START;
+    private static final String OWNER = "sample-owner";
+    private static final Recipient SAM = new Recipient("sam", "fern", true);
+    private static final String SAMPLE = "Only this fictional edit.";
+    private static int checks;
+
+    private static ReportAccess approve(Recipient person, boolean consent, String report) {
+        return new ReportAccess(OWNER, person, report, Lifetime.ONE_HOUR, consent, true, () -> now);
+    }
+
+    private static void check(boolean passed, String reason) {
+        if (!passed) throw new AssertionError(reason);
+        checks++;
+    }
+
+    private static void invalid(Runnable test) {
+        try { test.run(); throw new AssertionError("Invalid approval accepted"); }
+        catch (IllegalArgumentException expected) { checks++; }
+    }
+
+    private static void otherOwner(Runnable test) {
+        try { test.run(); throw new AssertionError("Another owner had access"); }
+        catch (SecurityException expected) { checks++; }
+    }
+
+    public static void main(String[] args) {
+        Recipient clinic = new Recipient(null, "fern", false);
+        Recipient unverified = new Recipient("sam", "fern", false);
+        invalid(() -> approve(clinic, true, SAMPLE));
+        invalid(() -> approve(unverified, true, SAMPLE));
+        invalid(() -> approve(SAM, false, SAMPLE));
+        invalid(() -> approve(SAM, true, "   "));
+        invalid(() -> approve(SAM, true, "a".repeat(25001)));
+        ReportAccess day = new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_DAY, true, false, () -> now);
+        ReportAccess week = new ReportAccess(OWNER, SAM, SAMPLE, Lifetime.ONE_WEEK, true, true, () -> now);
+        check(day.expiresAt.equals(START.plusSeconds(86400)), "24 hours");
+        check(week.expiresAt.equals(START.plusSeconds(7 * 86400)), "seven days");
+        day.setAlerts(OWNER, true);
+        check(day.open(day.linkFor(OWNER), SAM) != null && day.history(OWNER).get(2).alert,
+            "alerts can be re-enabled");
+
+        ReportAccess grant = approve(SAM, true, SAMPLE);
+        String link = grant.linkFor(OWNER);
+        otherOwner(() -> grant.linkFor("other"));
+        otherOwner(() -> grant.status("other"));
+        otherOwner(() -> grant.revoke("other"));
+        otherOwner(() -> grant.history("other"));
+        otherOwner(() -> grant.setAlerts("other", false));
+        check(grant.open(link, null) == null, "anonymous visitor");
+        check(grant.open(link, clinic) == null, "shared address");
+        check(grant.open(link, new Recipient("sam", "elm", true)) == null, "wrong practice");
+        check(grant.open(link, new Recipient("jo", "fern", true)) == null, "colleague");
+        check(grant.open(link, unverified) == null, "verification withdrawn");
+        check(grant.open("different", SAM) == null, "wrong link");
+        check(SAMPLE.equals(grant.open(link, SAM)), "approved copy");
+        List<Event> previous = grant.history(OWNER);
+        check(previous.get(0).action == Action.APPROVED, "consent recorded");
+        check(previous.get(1).action == Action.BLOCKED && previous.get(1).alert, "denial alert");
+        check(previous.get(previous.size()-1).alert, "open alert");
+        grant.setAlerts(OWNER, false);
+        grant.open(link, SAM);
+        List<Event> current = grant.history(OWNER);
+        check(current.size() == previous.size() + 2, "history retained while muted");
+        Event muted = current.get(current.size()-1);
+        check(muted.action == Action.OPENED && !muted.alert, "muted event");
+        grant.revoke(OWNER);
+        grant.revoke(OWNER);
+        check(grant.open(link, SAM) == null, "revoked immediately");
+        check(grant.history(OWNER).stream().filter(event -> event.action == Action.REVOKED).count() == 1,
+            "repeated revoke recorded once");
+
+        ReportAccess renewed = approve(SAM, true, "Different copy");
+        String newLink = renewed.linkFor(OWNER);
+        check(renewed.open(link, SAM) == null, "old link cannot open a replacement");
+        now = START.plusSeconds(3599);
+        check("Different copy".equals(renewed.open(newLink, SAM)), "before deadline");
+        now = START.plusSeconds(3600);
+        check(renewed.open(newLink, SAM) == null, "exact deadline");
+        check(renewed.status(OWNER) == State.EXPIRED, "expired state");
+        now = START;
+        check(renewed.open(newLink, SAM) == null, "clock rollback cannot revive expiry");
+        ReportAccess backwards = approve(SAM, true, SAMPLE);
+        now = START.minusSeconds(1);
+        check(backwards.open(backwards.linkFor(OWNER), SAM) == null, "clock before consent");
+        System.out.println("Passed " + checks + " report access checks");
+    }
+}

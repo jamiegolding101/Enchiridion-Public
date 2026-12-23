@@ -8,6 +8,7 @@ param(
     [switch] $RecoveryQA,
     [switch] $ScheduleQA,
     [switch] $PdfQA,
+    [switch] $AccessQA,
     [switch] $UpgradeQA,
     [switch] $Previous,
     [switch] $Tester,
@@ -17,9 +18,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($PdfQA -and $ScheduleQA) { throw 'Keep PDF checks separate from the unattended backup trial.' }
-if ($ScheduleQA -or $PdfQA) {
-    if ($RecoveryQA -or $OnboardingQA -or $Previous) { throw 'Build schedule checks separately.' }
+$isolatedTests = @($ScheduleQA, $PdfQA, $AccessQA) | Where-Object { $_ }
+if (@($isolatedTests).Count -gt 1) { throw 'Build one isolated test package at a time.' }
+if ($ScheduleQA -or $PdfQA -or $AccessQA) {
+    if ($RecoveryQA -or $OnboardingQA -or $Previous) { throw 'Build isolated checks separately.' }
     $JournalQA = $true
 }
 $root = Split-Path $PSScriptRoot -Parent
@@ -43,6 +45,7 @@ if ($Tester) { $variant = 'tester' }
 if ($RecoveryQA) { $variant = 'recoveryqa' }
 if ($ScheduleQA) { $variant = 'scheduleqa' }
 if ($PdfQA) { $variant = 'pdfqa' }
+if ($AccessQA) { $variant = 'accessqa' }
 if ($OnboardingQA) { $variant = 'onboardingqa' }
 if ($OfflinePilot) { $variant = 'offlinepilot' }
 if ($PilotQA) { $variant = 'pilotqa' }
@@ -60,6 +63,7 @@ if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
 if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
 if ($PdfQA) { $package = 'au.equinoxsolstice.enchiridion.pdf.journalqa' }
+if ($AccessQA) { $package = 'au.equinoxsolstice.enchiridion.access.journalqa' }
 
 if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
 if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
