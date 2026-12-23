@@ -7,8 +7,8 @@ android {
         applicationId 'au.equinoxsolstice.enchiridion'
         minSdk 26
         targetSdk 35
-        versionCode 49
-        versionName '0.41'
+        versionCode 50
+        versionName '0.50'
         resValue 'string', 'launcher_label', 'Enchiridion'
     }
     compileOptions {
@@ -18,4 +18,9 @@ android {
     buildTypes {
         debug { applicationIdSuffix '.privatebeta'; resValue 'string', 'launcher_label', 'Enchiridion (Test)' }
     }
+}
+
+dependencies {
+    // Only the standard PDF password handler is used. No certificate signing.
+    implementation('com.tom-roush:pdfbox-android:2.0.27.0') { transitive = false }
 }

@@ -30,11 +30,12 @@ if ($LASTEXITCODE) { throw 'Resource linking failed' }
 
 # Keep layoutlib off the app compiler classpath. It includes hidden Android APIs.
 $app = @(Get-ChildItem -LiteralPath "$main\java" -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName)
-& $javac --release 17 -encoding UTF-8 -classpath $android -d $out "$out\au\equinoxsolstice\enchiridion\dev\R.java" @app
+$pdfJar = & "$PSScriptRoot\Get-PdfLibrary.ps1"
+& $javac --release 17 -encoding UTF-8 -classpath "$android;$pdfJar" -d $out "$out\au\equinoxsolstice\enchiridion\dev\R.java" @app
 if ($LASTEXITCODE) { throw 'Android source compilation failed' }
 
 # layoutlib supplies working JSON and preference types for the host JVM.
-$classpath = "$out;$layout;$android"
+$classpath = "$out;$layout;$android;$pdfJar"
 $suites = @(Get-ChildItem -LiteralPath "$root\tests" -Filter '*.java' -File | Sort-Object Name)
 if (!$suites.Count) { throw 'No Java tests found' }
 $files = $suites.FullName

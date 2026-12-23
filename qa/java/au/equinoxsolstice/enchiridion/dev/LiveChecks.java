@@ -2659,10 +2659,70 @@ public final class LiveChecks extends Instrumentation {
         expect(!keys.containsAlias("enchiridion.automatic.v1"), "device key removed");
     }
 
+    // Exercise the real editor, but replace the system picker with a private test document.
+    private void pdfEditor(Context context) throws Exception {
+        launch();
+        java.lang.reflect.Method editor = JournalActivity.class.getDeclaredMethod("reportEditor",
+            String.class, String.class, ReportDraft.class, Runnable.class, Runnable.class);
+        editor.setAccessible(true);
+        ui(() -> {
+            try {
+                editor.invoke(app, "Unused title", "Remove before export", null, null, (Runnable) () -> {});
+            } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+        });
+        awaitBackupView("Summary to share");
+        type("Summary to share", "Only this fictional edit should appear.");
+        tap("Save password-protected PDF");
+        awaitBackupView("PDF password");
+        type("PDF password", "Fictional PDF check");
+        tap("Choose location");
+        awaitBackupView("Check the password length, characters and both entries.");
+        tap("Cancel");
+        awaitBackupView("Save password-protected PDF");
+        tap("Save password-protected PDF");
+        awaitBackupView("PDF password");
+        ui(() -> expect(edit("PDF password").length() == 0, "cancel clears password"));
+        type("PDF password", "Fictional PDF check");
+        type("Repeat PDF password", "Fictional PDF check");
+
+        android.content.IntentFilter filter = new android.content.IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
+        filter.addCategory(Intent.CATEGORY_OPENABLE);
+        filter.addDataType("application/pdf");
+        android.net.Uri uri = android.net.Uri.parse("content://" + context.getPackageName() + ".backup/fixture");
+        ActivityMonitor picker = addMonitor(filter, new ActivityResult(Activity.RESULT_OK, new Intent().setData(uri)), true);
+        java.io.File output = new java.io.File(context.getCacheDir(), "qa-roundtrip.enc");
+        long before = output.lastModified();
+        tap("Choose location");
+        long deadline = SystemClock.elapsedRealtime() + 30000;
+        while (output.lastModified() == before && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100);
+        expect(picker.getHits() == 1 && output.lastModified() != before, "new PDF in private document");
+        removeMonitor(picker);
+        java.util.concurrent.ExecutorService queue = pdfQueue();
+        queue.submit(() -> {}).get(10, TimeUnit.SECONDS);
+        try (com.tom_roush.pdfbox.pdmodel.PDDocument document =
+                com.tom_roush.pdfbox.pdmodel.PDDocument.load(output, "Fictional PDF check")) {
+            expect(document.isEncrypted() && document.getNumberOfPages() == 1, "saved encrypted edit");
+        }
+    }
+
+    private java.util.concurrent.ExecutorService pdfQueue() throws Exception {
+        java.lang.reflect.Field worker = JournalActivity.class.getDeclaredField("PDF_WORK");
+        worker.setAccessible(true);
+        return (java.util.concurrent.ExecutorService) worker.get(null);
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
+            if ("pdf".equals(phase) && "au.equinoxsolstice.enchiridion.pdf.journalqa".equals(c.getPackageName())) {
+                expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline PDF test");
+                pdfEditor(c);
+                PdfChecks.run(c);
+                result.putString("checks", "Passed PDF creation, pagination and password checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (SCHEDULE_QA.equals(c.getPackageName())) {
                 expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "isolated app");
                 data = new JournalData(c);

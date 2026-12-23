@@ -7,6 +7,7 @@ param(
     [switch] $JournalQA,
     [switch] $RecoveryQA,
     [switch] $ScheduleQA,
+    [switch] $PdfQA,
     [switch] $UpgradeQA,
     [switch] $Previous,
     [switch] $Tester,
@@ -16,7 +17,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($ScheduleQA) {
+if ($PdfQA -and $ScheduleQA) { throw 'Keep PDF checks separate from the unattended backup trial.' }
+if ($ScheduleQA -or $PdfQA) {
     if ($RecoveryQA -or $OnboardingQA -or $Previous) { throw 'Build schedule checks separately.' }
     $JournalQA = $true
 }
@@ -40,6 +42,7 @@ $variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-curren
 if ($Tester) { $variant = 'tester' }
 if ($RecoveryQA) { $variant = 'recoveryqa' }
 if ($ScheduleQA) { $variant = 'scheduleqa' }
+if ($PdfQA) { $variant = 'pdfqa' }
 if ($OnboardingQA) { $variant = 'onboardingqa' }
 if ($OfflinePilot) { $variant = 'offlinepilot' }
 if ($PilotQA) { $variant = 'pilotqa' }
@@ -56,6 +59,7 @@ $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif
 if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
 if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
+if ($PdfQA) { $package = 'au.equinoxsolstice.enchiridion.pdf.journalqa' }
 
 if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
 if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
@@ -120,16 +124,24 @@ Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resour
 $linkOptions = @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
     $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26','--target-sdk-version','35')
 if (!$Tester -and !$OwnerPilot -and !$OfflinePilot) { $linkOptions += '--debug-mode' }
+$compilePath = $api
+$libraries = @()
+if (!$Previous) {
+    $pdfJar = & "$PSScriptRoot\Get-PdfLibrary.ps1"
+    $compilePath += ";$pdfJar"
+    $libraries += $pdfJar
+    $linkOptions += @('-A', "$root\build\pdf-library\assets")
+}
 Invoke-Tool "$tools\aapt2.exe" ($linkOptions + @('--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip"))
 $sourceDirs = @("$main\java","$out\generated")
 if ($OwnerPilot) { $sourceDirs += Join-Path $root 'qa\owner' }
 if ($QA -or $JournalQA) { $sourceDirs += Join-Path $root 'qa\java' }
 if ($UpgradeQA) { $sourceDirs += Join-Path $root 'qa\upgrade' }
 $sources = @(Get-ChildItem $sourceDirs -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName)
-Invoke-Tool "$Jdk\bin\javac.exe" (@('--release','17','-encoding','UTF-8','-classpath',$api,'-d',"$out\classes") + $sources)
+Invoke-Tool "$Jdk\bin\javac.exe" (@('--release','17','-encoding','UTF-8','-classpath',$compilePath,'-d',"$out\classes") + $sources)
 Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.')
-Invoke-Tool "$Jdk\bin\java.exe" @('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
-    '--output',"$out\dex","$out\classes.jar")
+Invoke-Tool "$Jdk\bin\java.exe" (@('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
+    '--output',"$out\dex","$out\classes.jar") + $libraries)
 Copy-Item -LiteralPath "$out\resources.apk" -Destination "$out\combined.apk" -Force
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

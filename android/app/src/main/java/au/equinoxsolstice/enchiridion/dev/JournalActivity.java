@@ -232,6 +232,10 @@ public final class JournalActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
+        if (request == SAVE_PDF) {
+            finishPdfSave(result, intent);
+            return;
+        }
         if (request == CHANGE_LOCK) { finishChange(result); return; }
         // Backup completion is independent of the lifetime of BackupActivity.
         if (request == 23) return;
@@ -4006,6 +4010,13 @@ public final class JournalActivity extends Activity {
             message("Report is too long. Reduce the selected fields."); return;
         }
         copy.setText(initial); copy.setSelection(0);
+        button(content, "Save password-protected PDF", () -> {
+            if (!resumed || locked) return;
+            String reviewed = copy.getText().toString();
+            if (!SummaryShare.valid(reviewed)) { copy.setError("Enter 1 to 25,000 characters."); return; }
+            pdfPassword(reviewed);
+        });
+        label(content, "Choose app shares plain text without a password.", 14, false);
         ScrollView scroll = new ScrollView(this); scroll.addView(content);
         AlertDialog editor = showDialog(new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
             .setNegativeButton("Cancel", null).setNeutralButton("Save draft", null).setPositiveButton("Choose app", null).create());
@@ -4028,6 +4039,103 @@ public final class JournalActivity extends Activity {
                 editor.dismiss(); onChosen.run();
             } catch (ActivityNotFoundException | SecurityException error) {
                 message("Couldn't open sharing. Try another app or cancel.");
+            }
+        });
+    }
+
+    // PDF export has its own destination and never uses the plain-text share button.
+    private static final int SAVE_PDF = 51;
+    private byte[] pendingPdf;
+    private static final java.util.concurrent.ExecutorService PDF_WORK =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private EditText pdfSecret(LinearLayout content, String name) {
+        EditText field = input(content, name, true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD |
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        // Allow one extra character so overly long input is rejected instead of accepted after truncation.
+        reportPrivateField(field, 101);
+        return field;
+    }
+
+    private void pdfPassword(String reviewed) {
+        LinearLayout content = form();
+        label(content, "Only the edited text will be included. Choose a new password of 12–100 characters using English letters, numbers, spaces or keyboard symbols.", 15, false);
+        label(content, "Keep the password separately. Enchiridion cannot recover it. Anyone who opens this file can copy it.", 15, false);
+        EditText first = pdfSecret(content, "PDF password");
+        EditText repeat = pdfSecret(content, "Repeat PDF password");
+        TextView status = label(content, "", 14, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = showDialog(new AlertDialog.Builder(this).setTitle("Protect this PDF")
+            .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Choose location", null).create());
+        dialog.setOnDismissListener(ignored -> {
+            dialogs.remove(dialog);
+            first.setText("");
+            repeat.setText("");
+        });
+        Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        submit.setOnClickListener(view -> {
+            if (locked || !resumed || pendingPdf != null) return;
+            String password = first.getText().toString();
+            if (!ReportPdf.validPassword(password) || !TextUtils.equals(password, repeat.getText())) {
+                status.setText("Check the password length, characters and both entries.");
+                return;
+            }
+            first.setText("");
+            repeat.setText("");
+            first.setEnabled(false);
+            repeat.setEnabled(false);
+            submit.setEnabled(false);
+            status.setText("Creating and checking your PDF…");
+            int token = generation;
+            PDF_WORK.execute(() -> {
+                try {
+                    byte[] encrypted = ReportPdf.create(getApplicationContext(), reviewed, password);
+                    runOnUiThread(() -> {
+                        if (!dialog.isShowing()) return;
+                        dialog.dismiss();
+                        if (token == generation && resumed && !locked && !isFinishing()) choosePdfFile(encrypted);
+                    });
+                } catch (Exception | LinkageError failure) {
+                    runOnUiThread(() -> {
+                        if (!dialog.isShowing()) return;
+                        dialog.dismiss();
+                        message("Could not protect this PDF. Try a shorter report. No file was saved.");
+                    });
+                }
+            });
+        });
+    }
+
+    private void choosePdfFile(byte[] encrypted) {
+        pendingPdf = encrypted;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf")
+                .putExtra(Intent.EXTRA_TITLE, "Report.pdf"), SAVE_PDF);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            pendingPdf = null;
+            message("Could not open the file picker.");
+        }
+    }
+
+    // The picker can outlive the activity. Never recreate a lost export from journal data.
+    private void finishPdfSave(int result, Intent intent) {
+        byte[] encrypted = pendingPdf;
+        pendingPdf = null;
+        if (result != RESULT_OK) return;
+        Uri file = intent == null ? null : intent.getData();
+        if (encrypted == null || file == null || !"content".equals(file.getScheme())) {
+            message("Export interrupted. Check for an empty file and try again.");
+            return;
+        }
+        PDF_WORK.execute(() -> {
+            try {
+                ReportPdf.save(getContentResolver(), file, encrypted);
+                runOnUiThread(() -> message("Password-protected PDF saved and checked."));
+            } catch (Exception failure) {
+                runOnUiThread(() -> message("Could not verify the PDF. Check the file before sharing."));
             }
         });
     }
