@@ -133,6 +133,84 @@ final class JournalFlowTests: XCTestCase {
         app.terminate()
     }
 
+    func testAppointmentDraftsStaySeparate() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU"]
+        app.launch()
+        let journal = app.navigationBars["Enchiridion"]
+        XCTAssertTrue(journal.waitForExistence(timeout: 10))
+        app.buttons["previous-day"].tap()
+        type("Private fictional entry", in: app.textViews["daily-writing"], name: "private entry")
+        let mood = app.buttons["Add mood"]
+        reveal(mood, name: "mood log")
+        mood.tap()
+        type("4", in: app.textFields["log-value"], name: "synthetic rating")
+        app.buttons["Save"].tap()
+
+        let editor = app.textViews["report-text"]
+        let save = app.buttons["save-report"]
+        var original = [String: String]()
+        let suffix = String(UUID().uuidString.prefix(5))
+        let gp = "GP " + suffix, psychologist = "Psychologist " + suffix
+        for name in [gp, psychologist] {
+            menu("Prepare for appointment")
+            XCTAssertTrue(app.navigationBars["Appointment"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Review"].isEnabled)
+            type(name, in: app.textFields["appointment-practitioner"], name: "practitioner")
+            let fields = app.descendants(matching: .any)
+            type("Routine check", in: fields["appointment-purpose"].firstMatch, name: "visit purpose")
+            type("Fictional priority", in: fields["appointment-priorities"].firstMatch, name: "priorities")
+            if name == gp {
+                let include = app.switches["report-include-Mood"].firstMatch
+                reveal(include, name: "include mood")
+                XCTAssertEqual(include.value as? String, "0")
+                include.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+                XCTAssertEqual(include.value as? String, "1")
+            }
+            app.buttons["Review"].tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 8))
+            let text = try XCTUnwrap(editor.value as? String)
+            XCTAssertEqual(text.contains("Mood"), name == gp)
+            XCTAssertFalse(text.contains("Private fictional entry") || text.contains("Water"))
+            XCTAssertTrue(text.contains(name) && text.contains("Fictional priority"))
+            original[name] = text
+            XCTAssertEqual(app.buttons["Preview dated evidence"].exists, name == gp)
+            reveal(app.buttons["Choose app"], name: "share control")
+            XCTAssertTrue(app.buttons["Choose app"].isEnabled)
+            save.tap()
+            XCTAssertTrue(journal.waitForExistence(timeout: 5))
+        }
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(journal.waitForExistence(timeout: 10))
+        menu("Report drafts")
+        func open(_ name: String) {
+            let button = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                          "report-draft-", name)).firstMatch
+            reveal(button, name: "saved draft")
+            button.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        }
+        open(gp)
+        XCTAssertEqual(editor.value as? String, original[gp])
+        XCTAssertFalse(app.buttons["Preview dated evidence"].exists)
+        type("Edited copy", in: editor, name: "edit GP draft")
+        save.tap()
+        open(psychologist)
+        XCTAssertEqual(editor.value as? String, original[psychologist])
+        type("Discard this amendment", in: editor, name: "temporary edit")
+        app.navigationBars["Review report"].buttons["Cancel"].tap()
+        app.buttons["Discard edits"].tap()
+        open(psychologist)
+        XCTAssertEqual(editor.value as? String, original[psychologist])
+        app.navigationBars["Review report"].buttons["Cancel"].tap()
+        open(gp)
+        XCTAssertTrue((editor.value as? String)?.contains("Edited copy") == true)
+        app.navigationBars["Review report"].buttons["Cancel"].tap()
+        app.navigationBars["Report drafts"].buttons["Close"].tap()
+        XCTAssertTrue(journal.waitForExistence(timeout: 5))
+    }
+
     func testSyntheticPlanAndSavedReply() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU", "-OfflinePlanFixture"]

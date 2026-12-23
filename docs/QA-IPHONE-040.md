@@ -1,17 +1,36 @@
 # iPhone 0.40 evidence log
 
-23 December 2026 · Source review only · Baseline 6d31ef5
+23 December 2026 · Development source 0.40 (40) · Android baseline 6d31ef5
 
-The iOS project still declares 0.15 (15). No physical iPhone or simulator result has been recorded for 0.40. Keep Android results separate.
+The iOS project moved from 0.15 (15) to 0.40 (40) for the first appointment report changes. The milestone remains open. No Xcode build, simulator run, physical iPhone or TestFlight result has been recorded for 0.40.
 
 | Journey | Current source | Evidence needed on physical devices |
 | --- | --- | --- |
 | First day | Daily writing and food and mood logs in Journal.swift. The simulator test now checks all three after relaunch. | New tester records a fictional meal, mood and sentence offline without coaching, reopens all three and finds a pattern. |
 | Recovery | JournalStore writes a protected local draft before the main file and offers retry. No portable recovery flow found. | Verify a file in Files, then independently restore with password and recovery key on a second phone. Compare dates, drafts, settings and summaries. Interrupt a write and simulate full storage. |
 | Privacy | Inactive scene covers and protected files exist. Independent PIN, biometric fallback and configurable lock controls remain open. | Interrupt editing, inspect the app switcher, cancel authentication, unlock and verify that writing survived. Check reauthentication before export. |
-| Reports | An editable AI summary copy exists. No independent appointment report drafts found. | Create separate GP and psychologist drafts. Edit one and check the other, exclude private writing and cancel sharing. |
+| Reports | Separate appointment reports and saved drafts now have offline model coverage. The simulator scenario is ready to run. | Verify the form, review, independent edits, deletion, share cancellation and inactive screens using the steps below. |
 | ChatGPT | Preview, sign-in, archive and withdrawal flows exist. Automated provider tests use fixtures. | Cancel a preview, check quota failure without automatic retry, deliberately send a fictional example and reopen exactly one new reply. |
 | Upgrade | Separate seed and reopen UI tests exist. | Update the same signed installation in place and compare the fictional records, consent and saved replies. |
+
+## Offline results
+
+Swift 6.1.2 on Debian arm64 ran `bash scripts/Check-iOS.sh --models` with fictional entries. The 55 appointment checks in [ios-reports.swift](../tests/ios-reports.swift) passed, including a second compilation in Swift 5 language mode with warnings treated as errors. They cover the following behaviours.
+
+- A 366-day leap year includes 29 February. A shorter comparison crosses Sydney’s daylight saving change. Each logged day contributes once. A logged zero and an unlogged day remain distinct. A missing baseline suppresses the difference.
+- An unreadable pending daily draft takes precedence over older readings and is flagged. The generated copy excludes food descriptions, private writing, unselected trackers and the dated evidence list.
+- GP and psychologist copies for the same year remain independent. An injected out-of-space error preserves earlier copies. Stale edits and deletions are rejected. A mismatched file ID leaves other drafts readable. A whole-journal AI preview excludes report drafts.
+
+The existing 51 review checks and the summary selection, sharing and draft tests passed. All 13 Swift app files are listed in the project. The app and UI test sources passed syntax parsing. SwiftUI type checking, the iOS file protection and backup exclusion flags, real disk failures and share sheet behaviour still need Apple hardware or tooling. The four offline export tests and 21 Node tests also passed.
+
+## Appointment walkthrough for iPhone
+
+1. Use a disposable test journal. Log fictional meals, mood and writing, then open **Menu → Prepare for appointment** with the phone offline. Enter a GP, purpose and priorities. Leave measurements off and review the agenda. Cancel to check the form is intact.
+2. Select Mood and Meals. Compare an equal period or use **Use previous visit**. Review the dates, coverage and missing baseline. **Preview dated evidence** should show only the selected readings and any unreadable dates. Inspect the report for private details and remove a line.
+3. Tap **Save draft**. Create a separate psychologist copy for the same dates. Relaunch, open **Menu → Report drafts**, edit one and cancel an edit to the other. Check both after another relaunch. Swipe left on one, cancel deletion, then delete it and check the remaining copy.
+4. In a fictional draft, give the local copy a distinct name and replace the report body with a short test sentence. Choose **Choose app**, inspect the preview and cancel without selecting a recipient. Verify the draft name, removed lines and dated evidence stayed out of the shared text. Inspect the app switcher from the form, editor and evidence list. Repeat with enlarged text.
+
+The simulator test `testAppointmentDraftsStaySeparate` covers creation, relaunch, editing and cancellation without selecting a share destination. Only the manual check opens the system share sheet. Drafts currently stay on this iPhone. Replacement-phone recovery remains open.
 
 ## Run order
 

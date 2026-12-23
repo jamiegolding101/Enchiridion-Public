@@ -169,6 +169,7 @@ struct DailyScreen: View {
     @State private var editing: LogItem?
     @State private var removing: UUID?
     @State private var showingCalendar = false
+    @State private var appointment: AppointmentDestination?
     private enum SummaryDestination: String, Identifiable {
         case overview, insights
         var id: String { rawValue }
@@ -240,6 +241,8 @@ struct DailyScreen: View {
                         ForEach(JournalPeriod.allCases) { period in
                             Button(period.label) { if journal.prepareToLeave() { reviewPeriod = period } }
                         }
+                        Button("Prepare for appointment") { if journal.prepareToLeave() { appointment = .prepare } }
+                        Button("Report drafts") { if journal.prepareToLeave() { appointment = .drafts } }
                         Button("AI summaries") { if journal.prepareToLeave() { summaryDestination = .overview } }
                     }
                 }
@@ -253,6 +256,9 @@ struct DailyScreen: View {
             }
             .sheet(isPresented: $showingCalendar) {
                 CalendarPicker(journal: journal)
+            }
+            .sheet(item: $appointment) { destination in
+                AppointmentScreen(destination: destination, root: try? journal.rootURL())
             }
             .sheet(item: $summaryDestination) { destination in
                 AISummariesScreen(journal: journal, quick: destination == .insights)

@@ -2,6 +2,8 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
+**iPhone 0.40 (40), source in progress** · [Appointment reports, test results and remaining device checks](docs/QA-IPHONE-040.md)
+
 **Android 0.39 (48), development build** · [Reminders and consent](docs/QA-ANDROID-039.md) · [Multi-year checks](docs/QA-ANDROID-038.md) · [Pilot and upgrade checks](docs/QA-ANDROID-037.md) · [Onboarding and ChatGPT checks](docs/QA-ANDROID-036.md) · [Privacy and recovery checks](docs/QA-ANDROID-035.md) · [Two-phone recovery results](docs/QA-ANDROID-034.md) · [Practitioner reports and backup guide](docs/TESTER-GUIDE.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)
 
 Start with the [product vision](docs/PRODUCT-VISION.md) for the priorities behind daily writing, honest whole-journal insights and graphs.
@@ -79,7 +81,11 @@ Open the `android` folder in Android Studio. Use Android SDK Platform 35, Androi
 
 On a test phone, enter a daily goal, close and reopen the app offline, then visit the next day and check the goal. Confirm it disappears from subsequent days. Log a meal, a snack and a custom water amount. Check the weekly and monthly values and verify that food descriptions are visible only in the daily log. Set a test reminder a few minutes ahead and open the entry from the notification. Repeat with Android notification permission disabled and re-enabled.
 
-## iOS 0.15 source checkpoint
+## iPhone 0.40 source checkpoint
+
+**Menu → Prepare for appointment** builds an editable report offline. Enter the purpose and priorities, choose optional measurements and inspect the dated evidence. **Save draft** keeps an independent copy in **Menu → Report drafts**. Changes to your journal won’t alter that copy. **Choose app** hands the reviewed text to the iPhone share sheet. Check the text and recipient before sending. Draft names and dated evidence stay on the phone unless you type those details into the report.
+
+With Swift installed on Linux or macOS, `bash scripts/Check-iOS.sh --models` runs the offline report, review and summary checks and parses the Swift sources. The [0.40 evidence log](docs/QA-IPHONE-040.md) tracks recovery, privacy, build and physical testing still required before an iPhone pilot.
 
 The iPhone source now includes **Menu → Weekly, Monthly, Quarterly and Yearly**. Reviews have saved intentions, checkable goals, separate reflection answers, chart values with missing-day coverage and links to the entries being reviewed. Unfinished daily goals carry forward; completing one records the result on that day and stops later rollover. Earlier free-text daily goals remain available. Sleep and Energy join the built-in trackers, Water supports mL, and Socialising offers Yes/No. Custom habits, targets and journal reminders remain Android-only.
 

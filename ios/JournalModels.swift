@@ -118,26 +118,37 @@ enum DailyNoteArchive {
 
     static func read(from root: URL, ending date: Date, fullHistory: Bool, calendar: Calendar,
                      starting: Date? = nil) throws -> [DatedDailyNote] {
-        let manager = FileManager.default
-        guard manager.fileExists(atPath: root.path) else { return [] }
-
         let end = calendar.startOfDay(for: date)
         guard let recentStart = calendar.date(byAdding: .day, value: -29, to: end) else { return [] }
+        let start = starting.map { calendar.startOfDay(for: $0) }
+        let files = try dailyFiles(in: root, from: fullHistory ? start : max(recentStart, start ?? recentStart),
+                                   through: end, calendar: calendar)
+        let decoder = JSONDecoder()
+        return try files.map { day, file in
+            DatedDailyNote(day: day, note: try decoder.decode(DailyNote.self, from: Data(contentsOf: file)))
+        }
+    }
+
+    // Select the same file for every reader. A pending daily draft takes
+    // precedence even if it turns out to be unreadable.
+    static func dailyFiles(in root: URL, from start: Date?, through end: Date,
+                           calendar: Calendar) throws -> [(day: Date, file: URL)] {
         let formatter = dateFormatter(calendar: calendar)
-        let files = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        let files: [URL]
+        do {
+            files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
+        }
         var filesByDay: [Date: URL] = [:]
         for file in files {
             let kind = file.pathExtension
             guard kind == "json" || kind == "draft" else { continue }
             let key = file.deletingPathExtension().lastPathComponent
             guard let day = formatter.date(from: key), formatter.string(from: day) == key,
-                  day <= end, fullHistory || day >= recentStart,
-                  starting == nil || day >= calendar.startOfDay(for: starting!) else { continue }
+                  day <= end, day >= (start ?? .distantPast) else { continue }
             if filesByDay[day] == nil || kind == "draft" { filesByDay[day] = file }
         }
-        let decoder = JSONDecoder()
-        return try filesByDay.sorted(by: { $0.key < $1.key }).map { day, file in
-            DatedDailyNote(day: day, note: try decoder.decode(DailyNote.self, from: Data(contentsOf: file)))
-        }
+        return filesByDay.sorted(by: { $0.key < $1.key }).map { ($0.key, $0.value) }
     }
 }
