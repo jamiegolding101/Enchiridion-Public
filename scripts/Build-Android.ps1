@@ -105,6 +105,9 @@ if ($JournalQA -or $UpgradeQA) {
     if ($JournalQA) {
         $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
+    if ($PdfQA) {
+        $manifest = $manifest.Replace('</application>', '<activity android:name=".PdfPickerChecks" android:exported="false"/></application>')
+    }
     # This private picker test belongs only to the synthetic replacement-phone app.
     if ($RecoveryQA) {
         $manifest = $manifest.Replace('</application>', '<activity android:name=".DriveCheckActivity" android:exported="false"/></application>')

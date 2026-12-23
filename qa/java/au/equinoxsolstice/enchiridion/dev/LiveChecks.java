@@ -2659,9 +2659,13 @@ public final class LiveChecks extends Instrumentation {
         expect(!keys.containsAlias("enchiridion.automatic.v1"), "device key removed");
     }
 
-    // Exercise the real editor, but replace the system picker with a private test document.
+    // The quick check uses a private document. The device phases use Android's actual picker.
     private void pdfEditor(Context context) throws Exception {
-        launch();
+        boolean realPicker = !"pdf".equals(phase);
+        if (realPicker) {
+            app = (PdfPickerChecks) startActivitySync(new Intent(context, PdfPickerChecks.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        } else launch();
         java.lang.reflect.Method editor = JournalActivity.class.getDeclaredMethod("reportEditor",
             String.class, String.class, ReportDraft.class, Runnable.class, Runnable.class);
         editor.setAccessible(true);
@@ -2671,7 +2675,7 @@ public final class LiveChecks extends Instrumentation {
             } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
         });
         awaitBackupView("Summary to share");
-        type("Summary to share", "Only this fictional edit should appear.");
+        type("Summary to share", realPicker ? PdfPickerChecks.report() : "Only this fictional edit should appear.");
         tap("Save password-protected PDF");
         awaitBackupView("PDF password");
         type("PDF password", "Fictional PDF check");
@@ -2685,6 +2689,14 @@ public final class LiveChecks extends Instrumentation {
         type("PDF password", "Fictional PDF check");
         type("Repeat PDF password", "Fictional PDF check");
 
+        if (realPicker) {
+            tap("Choose location");
+            PdfPickerChecks activity = (PdfPickerChecks) app;
+            expect(activity.returned.await(4, TimeUnit.MINUTES), "picker returned");
+            pdfQueue().submit(() -> {}).get(60, TimeUnit.SECONDS);
+            activity.checkResult(phase);
+            return;
+        }
         android.content.IntentFilter filter = new android.content.IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
         filter.addCategory(Intent.CATEGORY_OPENABLE);
         filter.addDataType("application/pdf");
@@ -2715,11 +2727,13 @@ public final class LiveChecks extends Instrumentation {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
-            if ("pdf".equals(phase) && "au.equinoxsolstice.enchiridion.pdf.journalqa".equals(c.getPackageName())) {
+            if ("au.equinoxsolstice.enchiridion.pdf.journalqa".equals(c.getPackageName())) {
                 expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline PDF test");
-                pdfEditor(c);
-                PdfChecks.run(c);
-                result.putString("checks", "Passed PDF creation, pagination and password checks");
+                if (Arrays.asList("pdf","pdf-local","pdf-drive","pdf-cancel").contains(phase)) {
+                    pdfEditor(c);
+                    if ("pdf".equals(phase)) PdfChecks.run(c);
+                } else PdfPickerChecks.reader(this, phase);
+                result.putString("checks", "Passed " + phase);
                 finish(Activity.RESULT_OK, result);
                 return;
             }

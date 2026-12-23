@@ -28,7 +28,7 @@ import java.util.*;
 import java.util.function.Consumer;
 import org.json.*;
 
-public final class JournalActivity extends Activity {
+public class JournalActivity extends Activity {
     private static final int INK = 0xff20352f, GREEN = 0xff19634f, MUTED = 0xff51675e;
     private static final int PAPER = 0xffb5cbbd, CARD = 0xffc9dbce, WASH = 0xffdfede4, EDGE = 0xff708e7e;
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("d MMM");

@@ -86,8 +86,11 @@ final class ReportPdf {
         TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         body.setTextSize(12);
         body.setColor(0xff20352f);
-        StaticLayout layout = StaticLayout.Builder.obtain(report, 0, report.length(), body, 495)
-            .setLineSpacing(4, 1).setIncludePad(true).build();
+        // A final Enter in the editor should never create a blank last page.
+        int length = report.length();
+        while (length > 0 && Character.isWhitespace(report.charAt(length - 1))) length--;
+        StaticLayout layout = StaticLayout.Builder.obtain(report, 0, length, body, 495)
+            .setLineSpacing(3, 1).setIncludePad(true).build();
         PdfDocument pdf = new PdfDocument();
         try {
             int line = 0;
@@ -98,6 +101,10 @@ final class ReportPdf {
                 int end = line;
                 while (end < layout.getLineCount() && layout.getLineBottom(end) - top <= 650) end++;
                 if (end == line) throw new IOException("Line exceeds page");
+                // If just one or two lines would spill over, keep the closing
+                // paragraph with some context on the last page.
+                int remaining = layout.getLineCount() - end;
+                if (remaining > 0 && remaining < 3 && end - line > 6) end -= 3 - remaining;
                 PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(595, 842, number).create());
                 try {
                     Canvas canvas = page.getCanvas();

@@ -26,5 +26,27 @@ final class PdfChecks {
         try (FileOutputStream output = context.openFileOutput("fixture.pdf", Context.MODE_PRIVATE)) {
             output.write(pdf);
         }
+        checkLongReport(context, password);
+    }
+
+    // Exercise the editor limit and a long word that must wrap without spaces.
+    private static void checkLongReport(Context context, String password) throws Exception {
+        StringBuilder report = new StringBuilder();
+        for (int i = 0; i < 400; i++) report.append('W');
+        while (report.length() < ReportDraft.MAX_TEXT) report.append(" Fictional walk beside the river.");
+        String ending = " End of maximum length example.";
+        report.setLength(ReportDraft.MAX_TEXT - ending.length());
+        report.append(ending);
+        byte[] bytes = ReportPdf.create(context, report.toString(), password);
+        try (PDDocument document = PDDocument.load(bytes, password)) {
+            if (document.getNumberOfPages() < 5) throw new AssertionError("long report truncated");
+        }
+        try (FileOutputStream out = context.openFileOutput("long.pdf", Context.MODE_PRIVATE)) {
+            out.write(bytes);
+        }
+        try {
+            ReportPdf.create(context, report + "!", password);
+            throw new AssertionError("oversized report accepted");
+        } catch (IllegalArgumentException expected) { /* One character over the limit. */ }
     }
 }
