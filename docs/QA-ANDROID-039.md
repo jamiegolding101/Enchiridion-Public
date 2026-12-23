@@ -37,10 +37,12 @@ To repeat the reminders phase, use the isolated OnboardingQA app with the first-
 
 Both phones also passed 58 annual history checks in the separate offline pilot QA build, with 16 daily reopen checks before and after. Both owner apps upgraded in place from 0.38, reopened earlier fictional replies, retained sign-in, cancelled a preview and loaded the live model list without sending any example text.
 
-## Live confirmation pending
+## Live confirmation passed
 
 The A069 lost its USB connection during the live phase. The T450H timed out without detecting a new reply. On retry the owner reported tapping Send on both phones. USB disconnected again on the A069 and the T450H archive still contained the three earlier replies. This does not establish whether a request reached the provider.
 
 The owner-only runner now records the archive count before a live check and a flag when a validated fictional request starts. Reopen compares the count and checks the latest fictional label without printing any reply. This allows verification after USB loss. The test metadata contains no account, prompt or response text.
 
 Keep the existing owner036 application ID and signing key. Update the installed app in place. The two current offline instrumentation packages have no launcher entries. Both phones have one Enchiridion launcher after removal of the older builds with Android's keep-data option.
+
+On 23 December 2026 the final retry passed on the A069 and T450H. Both phones retained sign-in and reopened three previous fictional replies before the test. Each cancelled the first preview, loaded the live model list and waited for the owner to send the fictional example. Each saved exactly one new reply. A fresh process on each phone verified the fictional label, nonempty reply, absence of an outgoing prompt field and archive growth from three to four. No personal journal entries were used.
