@@ -67,6 +67,28 @@ This is a separate Android test app. The owner app and Sharing demo do not conne
 
 [The service](../backend/sharing.mjs) checks each request against host-issued identities. Replacement changes the address and preserves the deadline. A missing directory record pauses access. An observed change of practice, verification loss or shared mailbox ends access. [Account authentication](../backend/accounts.mjs) checks passwords against individually salted scrypt hashes. Five failed attempts suspend sign-in for that account until the oldest failure leaves the one-minute window. Sessions expire after 15 minutes and end on logout or server restart. A successful sign-in identifies an account. The practice directory is still fictional.
 
+### Practitioner verification and consent
+
+[The fictional practice](../backend/phones.mjs) issues a random code to Sam Reed and gives the server its digest. This simulates an independent practice check. The code expires after ten minutes. [The verification service](../backend/practitioners.mjs) accepts it once from the matching signed-in individual only. It checks the fictional registration, practice, membership identifier and validity period. A colleague or shared inbox cannot complete the check. No professional register, external identity provider or real practitioner has been contacted.
+
+Verification persists across ordinary restarts. The service checks the current directory on every report open and invitation replacement. Changing the membership identifier prevents an old approval from carrying over when someone leaves and rejoins. Practitioner recovery and disaster restoration require fresh verification. The trial operator is responsible for issuing a new code through the simulated separate channel.
+
+[The Android review screen](../qa/java/au/equinoxsolstice/enchiridion/dev/SharingReviewActivity.java) shows the single fictional report, recipient, practice, appointment purpose and one-hour duration. Approval and alerts start unchecked. The signed-in owner can inspect the consent receipt, change alerts and revoke future access. The receipt records version, approval time, expiry, recipient, practice, purpose and status. Replacing the invitation preserves the original expiry. Revoking access does not recall saved copies.
+
+### Access notifications
+
+The signed-in owner's inbox receives generic notices for an opening, expiry, withdrawal or observed membership loss. An unread notice contains a random ID, event type and time. The newest event replaces the older notice for that approval. Marking a stale notice as read cannot hide a newer event. Muting clears the pending notice and leaves access history intact. The inbox returns the latest 20 pending notices per request. Expiry is evaluated on access or inbox refresh.
+
+These are in-app notices retrieved on demand. There is no background push, email or lock-screen delivery. The phone runner drives the review and inbox screens using Android instrumentation. They are separate from the everyday journal and from manual account recovery.
+
+### Squarespace practitioner preview
+
+The contributor-only page at `/practitioner-preview` sits under Not Linked. It is disabled for visitors with no page password. Its static fictional timeline explains the approved summary, opening and early withdrawal. Squarespace receives no report content, invitation addresses, practice verification codes or app sessions. The demonstration has no sign-in or live dashboard connection.
+
+### Two-phone verification and consent trial · 24 December 2026 AEDT
+
+A069 and T450H passed 40 scenarios in each direction. The runner checked wrong and reused practice codes, another practitioner, owner-only receipts, explicit approval, marking notices read, muting, revoking, expiry and fresh verification after disaster restore. It removed the temporary USB routes and disposable database and key. Both backup scheduling hashes were identical before and after. Both jobs remained queued in their original windows. The second natural write was still pending.
+
 ### Encrypted storage and restart checks
 
 [The vault](../backend/vault.mjs) encrypts a snapshot containing the account records, recent failures, approvals, fictional report copies, invitation addresses, access events and latest observed time. SQLite stores the AES-256-GCM ciphertext, fresh nonce and authentication tag. A nonce is a value used for one encryption. The tag lets the service reject a changed record or incorrect key. A transaction commits the decision and history together before returning success. One snapshot is suitable for this small trial. It does not provide rollback protection against replacing the whole database with an older valid version.

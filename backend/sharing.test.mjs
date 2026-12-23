@@ -4,9 +4,10 @@ import { createSharing } from './sharing.mjs';
 
 const approval = {
   approved: true, practice: 'fern', recipient: 'sam', hours: 1,
+  membership: 'fern-1', purpose: 'Appointment preparation', alerts: true,
   report: 'Fictional Sam walked by the river.'
 };
-const person = { verified: true, type: 'individual', practice: 'fern' };
+const person = { verified: true, registration: 'fictional', membership: 'fern-1', name: 'Sam Reed', type: 'individual', practice: 'fern' };
 
 function fixture() {
   const directory = new Map([['sam', person]]);

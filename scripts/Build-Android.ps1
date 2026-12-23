@@ -118,6 +118,7 @@ if ($JournalQA -or $UpgradeQA) {
         $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
     if ($BackendQA) {
+        $manifest = $manifest.Replace('</application>', '<activity android:name=".SharingReviewActivity" android:exported="false"/></application>')
         $manifest = $manifest.Replace('</application>', '<activity android:name=".AccountRecoveryActivity" android:exported="false" android:windowSoftInputMode="adjustResize|stateAlwaysHidden"/></application>')
     }
     if ($PdfQA) {

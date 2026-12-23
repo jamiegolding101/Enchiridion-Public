@@ -1,3 +1,4 @@
+import { verifiedDirectory, verifyPractitioner } from './practitioners.mjs';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { openVault } from './vault.mjs';
 import { createSharing } from './sharing.mjs';
@@ -52,6 +53,7 @@ export function resetRestoredAccounts(state) {
   }));
   const replacements = provision(kits).accounts;
   replacements.forEach((account, index) => {
+    account.usedProofs = state.accounts[index].usedProofs ?? [];
     account.generation = (state.accounts[index].generation ?? 0) + 1;
   });
   state.accounts = replacements;
@@ -114,6 +116,7 @@ export function accountService({ path, key, accounts, directory, now = Date.now 
       account.salt = randomBytes(16).toString('hex');
       account.hash = passwordHash(body.newPassword, account.salt).toString('hex');
       account.generation++;
+      delete account.verifiedPractice;
       account.failures = [];
       account.recoveryFailures = [];
       return true;
@@ -143,8 +146,10 @@ export function accountService({ path, key, accounts, directory, now = Date.now 
         sessions.delete(token);
         return denied();
       }
+      if (action === 'verify') return verifyPractitioner(current, directory, body, state.latest);
+      const verified = verifiedDirectory(state.accounts, directory, state.latest);
       const grants = new Map(state.grants);
-      const share = createSharing({ sessions, directory, grants, clock: state, now: () => state.latest });
+      const share = createSharing({ sessions, directory: verified, grants, clock: state, now: () => state.latest });
       const result = share(token, action, body);
       state.grants = [...grants];
       return result;

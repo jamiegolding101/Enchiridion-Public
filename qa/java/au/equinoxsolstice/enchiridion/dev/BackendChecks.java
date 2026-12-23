@@ -58,7 +58,7 @@ final class BackendChecks {
             if (!request.delete()) throw new Exception("Could not remove trial input");
         }
         String action = trial.getString("action");
-        if (!action.matches("create|open|replace|revoke|history|recover")) throw new Exception("Unknown action");
+        if (!action.matches("create|open|replace|revoke|history|recover|verify|consent|alerts|inbox|review")) throw new Exception("Unknown action");
         if ("recover".equals(action)) {
             checkRecovery(runner, trial);
             result.putString("checks", "Passed backend");
@@ -78,15 +78,73 @@ final class BackendChecks {
             if (!token.matches("[a-f0-9]{64}")) throw new Exception("Invalid session");
         }
         JSONObject body = trial.getJSONObject("body");
-        if ("create".equals(action)) body.put("report", "Fictional Sam walked by the river.");
+        if ("create".equals(action)) {
+            JSONObject preview = post(trial, "review", new JSONObject().put("recipient", body.getString("recipient")), token, 200);
+            if (!"Sam Reed".equals(preview.getString("name")) || !"fern".equals(preview.getString("practice"))
+                    || !"Fictional Sam walked by the river.".equals(preview.getString("report"))
+                    || !"Appointment preparation".equals(preview.getString("purpose")))
+                throw new Exception("Wrong approval preview");
+            boolean alerts = reviewScreen(runner, preview, "create");
+            body.put("approved", true).put("alerts", alerts).put("hours", 1);
+            for (String field : new String[]{"report", "membership", "purpose", "practice"})
+                body.put(field, preview.getString(field));
+        }
+        if ("revoke".equals(action) && trial.getInt("expected") == 200) {
+            JSONObject consent = post(trial, "consent", body, token, 200);
+            if (consent.getBoolean("ended") || consent.getInt("version") != 1
+                    || consent.getLong("expires") - consent.getLong("approvedAt") != 3600000)
+                throw new Exception("Wrong consent receipt");
+            reviewScreen(runner, consent, "revoke");
+        }
         int status = trial.getInt("expected");
         JSONObject reply = post(trial, action, body, token, status);
+        if (status == 200 && "inbox".equals(action)) {
+            org.json.JSONArray notices = reply.getJSONArray("notices");
+            String kind = trial.getString("events");
+            if (notices.length() != ("empty".equals(kind) ? 0 : 1)) throw new Exception("Wrong notice count");
+            if (notices.length() == 1) {
+                JSONObject event = notices.getJSONObject(0);
+                if (event.length() != 3 || !kind.equals(event.getString("kind")) || event.getLong("at") <= 0)
+                    throw new Exception("Unexpected notice details");
+                reviewScreen(runner, event, "inbox");
+                JSONObject ack = new JSONObject().put("id", event.getString("id"));
+                post(trial, "ack", ack, token, 200);
+                post(trial, "ack", ack, token, 404);
+            }
+        }
+        if ("verify".equals(action) && status == 200 && !reply.getBoolean("verified"))
+            throw new Exception("Missing practitioner verification");
+        if ("alerts".equals(action) && status == 200 && reply.getBoolean("alerts") != body.getBoolean("enabled"))
+            throw new Exception("Incorrect notification setting");
         if (token != null) {
             post(trial, "logout", new JSONObject(), token, 200);
             post(trial, "history", new JSONObject(), token, 401);
         }
         if (status == 200) verifyReply(action, trial, reply, result);
         result.putString("checks", "Passed backend");
+    }
+
+    private static boolean reviewScreen(Instrumentation runner, JSONObject details, String action) throws Exception {
+        Intent intent = new Intent(runner.getTargetContext(), SharingReviewActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        SharingReviewActivity screen = (SharingReviewActivity) runner.startActivitySync(intent);
+        try {
+            runner.runOnMainSync(() -> {
+                if ("inbox".equals(action)) screen.notice(details);
+                else screen.review(details, "revoke".equals(action));
+            });
+            if (screen.confirmed != null && (screen.confirmed.isChecked() || screen.submit.isEnabled()))
+                throw new Exception("Consent was preselected");
+            runner.runOnMainSync(() -> {
+                if (screen.alerts != null) screen.alerts.performClick();
+                if (screen.confirmed != null) screen.confirmed.performClick();
+                screen.submit.performClick();
+            });
+            if (!screen.accepted) throw new Exception("Action was not confirmed");
+            return screen.alerts != null && screen.alerts.isChecked();
+        } finally {
+            runner.runOnMainSync(screen::finish);
+        }
     }
 
     private static void recoveryForm(Instrumentation runner, JSONObject trial) throws Exception {

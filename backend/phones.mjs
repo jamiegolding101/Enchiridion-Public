@@ -1,3 +1,4 @@
+import { proofDigest } from './practitioners.mjs';
 // Run from the repository root after Build-Android.ps1 -BackendQA.
 import { execFile, spawnSync, fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -68,6 +69,20 @@ let accounts = [
 // Simulate an offline recovery kit for each fictional user.
 for (const account of accounts) account.recoveryCodes = [secret(), secret()];
 let offset = 0;
+let practiceCode;
+let practiceRecord;
+
+// Simulate a fictional practice verifying an individual through a separate channel.
+function issuePracticeCode() {
+  practiceCode = secret();
+  const now = Date.now() + offset;
+  practiceRecord = {
+    type: 'individual', registered: true, name: 'Sam Reed', practice: 'fern',
+    registration: 'fictional-01', membership: 'fern-sam-1', until: now + 86400000,
+    digest: proofDigest(practiceCode), codeUntil: now + 600000
+  };
+}
+issuePracticeCode();
 let child;
 let port = 0;
 
@@ -90,7 +105,7 @@ async function startServer() {
     child.once('exit', () => reject(new Error('Server startup failed')));
     child.once('error', reject);
   });
-  child.send({ ...active, accounts: port ? undefined : accounts, tls, port, offset });
+  child.send({ ...active, accounts: port ? undefined : accounts, tls, port, offset, practitioner: practiceRecord });
   port = await ready;
   console.log('Trial process ready');
 }
@@ -149,6 +164,7 @@ async function simulateLoss() {
     retire(active);
     active = null;
     const next = newLocation();
+    issuePracticeCode();
     accounts = restoreDisasterBackup(backup, recoveryKey, next);
     active = next;
     await startServer();
@@ -162,13 +178,27 @@ async function simulateLoss() {
 async function exercise(sender, reader) {
   const owner = { role: 'owner', id: sender.model };
   const practitioner = { role: 'practitioner', id: 'sam' };
-  const approval = { approved: true, hours: 1, recipient: 'sam', practice: 'fern' };
+  const approval = { recipient: 'sam' };
+  issuePracticeCode();
+  // A new practice membership requires fresh verification, even on the same account.
+  practiceRecord.membership = 'fern-' + sender.model;
+  await startServer();
+  await check(sender, owner, 'review', approval, 404);
+  await check(reader, practitioner, 'verify', { code: secret() }, 404);
+  await check(reader, { role: 'practitioner', id: 'colleague' }, 'verify', { code: practiceCode }, 404);
+  await check(reader, practitioner, 'verify', { code: practiceCode }, 200);
+  await check(reader, practitioner, 'verify', { code: practiceCode }, 404);
   await check(sender, { ...owner, wrongPassword: true }, 'history', {}, 401);
   const original = await check(sender, owner, 'create', approval, 200);
   await startServer();
   await check(reader, null, 'open', original, 401);
   await check(reader, { role: 'practitioner', id: 'colleague' }, 'open', original, 404);
   await check(reader, practitioner, 'open', original, 200);
+  await check(reader, practitioner, 'inbox', {}, 404);
+  await check(reader, { role: 'owner', id: reader.model }, 'consent', original, 404);
+  await check(sender, owner, 'inbox', {}, 200, 'opened');
+  await check(sender, owner, 'inbox', {}, 200, 'empty');
+  await check(sender, owner, 'alerts', { ...original, enabled: false }, 200);
   await check(reader, { role: 'owner', id: reader.model }, 'revoke', original, 404);
   // Use the other phone as a replacement device, then return to the original.
   const record = accounts.find(account => account.id === owner.id);
@@ -183,7 +213,10 @@ async function exercise(sender, reader) {
   await rotateTrialKey();
   await check(reader, practitioner, 'open', original, 404);
   await check(reader, practitioner, 'open', replacement, 200);
+  await check(sender, owner, 'inbox', {}, 200, 'empty');
+  await check(sender, owner, 'alerts', { ...replacement, enabled: true }, 200);
   await check(sender, owner, 'revoke', replacement, 200);
+  await check(sender, owner, 'inbox', {}, 200, 'revoked');
   const pending = await check(sender, owner, 'create', approval, 200);
   await simulateLoss();
   await check(sender, { ...owner, previous: record.password, wrongPassword: true }, 'history', pending, 401);
@@ -194,11 +227,14 @@ async function exercise(sender, reader) {
   await check(sender, owner, 'history', pending, 200, 'approved,restore-closed');
   await check(reader, practitioner, 'open', replacement, 404);
   await check(sender, owner, 'history', replacement, 200, 'approved,opened,replaced,opened,revoked');
+  await check(sender, owner, 'review', approval, 404);
+  await check(reader, practitioner, 'verify', { code: practiceCode }, 200);
   const temporary = await check(sender, owner, 'create', approval, 200);
   offset += 3600000; // Only the server's fictional clock changes.
   await startServer();
   await check(reader, practitioner, 'open', temporary, 404);
   await check(sender, owner, 'history', temporary, 200, 'approved,expired');
+  await check(sender, owner, 'inbox', {}, 200, 'expired');
   console.log('Passed', sender.model, 'to', reader.model);
 }
 

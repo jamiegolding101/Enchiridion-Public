@@ -21,20 +21,38 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     return success({ link, expires: grant.expires });
   }
 
+  function review(body) {
+    if (!exactFields(body, ['recipient'])) return unavailable(400);
+    const person = directory.get(body.recipient);
+    if (!person?.verified || person.type !== 'individual') return unavailable(404);
+    return success({ name: person.name, membership: person.membership, practice: person.practice,
+      report: sample, purpose: 'Appointment preparation' });
+  }
+
   function approve(owner, body, time) {
-    if (!exactFields(body, ['recipient', 'practice', 'approved', 'hours', 'report'])
-        || body.approved !== true || body.report !== sample || ![1, 24, 168].includes(body.hours))
+    if (!exactFields(body, ['recipient', 'practice', 'approved', 'hours', 'report', 'membership', 'purpose', 'alerts'])
+        || typeof body.alerts !== 'boolean' || body.purpose !== 'Appointment preparation' || body.approved !== true || body.report !== sample || ![1, 24, 168].includes(body.hours))
       return unavailable(400);
     const person = directory.get(body.recipient);
-    if (!person?.verified || person.type !== 'individual' || person.practice !== body.practice)
+    if (!person?.verified || person.type !== 'individual' || person.practice !== body.practice
+        || !person.membership || person.membership !== body.membership)
       return unavailable(404);
     return newLink({
+      version: 1, approvedAt: time, purpose: body.purpose, alerts: body.alerts,
+      membership: person.membership, name: person.name, registration: person.registration,
       owner, recipient: body.recipient, practice: body.practice, report: body.report,
       expires: time + body.hours * 3600000, events: ['approved'], ended: false
     });
   }
 
+  // Keep at most one pending notice per approval. A newer event receives a
+  // new ID so acknowledging an earlier notice cannot hide it.
+  function notify(grant, kind) {
+    if (grant.alerts) grant.notice = { id: randomUUID(), kind, at: clock.latest };
+  }
+
   function endAccess(grant, reason) {
+    notify(grant, reason);
     grant.events.push(reason);
     grant.ended = true;
     delete grant.report;
@@ -45,11 +63,28 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     const actor = sessions.get(token);
     if (!actor) return unavailable(401);
     const latestTime = clock.latest = Math.max(clock.latest, now());
+    if (action === 'inbox' || action === 'ack') {
+      if (actor.role !== 'owner') return unavailable(404);
+      if (!exactFields(body, action === 'ack' ? ['id'] : [])) return unavailable(400);
+      const notices = [];
+      for (const entry of grants.values()) {
+        if (entry.owner !== actor.id) continue;
+        if (!entry.ended && latestTime >= entry.expires) endAccess(entry, 'expired');
+        if (action === 'ack' && entry.notice && entry.notice.id === body.id) {
+          delete entry.notice;
+          return success({ read: true });
+        }
+        if (entry.notice) notices.push(entry.notice);
+      }
+      if (action === 'ack') return unavailable(404);
+      return success({ notices: notices.sort((a, b) => b.at - a.at).slice(0, 20) });
+    }
+    if (action === 'review') return actor.role === 'owner' ? review(body) : unavailable(404);
     if (action === 'create') {
       if (actor.role !== 'owner') return unavailable(404);
       return approve(actor.id, body, latestTime);
     }
-    if (!exactFields(body, ['link'])) return unavailable(400);
+    if (!exactFields(body, action === 'alerts' ? ['link', 'enabled'] : ['link'])) return unavailable(400);
     const grant = grants.get(body.link);
     if (!grant) return unavailable(404);
     const owner = actor.role === 'owner' && actor.id === grant.owner;
@@ -57,8 +92,18 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     if (action === 'open' ? !recipient : !owner) return unavailable(404);
 
     if (!grant.ended && latestTime >= grant.expires) endAccess(grant, 'expired');
+    if (action === 'consent') return success({
+      name: grant.name, practice: grant.practice, purpose: grant.purpose, approvedAt: grant.approvedAt,
+      expires: grant.expires, alerts: grant.alerts, ended: grant.ended, version: grant.version
+    });
     if (action === 'history') return success({ events: [...grant.events] });
     if (grant.ended) return unavailable(404);
+    if (action === 'alerts') {
+      if (typeof body.enabled !== 'boolean') return unavailable(400);
+      grant.alerts = body.enabled;
+      if (!grant.alerts) delete grant.notice;
+      return success({ alerts: grant.alerts });
+    }
     // Owners can still revoke while the practice directory is unavailable.
     if (action === 'revoke') {
       endAccess(grant, 'revoked');
@@ -67,7 +112,9 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
 
     const person = directory.get(grant.recipient);
     if (!person) return unavailable(404);
-    if (!person.verified || person.type !== 'individual' || person.practice !== grant.practice) {
+    if (!person.verified || person.type !== 'individual' || person.practice !== grant.practice
+        || !grant.membership || person.membership !== grant.membership
+        || person.name !== grant.name || person.registration !== grant.registration) {
       endAccess(grant, 'membership-ended');
       return unavailable(404);
     }
@@ -78,6 +125,7 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     }
     if (action !== 'open') return unavailable(404);
     grant.events.push('opened');
+    notify(grant, 'opened');
     return success({ report: grant.report });
   };
 }
@@ -91,7 +139,7 @@ export function sharingServer(tls, handle) {
       });
       response.end(JSON.stringify(body));
     }
-    const route = /^\/v1\/(recover|login|logout|create|open|replace|history|revoke)$/.exec(request.url);
+    const route = /^\/v1\/(verify|consent|alerts|inbox|ack|review|recover|login|logout|create|open|replace|history|revoke)$/.exec(request.url);
     if (!route || request.method !== 'POST') return send(unavailable(404));
     if (request.headers['content-type'] !== 'application/json') return send(unavailable(415));
     const credentials = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.authorization ?? '');

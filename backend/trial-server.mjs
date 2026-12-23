@@ -3,8 +3,8 @@ import { loadProtectedKey } from './windows-key.mjs';
 import { accountService } from './accounts.mjs';
 import { sharingServer } from './sharing.mjs';
 
-process.once('message', ({ path, keyId, accounts, tls, port, offset }) => {
-  const directory = new Map([['sam', { type: 'individual', verified: true, practice: 'fern' }]]);
+process.once('message', ({ path, keyId, accounts, tls, port, offset, practitioner }) => {
+  const directory = new Map([['sam', practitioner]]);
   const key = loadProtectedKey(keyId);
   const service = accountService({ path, key, accounts, directory, now: () => Date.now() + offset });
   const server = sharingServer(tls, service.handle);

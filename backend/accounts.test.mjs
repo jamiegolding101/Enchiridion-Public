@@ -5,10 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { proofDigest } from './practitioners.mjs';
 import { accountService } from './accounts.mjs';
 import { openVault } from './vault.mjs';
 
 const approval = { approved: true, hours: 1, recipient: 'sam', practice: 'fern',
+  membership: 'fern-1', purpose: 'Appointment preparation', alerts: true,
   report: 'Fictional Sam walked by the river.' };
 
 function fixture(t) {
@@ -18,12 +20,18 @@ function fixture(t) {
   const codes = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
   const owner = { id: 'fictional-owner', password: randomBytes(24).toString('hex') };
   const reader = { id: 'sam', password: randomBytes(24).toString('hex') };
-  const directory = new Map([['sam', { verified: true, type: 'individual', practice: 'fern' }]]);
+  const code = randomBytes(32).toString('hex');
+  const directory = new Map([['sam', {
+    name: 'Sam Reed', registration: 'fictional', membership: 'fern-1', registered: true,
+    type: 'individual', practice: 'fern', until: 86400000, digest: proofDigest(code), codeUntil: 600000
+  }]]);
   let time = 0;
   const options = { path, key, directory, now: () => time };
   let app = accountService({ ...options, accounts: [
     { ...owner, role: 'owner', recoveryCodes: codes }, { ...reader, role: 'practitioner' }
   ] });
+  const session = app.handle(null, 'login', reader).body.token;
+  assert.equal(app.handle(session, 'verify', { code }).status, 200);
   function stop() {
     app?.close();
     app = null;
@@ -34,7 +42,7 @@ function fixture(t) {
     rmdirSync(folder);
   });
   return {
-    path, key, owner, reader, stop, codes, options,
+    path, key, owner, reader, stop, codes, options, code, directory,
     restart() { stop(); app = accountService(options); },
     advance(ms) { time += ms; },
     request: (...args) => app.handle(...args),
@@ -159,4 +167,91 @@ test('recovery throttling survives restart independently of ordinary login', t =
   assert.equal(f.request(null, 'recover', reset).status, 401);
   f.advance(60000);
   assert.equal(f.request(null, 'recover', reset).status, 200);
+});
+
+test('one-use verification cannot follow a practitioner to a different membership', t => {
+  const f = fixture(t);
+  const owner = f.login(f.owner);
+  const reader = f.login(f.reader);
+  assert.equal(f.request(reader, 'verify', { code: f.code }).status, 404);
+  const { link } = f.request(owner, 'create', approval).body;
+  const record = f.directory.get('sam');
+  record.membership = 'fern-2';
+  assert.equal(f.request(reader, 'open', { link }).status, 404);
+  const next = randomBytes(32).toString('hex');
+  record.digest = proofDigest(next);
+  assert.equal(f.request(reader, 'verify', { code: next }).status, 200);
+  assert.equal(f.request(owner, 'create', approval).status, 404);
+  assert.equal(f.request(reader, 'open', { link }).status, 404);
+  assert.equal(f.request(owner, 'create', { ...approval, membership: 'fern-2' }).status, 200);
+});
+
+test('expired practice status blocks access and the owner receives a generic notice', t => {
+  const f = fixture(t);
+  const owner = f.login(f.owner);
+  const reader = f.login(f.reader);
+  const { link } = f.request(owner, 'create', approval).body;
+  f.directory.get('sam').until = 100;
+  f.advance(100);
+  assert.equal(f.request(reader, 'open', { link }).status, 404);
+  const notice = f.request(owner, 'inbox', {}).body.notices[0];
+  assert.equal(notice.kind, 'membership-ended');
+  assert.deepEqual(Object.keys(notice).sort(), ['at', 'id', 'kind']);
+});
+
+test('the latest unread notice persists, is private and cannot be cleared by a stale acknowledgement', t => {
+  const f = fixture(t);
+  const owner = f.login(f.owner);
+  const reader = f.login(f.reader);
+  const { link } = f.request(owner, 'create', approval).body;
+  for (const action of ['consent', 'inbox', 'alerts', 'ack']) {
+    const body = { consent: { link }, inbox: {}, alerts: { link, enabled: false }, ack: { id: 'x' } };
+    assert.equal(f.request(reader, action, body[action]).status, 404);
+  }
+  assert.equal(f.request(reader, 'open', { link }).status, 200);
+  const first = f.request(owner, 'inbox', {}).body.notices[0];
+  assert.equal(first.kind, 'opened');
+  f.advance(50);
+  f.request(reader, 'open', { link });
+  f.restart();
+  const fresh = f.login(f.owner);
+  assert.equal(f.request(fresh, 'ack', { id: first.id }).status, 404);
+  const notices = f.request(fresh, 'inbox', {}).body.notices;
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].at, 50);
+  assert.equal(f.request(fresh, 'ack', { id: notices[0].id }).status, 200);
+  assert.equal(f.request(fresh, 'inbox', {}).body.notices.length, 0);
+});
+
+test('consent binds purpose and practice, and muted notifications preserve history', t => {
+  const f = fixture(t);
+  const owner = f.login(f.owner);
+  const reader = f.login(f.reader);
+  assert.equal(f.request(owner, 'create', { ...approval, purpose: 'other' }).status, 400);
+  assert.equal(f.request(owner, 'create', { ...approval, alerts: 1 }).status, 400);
+  const { link } = f.request(owner, 'create', { ...approval, alerts: false }).body;
+  assert.equal(f.request(reader, 'open', { link }).status, 200);
+  assert.equal(f.request(owner, 'inbox', {}).body.notices.length, 0);
+  assert.deepEqual(f.request(owner, 'history', { link }).body.events, ['approved', 'opened']);
+  assert.equal(f.request(owner, 'consent', { link }).body.alerts, false);
+});
+
+test('expired codes, unregistered people, shared inboxes and client claims cannot establish identity', t => {
+  const f = fixture(t);
+  const practitioner = f.login(f.reader);
+  const owner = f.login(f.owner);
+  const code = randomBytes(32).toString('hex');
+  const person = f.directory.get('sam');
+  person.digest = proofDigest(code);
+  const original = { ...person };
+  for (const invalid of [{ codeUntil: 0 }, { registered: false }, { type: 'mailbox' }, { until: 0 }]) {
+    f.directory.set('sam', { ...original, ...invalid });
+    assert.equal(f.request(practitioner, 'verify', { code }).status, 404);
+  }
+  f.directory.set('sam', original);
+  assert.equal(f.request(owner, 'verify', { code }).status, 404);
+  assert.equal(f.request(practitioner, 'verify', { code, verified: true }).status, 404);
+  assert.equal(f.request(practitioner, 'verify', { code }).status, 200);
+  f.restart();
+  assert.equal(f.request(f.login(f.reader), 'verify', { code }).status, 404);
 });
