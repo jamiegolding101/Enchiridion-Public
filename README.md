@@ -2,6 +2,8 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
+**Android 0.41 (49), development candidate** · [Automatic encrypted backups, code guide and verification](docs/QA-ANDROID-041.md)
+
 **iPhone 0.40 (40), source in progress** · [Appointment reports, test results and remaining device checks](docs/QA-IPHONE-040.md)
 
 **Android 0.39 (48), development build** · [Reminders and consent](docs/QA-ANDROID-039.md) · [Multi-year checks](docs/QA-ANDROID-038.md) · [Pilot and upgrade checks](docs/QA-ANDROID-037.md) · [Onboarding and ChatGPT checks](docs/QA-ANDROID-036.md) · [Privacy and recovery checks](docs/QA-ANDROID-035.md) · [Two-phone recovery results](docs/QA-ANDROID-034.md) · [Practitioner reports and backup guide](docs/TESTER-GUIDE.md) · [Draft roadmap to 1.0](docs/ROADMAP-V1.md)

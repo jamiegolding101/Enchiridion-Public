@@ -65,6 +65,12 @@ foreach ($required in @("$tools\aapt2.exe", $api, "$Jdk\bin\javac.exe", $KeyStor
 New-Item -ItemType Directory -Force -Path $out,"$out\generated","$out\classes","$out\dex" | Out-Null
 $manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
 $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
+# The offline trial never offers a background export, even through a storage provider.
+if ($OfflinePilot -or $PilotQA) {
+    $manifest = $manifest.Replace('<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>','')
+    $manifest = [regex]::Replace($manifest, '(?s)<service android:name="\.AutomaticBackup"[^>]*/>', '')
+    if ($manifest -match 'AutomaticBackup|ACCESS_NETWORK_STATE') { throw 'Unexpected offline backup service.' }
+}
 $label = if ($JournalQA) { 'Enchiridion (Sandbox)' } elseif ($QA) { 'Enchiridion (QA)' } else { 'Enchiridion (Test)' }
 if ($OwnerPilot) {
     $label = "Enchiridion (Owner $versionName)"

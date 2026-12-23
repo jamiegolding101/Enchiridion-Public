@@ -2232,6 +2232,37 @@ public final class LiveChecks extends Instrumentation {
         }
     }
 
+    // Exercise the real phone Keystore using the offline first-day fixture.
+    // No storage provider is selected and no job is scheduled by this test.
+    private void checkAutomaticBackup(Context context) throws Exception {
+        expect(AutomaticBackup.load(context) == null && !AutomaticBackup.scheduled(context), "no existing schedule");
+        expect(data.notes.getAll().toString().contains("QA reflection kept in original journal"), "fictional journal only");
+        SharedPreferences replies = context.getSharedPreferences("ai-summaries", 0);
+        expect(replies.getAll().isEmpty(), "no connected account");
+        Map<String, ?> before = new HashMap<>(data.notes.getAll());
+        String key = BackupCrypto.newKey();
+        char[] password = "Fictional journey 🌿 041".toCharArray();
+        JSONObject settings = new JSONObject().put("id", UUID.randomUUID().toString())
+            .put("file0", "fixture-A").put("file1", "fixture-B");
+        try {
+            AutomaticBackup.protect(settings, password, key);
+            AutomaticBackup.store(context, settings);
+            JSONObject reopened = AutomaticBackup.load(context);
+            expect(!reopened.toString().contains(key) && !reopened.toString().contains("Fictional"), "protected credentials");
+            byte[] encrypted = AutomaticBackup.seal(context, reopened);
+            for (boolean useKey : new boolean[]{false, true}) {
+                char[] secret = useKey ? key.toCharArray() : password;
+                JournalBackup copy = JournalBackup.decode(BackupCrypto.open(encrypted, secret, useKey));
+                expect(copy.review(data.notes, data.settings, replies).result() == JournalBackup.Comparison.MATCH,
+                    "portable file matches fictional records");
+            }
+            expect(before.equals(data.notes.getAll()), "original journal preserved");
+        } finally {
+            AutomaticBackup.disable(context, null);
+        }
+        expect(AutomaticBackup.load(context) == null && !AutomaticBackup.scheduled(context), "disabled and removed");
+    }
+
     private void onboarding(Context c) throws Exception {
         SharedPreferences ai=c.getSharedPreferences("ai-summaries",0);
         if ("first-day".equals(phase)) {
@@ -2264,7 +2295,7 @@ public final class LiveChecks extends Instrumentation {
             if(PILOT_QA.equals(c.getPackageName())){
                 tap("Menu");
                 ui(()->expect(named("AI summaries")==null && named("Ask My Journal")==null,"offline menu omits AI"));
-                tap("Help and troubleshooting");awaitControl("Enchiridion 0.39 · Offline pilot");
+                tap("Help and troubleshooting");awaitControl("Enchiridion 0.41 · Offline pilot");
                 ui(()->expect(named("Test ChatGPT")==null,"no pilot connection instructions"));
                 tap("Close");
             } else {
@@ -2480,6 +2511,12 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (START_QA.equals(c.getPackageName()) && "automatic-backup".equals(phase)) {
+                checkAutomaticBackup(c);
+                result.putString("checks", "Passed automatic-backup with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (PILOT_QA.equals(c.getPackageName()) && !java.util.Arrays.asList("first-day","day-reopen","discoveries","year-history").contains(phase))
                 throw new AssertionError("unexpected offline pilot phase");
             if ((START_QA.equals(c.getPackageName()) || PILOT_QA.equals(c.getPackageName()))

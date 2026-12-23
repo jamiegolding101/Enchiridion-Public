@@ -7,8 +7,8 @@ android {
         applicationId 'au.equinoxsolstice.enchiridion'
         minSdk 26
         targetSdk 35
-        versionCode 48
-        versionName '0.39'
+        versionCode 49
+        versionName '0.41'
         resValue 'string', 'launcher_label', 'Enchiridion'
     }
     compileOptions {

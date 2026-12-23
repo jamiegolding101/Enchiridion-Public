@@ -1,4 +1,4 @@
-# Enchiridion 0.39 | Android development candidate
+# Enchiridion 0.41 | Android development candidate
 
 This guide covers the full owner build. For the uncoached offline trial, use only the [pilot task card](OFFLINE-PILOT.md).
 
@@ -42,7 +42,17 @@ Open **Menu → App lock**. Choose **Use phone screen lock** or **Set journal PI
 
 ## Check a backup safely (Android)
 
-Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Label the recovery key with the suggested unique filename and store it somewhere accessible without your phone. Losing both can make it unreadable. Report drafts are included in newly created backups on 0.33. Use 0.33 or later to restore a file containing these drafts. There is no automatic cloud backup.
+Use **Menu → Backup & recovery → Create encrypted backup** for a manual copy. Keep the file somewhere safe off the phone. Keep its recovery key separately. The password or that file’s recovery key can open it. Label the recovery key with the suggested unique filename and store it somewhere accessible without your phone. Losing both can make it unreadable. Use 0.33 or later to restore a file containing report drafts.
+
+### Try automatic backups with fictional data
+
+In **Backup & recovery**, choose **Set up automatic backups**. Confirm your screen lock and create two new files in your private cloud folder using Android’s picker. Choose a provider that supports ongoing read and write access. Local folders keep the copies on this phone. Cancelling may leave empty files. The offline trial omits automatic backups.
+
+Write down the recovery key and the pair’s eight-character label separately from the files. Re-enter the full key and enter your new password twice. **Turn on and back up now** authorises future copies of the same journal categories, including new entries. One password and key apply to both files. The phone stores protected unlock details so scheduled copies can run in the background.
+
+Android schedules a daily attempt when connected, including on mobile data. Check **Last file checked** for A or B. Check the provider separately on a second device to confirm sync. If the warning persists, save a manual copy first. Verify space, access and connectivity. If either file was changed or damaged, keep both files and set up a fresh pair. Turning backups off leaves existing files in place.
+
+### Check and restore a copy
 
 To check a file, select **Check or restore a backup**, verify the password, then choose **Verify with recovery key** to also check your stored key. You can start with the recovery key instead. The app reports both as verified only for identical file contents. Read the date and counts, then choose **Done**. A failed unlock can be retried. Checking does not change your entries. If a write is unconfirmed, preserve earlier copies and create a new backup in a location with space. Never clear a working journal to test a restore.
 
@@ -91,7 +101,7 @@ For a real appointment, check the summary for mistakes and remove sensitive deta
 
 ## Optional direct ChatGPT test for the owner
 
-External ChatGPT testing is on hold. On Android 0.39, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
+External ChatGPT testing is on hold. On Android 0.41, enable **AI summaries** and connect through the browser. Return to **AI summaries → Try a fictional example → Preview exact text**. Check the example, then close it without sending. Reopen the example, load models and check **Manage usage**. Loading the model list does not check your balance. Only send if you can use your existing allowance without spending. After a completed reply, restart the app and open **Menu → AI summaries → View summary**. Confirm the fictional label remains visible. An unsuccessful request can still use your allowance.
 
 Each Send authorises one analysis, including any parts shown in its preview. After 15 minutes, close the preview and check a fresh one. Cancel stops further requests but cannot recall a part already sent. If generation fails, the last completed reply stays available. Withdrawing AI consent deliberately removes saved replies.
 
