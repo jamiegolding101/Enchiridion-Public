@@ -127,16 +127,23 @@ public final class AutomaticBackup extends JobService {
             }
             protect(state, pass, key);
             store(context, state);
-            PersistableBundle extras = new PersistableBundle();
-            extras.putString("id", id);
-            JobInfo info = new JobInfo.Builder(JOB, new ComponentName(context, AutomaticBackup.class))
-                .setExtras(extras).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(TimeUnit.DAYS.toMillis(1)).build();
-            if (context.getSystemService(JobScheduler.class).schedule(info) != JobScheduler.RESULT_SUCCESS) throw new IOException();
+            scheduleDaily(context, id);
         } catch (Exception setupFailure) {
             disable(context, state);
             throw setupFailure;
         }
+    }
+
+    static void scheduleDaily(Context context, String id) throws IOException {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("id", id);
+        // Setup already writes A. Give Android the last four hours of each
+        // day to run so it cannot immediately queue a duplicate during setup.
+        JobInfo info = new JobInfo.Builder(JOB, new ComponentName(context, AutomaticBackup.class))
+            .setExtras(extras).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setPeriodic(TimeUnit.DAYS.toMillis(1), TimeUnit.HOURS.toMillis(4)).build();
+        if (context.getSystemService(JobScheduler.class).schedule(info) != JobScheduler.RESULT_SUCCESS)
+            throw new IOException("Android declined the daily backup job");
     }
 
     static void disable(Context context, JSONObject state) throws Exception {
@@ -170,16 +177,25 @@ public final class AutomaticBackup extends JobService {
 
     // 4. Record uncertainty before starting. Only a byte-for-byte readback
     // advances the success time. The provider may still need to sync remotely.
-    static void runBackup(Context context, String id, BooleanSupplier active) throws Exception {
-        JSONObject state = load(context);
-        if (!available(context) || state == null || !id.equals(state.getString("id")) || !active.getAsBoolean()) return;
-        state.put("status", "unconfirmed");
-        store(context, state);
+    private static boolean online(Context context) {
         ConnectivityManager network = context.getSystemService(ConnectivityManager.class);
         NetworkCapabilities caps = network.getNetworkCapabilities(network.getActiveNetwork());
-        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
+    static boolean runBackup(Context context, String id, BooleanSupplier active) throws Exception {
+        return runBackup(context, id, active, () -> online(context));
+    }
+
+    // Return true only when Android should retry before the next daily run.
+    static boolean runBackup(Context context, String id, BooleanSupplier active, BooleanSupplier connected) throws Exception {
+        JSONObject state = load(context);
+        if (!available(context) || state == null || !id.equals(state.getString("id")) || !active.getAsBoolean()) return false;
+        state.put("status", "unconfirmed");
+        store(context, state);
+        if (!connected.getAsBoolean()) {
             store(context, state.put("status","offline"));
-            return;
+            return true;
         }
         BackupWrite.Destination[] files = new BackupWrite.Destination[2];
         for (int index = 0; index < files.length; index++) {
@@ -190,6 +206,7 @@ public final class AutomaticBackup extends JobService {
         byte[] encryptedJournal = seal(context, state);
         BackupRotation.write(state, files, encryptedJournal, marker, active, System.currentTimeMillis());
         store(context, state.put("status","checked"));
+        return false;
     }
 
     // 5. Android calls these methods on the main thread. Do slow work on
@@ -197,10 +214,11 @@ public final class AutomaticBackup extends JobService {
     @Override public boolean onStartJob(JobParameters params) {
         running = params;
         BackupActivity.WORK.execute(() -> {
-            try { runBackup(this, params.getExtras().getString("id",""), () -> running == params); }
+            boolean retry = false;
+            try { retry = runBackup(this, params.getExtras().getString("id",""), () -> running == params); }
             catch (Exception ignored) { /* No verified timestamp is advanced. */ }
             finally {
-                if (running == params) jobFinished(params, false);
+                if (running == params) jobFinished(params, retry);
             }
         });
         return true;

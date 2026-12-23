@@ -2504,10 +2504,186 @@ public final class LiveChecks extends Instrumentation {
         tap("Open journal");
     }
 
+    // This package has its own empty journal and Android Keystore on each phone.
+    private static final String SCHEDULE_QA = "au.equinoxsolstice.enchiridion.schedule.journalqa";
+
+    private void fillBackupField(String label, String value) {
+        ui(() -> {
+            EditText input = (EditText) lookup(view -> view instanceof EditText &&
+                label.equals(view.getContentDescription()));
+            expect(input != null, "find " + label);
+            input.setText(value);
+        });
+    }
+
+    private void scheduleSetup(Context context) throws Exception {
+        expect(AutomaticBackup.load(context) == null, "no existing schedule");
+        JournalBackup fixture = ReplacementChecks.fixture(context);
+        SharedPreferences replies = context.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        fixture.restore(data.notes, data.settings, replies);
+        expect(fixture.review(data.notes, data.settings, replies).result() == JournalBackup.Comparison.MATCH,
+            "only fictional records");
+
+        // The person holding the phone handles Android authentication.
+        startActivitySync(new Intent(context, BackupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        tap("Set up automatic backups");
+        tap("Cancel");
+        expect(!AutomaticBackup.scheduled(context), "cancel leaves daily job off");
+        tap("Set up automatic backups");
+        tap("Choose two files");
+        awaitBackupView("I saved the key", 300000);
+
+        // Keep the generated test key in memory only. Never include it in test output.
+        String[] key = new String[1];
+        ui(() -> {
+            TextView label = (TextView) lookup(view -> view instanceof TextView &&
+                ((TextView)view).getText().toString().matches("[0-9a-f]{4}(-[0-9a-f]{4}){7}"));
+            expect(label != null, "generated test key");
+            key[0] = label.getText().toString();
+        });
+        tap("I saved the key");
+        String submit = "Turn on and back up now";
+        tap(submit);
+        awaitBackupView("Check the entire recovery key.");
+        fillBackupField("Full recovery key including hyphens", key[0]);
+        fillBackupField("New backup password", "Fictional schedule check");
+        tap(submit);
+        awaitBackupView("Check the password length and make sure the passwords match.");
+        expect(AutomaticBackup.load(context) == null, "invalid inputs keep schedule off");
+        fillBackupField("Repeat password", "Fictional schedule check");
+        tap(submit);
+        awaitBackupView("Refresh backup status", 120000);
+        checkSchedule(context, 0);
+    }
+
+    private void checkSchedule(Context context, int slot) throws Exception {
+        android.app.job.JobInfo job = context.getSystemService(android.app.job.JobScheduler.class).getPendingJob(4101);
+        expect(job != null && job.isPersisted() && job.isPeriodic() &&
+            job.getIntervalMillis() == TimeUnit.DAYS.toMillis(1) &&
+            job.getFlexMillis() == TimeUnit.HOURS.toMillis(4) && job.getRequiredNetwork() != null,
+            "daily network job survives reboot");
+        expect(context.getContentResolver().getPersistedUriPermissions().size() == 2, "two grants");
+        JSONObject state = AutomaticBackup.load(context);
+        expect("checked".equals(state.getString("status")) && state.getInt("last") == slot,
+            "expected verified slot " + slot);
+    }
+
+    // Open both actual provider documents after the job has finished.
+    private void checkDriveCopies(Context context, JSONObject state) throws Exception {
+        for (int slot = 0; slot < 2; slot++) {
+            android.net.Uri uri = android.net.Uri.parse(state.getString("file" + slot));
+            byte[] encrypted = AutomaticBackup.file(context.getContentResolver(), uri).readBack();
+            expect(BackupRotation.hash(encrypted).equals(state.getString("hash" + slot)), "provider readback");
+            byte[] plain = BackupCrypto.open(encrypted, "Fictional schedule check".toCharArray(), false);
+            JournalBackup copy = JournalBackup.decode(plain);
+            SharedPreferences replies = context.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+            expect(copy.review(data.notes, data.settings, replies).result() == JournalBackup.Comparison.MATCH,
+                "scheduled file matches the synthetic journal");
+        }
+    }
+
+    private void checkOffline(Context context) throws Exception {
+        checkSchedule(context, 1);
+        JSONObject before = AutomaticBackup.load(context);
+        checkDriveCopies(context, before);
+        // Simulate an unvalidated connection without disconnecting the person's phone.
+        boolean retry = AutomaticBackup.runBackup(context, before.getString("id"), () -> true, () -> false);
+        JSONObject after = AutomaticBackup.load(context);
+        expect(retry && after.getString("status").equals("offline"), "request Android retry");
+        expect(after.getLong("verified") == before.getLong("verified") && after.getInt("last") == 1,
+            "offline does not advance success");
+    }
+
+    // Mimic a provider refusing to open B. Never fill a real Drive account.
+    private void checkFullStorage(Context context, JSONObject state) throws Exception {
+        BackupWrite.Destination[] files = new BackupWrite.Destination[2];
+        for (int slot = 0; slot < 2; slot++) {
+            android.net.Uri uri = android.net.Uri.parse(state.getString("file" + slot));
+            BackupWrite.Destination real = AutomaticBackup.file(context.getContentResolver(), uri);
+            files[slot] = new BackupWrite.Destination() {
+                public byte[] readBack() throws java.io.IOException { return real.readBack(); }
+                public java.io.OutputStream open() throws java.io.IOException {
+                    throw new java.io.IOException("Test quota exceeded");
+                }
+            };
+        }
+        java.io.File marker = new java.io.File(context.getCacheDir(), "qa-quota-pending");
+        long verified = state.getLong("verified");
+        try {
+            BackupRotation.write(state, files, new byte[]{1}, marker, () -> true, System.currentTimeMillis());
+            throw new AssertionError("full storage was accepted");
+        } catch (java.io.IOException failure) {
+            expect("Test quota exceeded".equals(failure.getMessage()), "quota failure reached");
+            expect(marker.exists() && state.getLong("verified") == verified && state.getInt("last") == 0,
+                "failed write leaves warning and last success intact");
+            expect(marker.delete(), "remove test marker");
+        }
+    }
+
+    private void checkLostAccessAndDisable(Context context) throws Exception {
+        checkSchedule(context, 0);
+        JSONObject before = AutomaticBackup.load(context);
+        checkDriveCopies(context, before);
+        checkFullStorage(context, before);
+
+        // Drop just the sandbox's grant for B and start a fresh attempt.
+        String id = before.getString("id");
+        android.net.Uri target = android.net.Uri.parse(before.getString("file1"));
+        context.getContentResolver().releasePersistableUriPermission(target,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            AutomaticBackup.runBackup(context, id, () -> true);
+            throw new AssertionError("wrote after access was revoked");
+        } catch (SecurityException | java.io.IOException expected) {
+            JSONObject failed = AutomaticBackup.load(context);
+            expect("unconfirmed".equals(failed.getString("status")) &&
+                failed.getLong("verified") == before.getLong("verified"), "lost access preserves success time");
+        }
+
+        startActivitySync(new Intent(context, BackupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        tap("Turn off automatic backups");
+        tap("Cancel");
+        expect(AutomaticBackup.scheduled(context), "cancel keeps schedule");
+        tap("Turn off automatic backups");
+        tap("Turn off");
+        awaitBackupView("Automatic backups are off.");
+        checkDisabled(context, id);
+    }
+
+    private void checkDisabled(Context context, String id) throws Exception {
+        expect(!AutomaticBackup.runBackup(context, id, () -> true), "late callback cannot retry");
+        expect(!AutomaticBackup.scheduled(context) && AutomaticBackup.load(context) == null, "schedule removed");
+        expect(context.getContentResolver().getPersistedUriPermissions().isEmpty(), "grants released");
+        java.security.KeyStore keys = java.security.KeyStore.getInstance("AndroidKeyStore");
+        keys.load(null);
+        expect(!keys.containsAlias("enchiridion.automatic.v1"), "device key removed");
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
+            if (SCHEDULE_QA.equals(c.getPackageName())) {
+                expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "isolated app");
+                data = new JournalData(c);
+                if ("setup".equals(phase)) scheduleSetup(c);
+                else if ("reschedule".equals(phase)) {
+                    JSONObject state = AutomaticBackup.load(c);
+                    AutomaticBackup.scheduleDaily(c, state.getString("id"));
+                    expect(AutomaticBackup.scheduled(c), "daily job replaced");
+                }
+                else if ("offline".equals(phase)) checkOffline(c);
+                else if ("disable".equals(phase)) checkLostAccessAndDisable(c);
+                else if ("disabled".equals(phase)) checkDisabled(c, "old");
+                else if ("stop".equals(phase)) {
+                    AutomaticBackup.disable(c, AutomaticBackup.load(c));
+                    checkDisabled(c, "old");
+                }
+                else throw new AssertionError("unknown schedule phase");
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             boolean sandbox = offlineSandbox();
             if (!sandbox && !c.getPackageName().equals("au.equinoxsolstice.enchiridion.qacheck")) throw new AssertionError("unexpected test package");
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)

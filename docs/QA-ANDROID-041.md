@@ -36,6 +36,22 @@ Both direct downloads passed all three recovery phases. The password and the rec
 
 Use `./scripts/Build-Android.ps1 -RecoveryQA` and the `LiveChecks` runner in `au.equinoxsolstice.enchiridion.restore.journalqa`. Run `drive-picker` on each device. Choose My Drive twice and keep the generated filenames. The first Base64 fingerprint in the result identifies A. Convert its bytes to lowercase hex and pass it as the `expectedDriveHash` instrumentation argument for `drive-receive` on the other phone. Choose that A file. A mismatch stops the test before restore. After a match, run `transfer-password`, `transfer-key` and `transfer-verify` in separate processes. See [DriveCheckActivity](../qa/java/au/equinoxsolstice/enchiridion/dev/DriveCheckActivity.java) for the picker and [ReplacementChecks](../qa/java/au/equinoxsolstice/enchiridion/dev/ReplacementChecks.java) for the comparison.
 
+### Repeat the schedule trial
+
+Build with `./scripts/Build-Android.ps1 -ScheduleQA`. Install only the schedule APK for these checks. Its package is `au.equinoxsolstice.enchiridion.schedule.journalqa`. It has no launcher or internet permission. Drive handles network transfers through Android's document picker. The fixture and its password are public test data. Never use these files for a real journal.
+
+Run each phase in a fresh process. Replace SERIAL with the chosen test phone and PHASE with the step name.
+
+```powershell
+$package = 'au.equinoxsolstice.enchiridion.schedule.journalqa'
+adb -s SERIAL shell am instrument -w -e phase PHASE "$package/au.equinoxsolstice.enchiridion.dev.LiveChecks"
+```
+
+1. Run `setup`, confirm the screen lock and save both new files in My Drive. Wait for a verified A. Check that job 4101 has a one-day period with a four-hour window. The original full-day window let Android queue a second write immediately during setup on T450H.
+2. With the phone owner's permission, reboot and unlock. Check `adb -s SERIAL shell cmd jobscheduler get-job-state $package 4101` before opening the app. To exercise the service early, use `adb -s SERIAL shell cmd jobscheduler run -f $package 4101`. This bypasses timing and power constraints. Wait for the job to finish before starting instrumentation, which restarts the process.
+3. Run `offline` after B succeeds. It opens both documents, compares the records and simulates a missing validated network. The service should request a retry without advancing the success time. Run the job again with connectivity and wait for a verified A.
+4. Run `disable`. This simulates exhausted storage, releases the test grant for B, checks that the failed attempt preserves the previous success, and turns backups off through the screen. Run `disabled` again to verify cleanup after a process restart. For an interrupted trial, `stop` removes just this sandbox's schedule, grants and key. Drive documents remain.
+
 ### Remaining checks
 
 These were immediate writes and isolated restores on two real phones. The full Owner setup screens, persisted grants after reboot, unattended daily scheduling, battery restrictions, real quota exhaustion, lost access, offline retry and disabling still need a separate trial with fictional records. Keep an independent manual backup.

@@ -6,6 +6,7 @@ param(
     [switch] $OnboardingQA,
     [switch] $JournalQA,
     [switch] $RecoveryQA,
+    [switch] $ScheduleQA,
     [switch] $UpgradeQA,
     [switch] $Previous,
     [switch] $Tester,
@@ -15,6 +16,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ScheduleQA) {
+    if ($RecoveryQA -or $OnboardingQA -or $Previous) { throw 'Build schedule checks separately.' }
+    $JournalQA = $true
+}
 $root = Split-Path $PSScriptRoot -Parent
 $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $api = Join-Path $Sdk 'platforms\android-35\android.jar'
@@ -34,6 +39,7 @@ if ($Tester -and ($QA -or $JournalQA -or $UpgradeQA)) { throw 'Tester builds can
 $variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-current' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
 if ($Tester) { $variant = 'tester' }
 if ($RecoveryQA) { $variant = 'recoveryqa' }
+if ($ScheduleQA) { $variant = 'scheduleqa' }
 if ($OnboardingQA) { $variant = 'onboardingqa' }
 if ($OfflinePilot) { $variant = 'offlinepilot' }
 if ($PilotQA) { $variant = 'pilotqa' }
@@ -49,6 +55,7 @@ $versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Valu
 $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
 if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
+if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
 
 if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
 if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
