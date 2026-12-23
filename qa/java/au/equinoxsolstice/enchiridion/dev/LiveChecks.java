@@ -2738,6 +2738,16 @@ public final class LiveChecks extends Instrumentation {
         tap(approve);
         tap("Create demo link");
         awaitBackupView("Manage access");
+        awaitBackupView(ReportInvitation.HOST);
+        tap("Replace demo link");
+        tap("Cancel");
+        ui(() -> expect(named("Try the old link") == null, "cancel leaves link active"));
+        tap("Replace demo link");
+        tap("Confirm");
+        awaitBackupView("Link replaced. The old address no longer works.");
+        tap("Try the old link");
+        awaitBackupView("Access denied");
+        tap("Done");
         for (String actor : new String[]{"Open as another practitioner", "Open as the clinic inbox"}) {
             tap(actor);
             awaitBackupView("Access denied");
@@ -2751,7 +2761,7 @@ public final class LiveChecks extends Instrumentation {
         tap("Revoke access");
         tap("Cancel");
         tap("Revoke access");
-        tap("Revoke");
+        tap("Confirm");
         awaitBackupView("Access revoked");
         tap("Open as Sam Reed");
         awaitBackupView("Access denied");

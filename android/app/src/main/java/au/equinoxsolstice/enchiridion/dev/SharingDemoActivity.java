@@ -23,6 +23,8 @@ public final class SharingDemoActivity extends Activity {
         .withZone(ZoneId.systemDefault());
     private LinearLayout page;
     private ReportAccess access;
+    private String currentLink;
+    private String previousLink;
     private boolean alerts = true;
     private Instant simulatedTime;
     private AlertDialog preview;
@@ -106,6 +108,8 @@ public final class SharingDemoActivity extends Activity {
     private void review() {
         timer.removeCallbacks(refreshExpiry);
         access = null;
+        currentLink = null;
+        previousLink = null;
         simulatedTime = null;
         screen("Review a sample report");
         text("Appointment notes", 18, true);
@@ -138,6 +142,7 @@ public final class SharingDemoActivity extends Activity {
             alerts = notify.isChecked();
             access = new ReportAccess(OWNER, SAM, REPORT, (Lifetime) selected.getTag(),
                 consent.isChecked(), alerts, this::now);
+            currentLink = access.linkFor(OWNER);
             manage("");
         });
         create.setEnabled(false);
@@ -163,8 +168,19 @@ public final class SharingDemoActivity extends Activity {
             text(state == State.REVOKED ? "Access revoked" : "Link expired", 18, true);
         }
         if (!notice.isEmpty()) text(notice, 16, true);
+        text("Proposed invitation address", 16, true);
+        text(ReportInvitation.HOST, 15, false);
+        text("This address is a preview. The public website does not receive the report.", 15, false);
         text("Stopping access prevents future opens. Anyone who already copied the report may still have it.", 15, false);
         if (state == State.ACTIVE) {
+            button("Replace demo link", () -> dialog("Replace this link?",
+                "The old link will stop working. The recipient, report and expiry will stay the same.", () -> {
+                    String replacement = access.replaceLink(OWNER);
+                    if (replacement == null) { manage("This link is no longer active."); return; }
+                    previousLink = currentLink;
+                    currentLink = replacement;
+                    manage("Link replaced. The old address no longer works.");
+                }));
             button("Revoke access", () -> dialog("Revoke access for Sam Reed?",
                 "The demo link will stop working immediately.", () -> {
                     access.revoke(OWNER);
@@ -177,9 +193,10 @@ public final class SharingDemoActivity extends Activity {
             manage("");
         });
         text("Try opening this link", 18, true);
-        button("Open as Sam Reed", () -> attempt(SAM));
-        button("Open as another practitioner", () -> attempt(JO));
-        button("Open as the clinic inbox", () -> attempt(INBOX));
+        button("Open as Sam Reed", () -> attempt(currentLink, SAM));
+        button("Open as another practitioner", () -> attempt(currentLink, JO));
+        button("Open as the clinic inbox", () -> attempt(currentLink, INBOX));
+        if (previousLink != null) button("Try the old link", () -> attempt(previousLink, SAM));
         if (state == State.ACTIVE) button("Simulate expiry", () -> {
             simulatedTime = access.expiresAt;
             manage("Demo time advanced to the expiry date.");
@@ -194,11 +211,12 @@ public final class SharingDemoActivity extends Activity {
         button("Close demo", this::finish);
     }
 
-    private void attempt(Recipient visitor) {
-        String report = access.open(access.linkFor(OWNER), visitor);
+    private void attempt(String address, Recipient visitor) {
+        int before = access.history(OWNER).size();
+        String report = access.open(address, visitor);
         List<Event> history = access.history(OWNER);
         Event latest = history.get(history.size() - 1);
-        manage(latest.alert ? "Demo alert · " + describe(latest.action) : "");
+        manage(history.size() > before && latest.alert ? "Demo alert · " + describe(latest.action) : "");
         dialog(report == null ? "Access denied" : "Sample report",
             report == null ? "This link is unavailable for this account." : report, null);
     }
@@ -206,6 +224,7 @@ public final class SharingDemoActivity extends Activity {
     private String describe(Action action) {
         switch (action) {
             case APPROVED: return "Approved appointment notes for Sam Reed at Fern Practice";
+            case REPLACED: return "You replaced the invitation link";
             case BLOCKED: return "Access attempt blocked";
             case OPENED: return "Sam Reed opened the report";
             case REVOKED: return "You revoked access";
@@ -219,7 +238,7 @@ public final class SharingDemoActivity extends Activity {
     private void dialog(String title, String detail, Runnable confirm) {
         AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setMessage(detail);
         if (confirm == null) builder.setPositiveButton("Done", null);
-        else builder.setNegativeButton("Cancel", null).setPositiveButton("Revoke", (dialog, which) -> confirm.run());
+        else builder.setNegativeButton("Cancel", null).setPositiveButton("Confirm", (dialog, which) -> confirm.run());
         preview = builder.create();
         preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         preview.show();

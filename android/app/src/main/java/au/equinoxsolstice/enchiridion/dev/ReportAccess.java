@@ -5,7 +5,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
@@ -15,7 +14,7 @@ import java.util.function.Supplier;
  */
 final class ReportAccess {
     enum State { ACTIVE, EXPIRED, REVOKED }
-    enum Action { APPROVED, OPENED, BLOCKED, REVOKED, EXPIRED, ALERTS_ON, ALERTS_OFF }
+    enum Action { APPROVED, REPLACED, OPENED, BLOCKED, REVOKED, EXPIRED, ALERTS_ON, ALERTS_OFF }
     enum Lifetime {
         ONE_HOUR(Duration.ofHours(1)), ONE_DAY(Duration.ofDays(1)), ONE_WEEK(Duration.ofDays(7));
         final Duration duration;
@@ -59,7 +58,7 @@ final class ReportAccess {
 
     // One approval is for one immutable copy and one person at one practice.
     private final String owner;
-    private final String link = UUID.randomUUID().toString();
+    private ReportInvitation invitation = new ReportInvitation();
     private final Supplier<Instant> now;
     private final List<Event> events = new ArrayList<>();
     private final Instant approvedAt;
@@ -88,9 +87,21 @@ final class ReportAccess {
         if (!owner.equals(account)) throw new SecurityException("Owner access required");
     }
 
-    String linkFor(String account) {
+    synchronized String linkFor(String account) {
         requireOwner(account);
-        return link;
+        return status(account) == State.ACTIVE ? invitation.address() : null;
+    }
+
+    // Replace a misplaced invitation without changing what the owner approved.
+    // The previous address must stop working before the new one is returned.
+    synchronized String replaceLink(String account) {
+        requireOwner(account);
+        Instant time = now.get();
+        checkExpiry(time);
+        if (state != State.ACTIVE) return null;
+        invitation = new ReportInvitation();
+        events.add(new Event(time, Action.REPLACED, false));
+        return invitation.address();
     }
 
     // Expiry is final, including if the clock subsequently moves backwards.
@@ -111,7 +122,7 @@ final class ReportAccess {
     // Recheck access for every request. A copied link alone cannot release the report.
     // Return the same empty result for every refusal.
     synchronized String open(String presentedLink, Recipient visitor) {
-        if (!link.equals(presentedLink)) return null;
+        if (!invitation.matches(presentedLink)) return null;
         Instant time = now.get();
         checkExpiry(time);
         boolean allowed = state == State.ACTIVE && recipient.matches(visitor);

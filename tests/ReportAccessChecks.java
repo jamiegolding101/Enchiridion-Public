@@ -50,6 +50,19 @@ public final class ReportAccessChecks {
 
         ReportAccess grant = approve(SAM, true, SAMPLE);
         String link = grant.linkFor(OWNER);
+        String base = "https://share.equinoxandsolstice.com.au/r/";
+        check(link.startsWith(base), "dedicated invitation domain");
+        String reference = link.substring(base.length());
+        check(java.util.UUID.fromString(reference).toString().equals(reference), "only opaque reference");
+        for (String invalid : new String[]{
+                null, reference, link.replace("https:", "http:"),
+                link.replace("share.", "www."), link.replace("share.", ""),
+                link.replace(".au/", ".au.invalid/"), link.replace(".au/", ".au@other.invalid/"),
+                link + "?redirect=other", link + "#fragment", link + "/", link.replace("/r/", "/%72/")}) {
+            check(grant.open(invalid, SAM) == null, "reject changed invitation");
+        }
+        check(grant.history(OWNER).size() == 1, "unrecognised links cannot create false alerts");
+        otherOwner(() -> grant.replaceLink("other"));
         otherOwner(() -> grant.linkFor("other"));
         otherOwner(() -> grant.status("other"));
         otherOwner(() -> grant.revoke("other"));
@@ -74,6 +87,7 @@ public final class ReportAccessChecks {
         check(muted.action == Action.OPENED && !muted.alert, "muted event");
         grant.revoke(OWNER);
         grant.revoke(OWNER);
+        check(grant.replaceLink(OWNER) == null && grant.linkFor(OWNER) == null, "no reissue after revocation");
         check(grant.open(link, SAM) == null, "revoked immediately");
         check(grant.history(OWNER).stream().filter(event -> event.action == Action.REVOKED).count() == 1,
             "repeated revoke recorded once");
@@ -83,11 +97,16 @@ public final class ReportAccessChecks {
         check(renewed.open(link, SAM) == null, "old link cannot open a replacement");
         now = START.plusSeconds(3599);
         check("Different copy".equals(renewed.open(newLink, SAM)), "before deadline");
+        String replacement = renewed.replaceLink(OWNER);
+        check(renewed.open(newLink, SAM) == null, "old invitation invalidated");
+        check(renewed.open(replacement, unverified) == null, "verification still required");
+        check("Different copy".equals(renewed.open(replacement, SAM)), "same approved copy");
         now = START.plusSeconds(3600);
-        check(renewed.open(newLink, SAM) == null, "exact deadline");
+        check(renewed.open(replacement, SAM) == null, "replacement still expires at original deadline");
+        check(renewed.replaceLink(OWNER) == null, "no reissue after expiry");
         check(renewed.status(OWNER) == State.EXPIRED, "expired state");
         now = START;
-        check(renewed.open(newLink, SAM) == null, "clock rollback cannot revive expiry");
+        check(renewed.open(replacement, SAM) == null, "clock rollback cannot revive expiry");
         ReportAccess backwards = approve(SAM, true, SAMPLE);
         now = START.minusSeconds(1);
         check(backwards.open(backwards.linkFor(OWNER), SAM) == null, "clock before consent");
