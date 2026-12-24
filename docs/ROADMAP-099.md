@@ -1,6 +1,6 @@
 # Enchiridion · Readiness for 0.99
 
-**0.94 (62) is in local review. Commercial launch remains on hold.** The [release record](PLAY-RELEASE-094.md) distinguishes the commercial preview from the all-feature rehearsal. Earlier evidence below does not certify a new build.
+**0.95 (63) is in local review. Commercial launch remains on hold.** The [release record](PLAY-RELEASE-095.md) distinguishes the commercial preview from the all-feature rehearsal. Earlier evidence below does not certify a new build.
 
 | Version | Evidence available | Required before marking complete |
 | --- | --- | --- |

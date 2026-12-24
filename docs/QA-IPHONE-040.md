@@ -13,14 +13,15 @@ The iOS project moved from 0.15 (15) to 0.40 (40) for the first appointment repo
 | ChatGPT | Preview, sign-in, archive and withdrawal flows exist. Automated provider tests use fixtures. | Cancel a preview, check quota failure without automatic retry, deliberately send a fictional example and reopen exactly one new reply. |
 | Upgrade | Separate seed and reopen UI tests exist. | Update the same signed installation in place and compare the fictional records, consent and saved replies. |
 
-## Review and consent changes alongside Android 0.94
+## Review and consent changes alongside Android 0.95
 
 The appointment and saved-summary screens now share the same review controls. These changes have syntax and source checks only. Keep the original offline results below separate from this implementation.
 
 1. Open a fictional report. Edit out a sentence and tap **Show on this phone**. Verify that only the remaining text is visible. End review and confirm that the edited copy remains available.
-2. Check that **Choose app** is disabled until the patient agrees. Change one word after approval and confirm that sharing is disabled again. Repeat from a saved summary.
+2. Choose **Share PDF**. Check that blank, short and mismatched passwords keep **Protect PDF** disabled. Use a new fictional 12–32 character password and tick consent. Verify that **Choose recipient** appears only after protection succeeds. Discard and repeat from a saved summary.
 3. Background the app while reading, then return. Verify the inactive cover and confirm that the approval switch is off. Cancel the system chooser and verify the original report or summary is unchanged.
-4. Verify with a second reader that the patient understands the iPhone share action sends plain text. Keep protected PDF parity open.
+4. Open a fictional PDF in an independent reader. Check that it requires the correct password, all pages are present and the final line is readable. Verify cancellation, backgrounding and a failed transfer. Production parity requires device evidence.
+5. The simulator test scheme includes **ReportTests** for invalid input and a long protected PDF. Run the existing Check-iOS.sh --ui workflow on a Mac. Syntax parsing cannot verify the Apple PDF framework or recipient handoff.
 
 ## Offline results
 
@@ -37,7 +38,7 @@ The existing 51 review checks and the summary selection, sharing and draft tests
 1. Use a disposable test journal. Log fictional meals, mood and writing, then open **Menu → Prepare for appointment** with the phone offline. Enter a GP, purpose and priorities. Leave measurements off and review the agenda. Cancel to check the form is intact.
 2. Select Mood and Meals. Compare an equal period or use **Use previous visit**. Review the dates, coverage and missing baseline. **Preview dated evidence** should show only the selected readings and any unreadable dates. Inspect the report for private details and remove a line.
 3. Tap **Save draft**. Create a separate psychologist copy for the same dates. Relaunch, open **Menu → Report drafts**, edit one and cancel an edit to the other. Check both after another relaunch. Swipe left on one, cancel deletion, then delete it and check the remaining copy.
-4. In a fictional draft, give the local copy a distinct name and replace the report body with a short test sentence. Enable the consent switch, tap **Choose app**, inspect the preview and cancel without selecting a recipient. Verify the draft name, removed lines and dated evidence stayed out of the shared text. Inspect the app switcher from the form, editor and evidence list. Repeat with enlarged text.
+4. In a fictional draft, give the local copy a distinct name and replace the report body with a short test sentence. Choose **Share PDF**, enter and confirm a fictional password, enable consent, tap **Protect PDF**, then **Choose recipient**. Inspect the preview and cancel without selecting a recipient. Verify the draft name, removed lines and dated evidence stayed out of the shared text. Inspect the app switcher from the form, editor and evidence list. Repeat with enlarged text.
 
 The simulator test `testAppointmentDraftsStaySeparate` covers creation, relaunch, editing and cancellation without selecting a share destination. Only the manual check opens the system share sheet. Drafts currently stay on this iPhone. Replacement-phone recovery remains open.
 

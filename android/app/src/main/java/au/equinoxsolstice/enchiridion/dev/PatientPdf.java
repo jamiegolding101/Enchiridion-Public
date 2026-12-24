@@ -44,6 +44,12 @@ public final class PatientPdf extends ContentProvider {
         if (previous != null) context.revokeUriPermission(previous, Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
 
+    // Report only the remaining time. Never expose a file address to the menu.
+    static synchronized long remainingMillis() {
+        if (current == null) return 0;
+        return Math.max(0L, expires - SystemClock.elapsedRealtime());
+    }
+
     private static synchronized byte[] available(Uri uri) {
         if (current == null || !current.equals(uri) || SystemClock.elapsedRealtime() >= expires) return null;
         return attachment;

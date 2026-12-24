@@ -14,6 +14,7 @@ targets:
       - AppointmentReport.swift
       - ReportArchive.swift
       - AppointmentScreen.swift
+      - ProtectedReport.swift
       - AiSummarySource.swift
       - AiSummariesScreen.swift
       - ChatPlan.swift
@@ -39,6 +40,19 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: au.equinoxsolstice.enchiridion.nativetest
           INFOPLIST_KEY_CFBundleDisplayName: Enchiridion (Test)
 
+  ReportTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - ../tests/ios-pdf
+    dependencies:
+      - target: Enchiridion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: au.equinoxsolstice.enchiridion.reporttests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+
   EnchiridionUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -59,4 +73,5 @@ schemes:
         Enchiridion: all
     test:
       targets:
+        - ReportTests
         - EnchiridionUITests

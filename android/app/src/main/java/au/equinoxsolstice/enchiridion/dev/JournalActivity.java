@@ -2450,6 +2450,8 @@ public class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Milestones", this::milestones);
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
+        if (PatientPdf.remainingMillis() > 0)
+            drawerAction(panel, drawer, "PDF access", this::pdfAccess);
         if (!offlinePilot()) {
             PracticeTrials.menu(getPackageName(), (title, activity) ->
                 drawerAction(panel, drawer, title, () -> {
@@ -4058,6 +4060,38 @@ public class JournalActivity extends Activity {
     }
 
     // Keep the phone in the patient's hands. This is a view, not a device lock.
+    private void pdfAccess() {
+        if (locked || !resumed) return;
+        LinearLayout content = form();
+        TextView time = label(content, "", 18, true);
+        label(content, "This timer applies only to the last protected PDF shared from this phone. It cannot confirm delivery. Stopping access blocks new reads. A transfer already started can finish and a received copy can be kept.", 15, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog access = showDialog(new AlertDialog.Builder(this).setTitle("PDF access")
+            .setView(scroll).setNegativeButton("Close", null)
+            .setPositiveButton("Stop access", null).create());
+        Button stop = access.getButton(AlertDialog.BUTTON_POSITIVE);
+        Runnable countdown = new Runnable() {
+            public void run() {
+                if (!access.isShowing()) return;
+                long seconds = (PatientPdf.remainingMillis() + 999) / 1000;
+                stop.setEnabled(seconds > 0);
+                if (seconds == 0) {
+                    time.setText("No PDF is available for new reads.");
+                    return;
+                }
+                time.setText(String.format(java.util.Locale.ROOT, "Time left to open the PDF: %d:%02d", seconds / 60, seconds % 60));
+                time.postDelayed(this, 1000);
+            }
+        };
+        stop.setOnClickListener(view -> {
+            time.removeCallbacks(countdown);
+            PatientPdf.discard(this);
+            countdown.run();
+        });
+        countdown.run();
+    }
+
     private void offerScreenReview(LinearLayout content, EditText copy, java.util.function.BooleanSupplier allowed) {
         button(content, "Show on this phone", () -> {
             if (locked || !resumed) return;
@@ -4085,6 +4119,7 @@ public class JournalActivity extends Activity {
             showDialog(reader);
         });
         label(content, "Keep hold of your phone. End review returns to your edits. Nothing is sent.", 14, false);
+        button(content, "PDF access", this::pdfAccess);
     }
 
     private void reportEditor(String title, String initial, ReportDraft original, Runnable evidence, Runnable onChosen) {
@@ -4147,7 +4182,7 @@ public class JournalActivity extends Activity {
         label(content, "Only the edited text will be included. Choose a new password of 12–100 characters using English letters, numbers, spaces or keyboard symbols.", 15, false);
         label(content, "Keep the password separately. Enchiridion cannot recover it. Anyone who opens this file can copy it.", 15, false);
         CheckBox approve = share ? checkbox(content, "I choose to give my practitioner a copy that they can keep.", false) : null;
-        if (share) label(content, "Check the practitioner’s name, practice and receiving device together. Ask who can access a saved copy. Choose Quick Share if available or an agreed secure app. Tell them the password separately in person. Never enter it on the website. The receiving app has five minutes to start reading. Received copies do not expire.", 15, false);
+        if (share) label(content, "Check the practitioner’s name, practice and receiving device together. Ask who can access a saved copy. Choose Quick Share if available or an agreed secure app. Tell them the password separately in person. Never enter it on the website. The receiving app has five minutes to start reading. Return to PDF access to stop new reads early. Received copies do not expire.", 15, false);
         EditText first = pdfSecret(content, "PDF password");
         EditText repeat = pdfSecret(content, "Repeat PDF password");
         TextView status = label(content, "", 14, false);

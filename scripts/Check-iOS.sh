@@ -24,7 +24,7 @@ build/ios-checks/review-checks
   ios/AppointmentReport.swift ios/ReportArchive.swift tests/ios-reports.swift -o build/ios-checks/report-checks
 build/ios-checks/report-checks
 if [[ "${1:-}" == --models ]]; then
-  "${compiler[@]}" -frontend -parse -swift-version 5 ios/*.swift tests/ios-ui/*.swift
+  "${compiler[@]}" -frontend -parse -swift-version 5 ios/*.swift tests/ios-ui/*.swift tests/ios-pdf/*.swift
   echo 'PASS offline models and source parsing. Xcode build and UI tests still required.'
   exit 0
 fi

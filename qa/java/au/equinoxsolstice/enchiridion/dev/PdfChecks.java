@@ -20,7 +20,14 @@ final class PdfChecks {
             try (android.os.ParcelFileDescriptor ignored = resolver.openFileDescriptor(uri, "w")) {
                 throw new AssertionError("attachment must be read only");
             } catch (java.io.FileNotFoundException expected) { /* Correct. */ }
-            PatientPdf.discard(context);
+        } catch (java.io.IOException error) { throw new AssertionError(error); }
+    }
+
+    static void checkStopped(Context context, android.net.Uri uri) {
+        android.content.ContentResolver resolver = context.getContentResolver();
+        if (PatientPdf.remainingMillis()!=0 || resolver.getType(uri)!=null)
+            throw new AssertionError("stopped report still visible");
+        try {
             try (java.io.InputStream ignored = resolver.openInputStream(uri)) {
                 throw new AssertionError("discarded attachment reopened");
             } catch (java.io.FileNotFoundException expected) { /* Correct. */ }

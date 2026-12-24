@@ -6,12 +6,12 @@ struct PatientReviewActions: View {
     let available: Bool
     @Environment(\.scenePhase) private var phase
     @State private var reading = false
-    @State private var approved = false
+    @State private var protecting = false
 
     var body: some View {
         Section {
             Button("Show on this phone") {
-                approved = false
+                protecting = false
                 reading = true
             }
             .disabled(!available)
@@ -40,21 +40,18 @@ struct PatientReviewActions: View {
             Text("Keep hold of your phone. End review returns to your edits without sending a copy.")
         }
         Section {
-            Toggle("I agree to share this text with an app that can keep a copy.", isOn: $approved)
-                .accessibilityIdentifier("approve-text-copy")
-                .disabled(!available)
-            ShareLink(item: text) {
-                Label("Choose app", systemImage: "square.and.arrow.up")
-            }.disabled(!approved || !available || phase != .active)
+            Button("Share PDF") { protecting = true }
+                .disabled(!available || phase != .active)
+                .sheet(isPresented: $protecting) { ProtectReportView(text: text) }
         } footer: {
-            Text("This sends plain text. Check the recipient and remove private details first. A shared copy cannot be recalled.")
+            Text("Only the edited text goes into the protected PDF. Check it before sharing.")
         }
-        .onChange(of: text) { _ in approved = false }
+        .onChange(of: text) { _ in protecting = false }
         .onChange(of: available) { valid in
-            if !valid { approved = false; reading = false }
+            if !valid { protecting = false; reading = false }
         }
         .onChange(of: phase) { state in
-            if state != .active { approved = false; reading = false }
+            if state != .active { protecting = false; reading = false }
         }
     }
 }

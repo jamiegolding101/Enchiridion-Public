@@ -367,6 +367,11 @@ public final class LiveChecks extends Instrumentation {
             for (int i = 0; i < 300 && opened[0] == null; i++) { ui(() -> {}); SystemClock.sleep(100); }
             expect(opened[0] != null && monitor.getHits() == 1, "intercept one chooser without external delivery");
             PdfChecks.checkAttachment(context, opened[0]);
+            expect(PatientPdf.remainingMillis()>0 && PatientPdf.remainingMillis()<=300000, "bounded read window");
+            tap("PDF access"); awaitControl("Stop access");
+            tap("Stop access"); awaitBackupView("No PDF is available for new reads.");
+            PdfChecks.checkStopped(context, opened[0]);
+            tap("Close");
             tap("Cancel");
         } finally {
             removeMonitor(monitor);
