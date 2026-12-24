@@ -32,5 +32,9 @@ export function localStore(folder) {
     }
   }
   const recent=()=>db.prepare('SELECT * FROM history ORDER BY rowid DESC LIMIT 20').all();
-  return {rows,save,recent,close:()=>db.close()};
+  // History is capped. Absence of a removal here still requires a manual check.
+  const removed = id => Boolean(db.prepare(
+    "SELECT 1 FROM history WHERE action='Removed' AND reference=? LIMIT 1"
+  ).get(id.slice(0,12)));
+  return {rows,save,recent,removed,close:()=>db.close()};
 }

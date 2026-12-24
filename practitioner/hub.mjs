@@ -1,5 +1,6 @@
 // Local, fictional rehearsal only. This server has no report, upload, email or payment endpoint.
 // An operator at the console reviews applicants. Browsers cannot grant their own access.
+import {recoveryProfiles} from './hub-backup.mjs';
 import {ownerDesk} from './hub-owner.mjs';
 import {localStore} from './hub-store.mjs';
 import {join} from 'node:path';
@@ -220,7 +221,7 @@ export function createHub(now=Date.now,store) {
       return redirect(row.dashboard);
     } catch { if (!res.headersSent) send(500); else res.destroy(); }
   });
-  return {server,list,approve,revoke,ownerKey:owner.issueKey};
+  return {server,list,approve,revoke,ownerKey:owner.issueKey,reviewBackup:owner.reviewBackup};
 }
 
 if (process.argv[1]===fileURLToPath(import.meta.url)) {
@@ -232,11 +233,19 @@ if (process.argv[1]===fileURLToPath(import.meta.url)) {
     console.log('Private fictional hub at http://127.0.0.1:49772/ — no email or uploads.');
     console.log('Owner desk http://127.0.0.1:49772/owner   Type owner for a temporary key.');
     console.log('Fictional accounts persist in',folder);
-    console.log('Owner commands: owner | list | approve ID | revoke ID | exit. Verify identity and practice before approving.');
+    console.log('Owner commands: owner | review BACKUP_FOLDER_NAME | list | approve ID | revoke ID | exit. Verify identity and practice before approving.');
     const shell=createInterface({input:process.stdin,output:process.stdout});
     shell.on('line',line=>{
       const [command,id]=line.trim().split(/ +/);
       if (command==='owner') console.log('One-time owner key (5 minutes):',hub.ownerKey());
+      else if (command==='review') {
+        try {
+          const count=hub.reviewBackup(()=>recoveryProfiles(folder,id));
+          console.log(count,'missing active profiles available. Refresh the owner desk within five minutes.');
+        } catch {
+          console.log('Sign in to the owner desk first and check the backup folder name. No profiles imported.');
+        }
+      }
       else if (command==='list') console.table(hub.list());
       else if (command==='approve') {
         const code=hub.approve(id);

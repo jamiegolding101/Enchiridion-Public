@@ -27,7 +27,17 @@ Approval creates a protected local dashboard automatically. The separate Squares
 
 The local SQLite database is at `%LOCALAPPDATA%\Enchiridion\PractitionerHub\rehearsal.sqlite`. Passwords are stored as salted hashes. The file itself is unencrypted. The owner desk shows the most recent 20 of up to 500 activity entries. Removal leaves historical references and existing backups intact.
 
-After closing the hub, double-click [Check-Practitioner-Backup.cmd](../Check-Practitioner-Backup.cmd). It creates a timestamped local snapshot under the same folder in `backups` and verifies a temporary copy. It never replaces your database. The unencrypted snapshots are for fictional rehearsal only. A backup on this PC cannot protect against losing the PC. Restoring an old snapshot could reinstate removed accounts, so check revocations before any recovery.
+After closing the hub, double-click [Check-Practitioner-Backup.cmd](../Check-Practitioner-Backup.cmd). It creates a timestamped local snapshot under the same folder in `backups` and verifies a temporary copy. It never replaces your database. The unencrypted snapshots are for fictional rehearsal only. A backup on this PC cannot protect against losing the PC. Never replace the running database with an old snapshot. That could reinstate removed accounts.
+
+### Recover a missing fictional profile
+
+1. Choose a trusted snapshot created by the backup checker. For a replacement test profile, copy its whole timestamped folder into `%LOCALAPPDATA%\Enchiridion\PractitionerHub\backups` without overwriting an existing folder. Leave the original intact.
+2. Sign in to the owner desk. In the private console type `review` followed by a space and the timestamped folder name only. Refresh the owner desk within five minutes.
+3. Review the missing profiles. Only accounts active at snapshot time are considered. The hub skips existing IDs, matching work addresses and removals it can see in local history. A replacement computer may have no history and the log retains only 500 events. Check later suspensions, removals and employment changes independently. If unsure, leave the profile out.
+4. Confirm each eligible person individually using **Create pending request**. The hub records the old reference in activity history and creates a new reference. Review the request and approve it separately using the ordinary identity checks. The practitioner needs a fresh code, password and dashboard address. Check the new visit guide separately.
+5. Choose **Close review** when finished. Signing out, requesting a new owner key or starting another review also invalidates previous forms.
+
+This process copies only the fictional name, practice and work email. It does not restore approval, credentials, sessions, draft checks, reports or journal entries. The snapshot contains private account data even after the review closes.
 
 ## In the appointment room
 

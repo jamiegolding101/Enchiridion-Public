@@ -1,6 +1,6 @@
 // Fictional local trial only. Never replace the running hub or print account details.
 import {DatabaseSync, backup} from 'node:sqlite';
-import {mkdirSync, mkdtempSync, copyFileSync, constants, unlinkSync, rmdirSync} from 'node:fs';
+import {lstatSync, mkdirSync, mkdtempSync, copyFileSync, constants, unlinkSync, rmdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {localStore} from './hub-store.mjs';
 
@@ -13,6 +13,35 @@ function inspectDatabase(database) {
   }
   const events = database.prepare('SELECT count(*) AS total FROM history').get().total;
   return {accounts: accounts.length, events};
+}
+
+// Only allow a snapshot created under this hub's own backups directory.
+// Project the rows onto contact details so credentials never reach the owner desk.
+export function recoveryProfiles(folder, stamp) {
+  if (!/^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z-[a-zA-Z0-9]{6}$/.test(stamp))
+    throw new Error('Choose a backup folder name.');
+  const backups = join(folder, 'backups');
+  const directory = join(backups, stamp);
+  const snapshot = join(directory, 'accounts.sqlite');
+  if ([backups,directory,snapshot].some(path=>lstatSync(path).isSymbolicLink()))
+    throw new Error('Select an original backup.');
+  const database = new DatabaseSync(snapshot, {readOnly:true});
+  try {
+    inspectDatabase(database);
+    const profiles = [];
+    const emails = new Set();
+    for (const {data} of database.prepare('SELECT data FROM accounts').all()) {
+      const {id,name,practice,email,state} = JSON.parse(data);
+      const validName = value => typeof value==='string' && /^[\p{L}\p{M}\d .&'’-]{2,70}$/u.test(value);
+      if (typeof id!=='string' || !/^[a-f0-9]{24}$/.test(id) ||
+          !validName(name) || !validName(practice) || typeof email!=='string' ||
+          email.length>128 || !/^[a-z0-9._+-]+@example\.org$/.test(email) || emails.has(email))
+        throw new Error('Invalid or duplicate trial profile.');
+      emails.add(email);
+      if (state==='active') profiles.push({id,name,practice,email});
+    }
+    return profiles;
+  } finally { database.close(); }
 }
 
 // Reopen a disposable copy with the same reader used at hub startup.

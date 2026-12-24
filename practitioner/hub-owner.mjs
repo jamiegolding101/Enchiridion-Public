@@ -11,7 +11,35 @@ const button=(action,label,id='')=>`<form method="post" action="/owner/${action}
 
 export function ownerDesk({time,page,escape,members,approve,revoke,change,store,manageAccess}) {
   let key, expires, session, until;
+  // A preview belongs to this owner session only. A new review retires old forms.
+  let review;
+  function missing(profile) {
+    return !store?.removed(profile.id) && !members.has(profile.id) && ![...members.values()].some(row=>row.email===profile.email);
+  }
+  function reviewBackup(readProfiles) {
+    review=undefined;
+    if (!session || time()>=until) throw new Error('Owner sign-in required.');
+    const profiles=readProfiles().filter(missing);
+    review={expires:Math.min(until,time()+300000), choices:new Map(profiles.map(row=>[token(),row]))};
+    return profiles.length;
+  }
+  function recoveryPanel() {
+    if (!review) return '';
+    const options=[...review.choices].filter(([,row])=>missing(row)).map(([choice,row])=>
+      `<form action="/owner/recover" method="post">
+        <input type="hidden" name="choice" value="${choice}">
+        <h3>${escape(row.name)} · ES-${escape(row.id.slice(0,12))}</h3>
+        <p>${escape(row.practice)} · ${escape(row.email)}</p>
+        <label><input type="checkbox" name="verified" value="yes" required> I checked for later suspensions and removals. This person can reapply.</label>
+        <button>Create pending request</button></form>`);
+    return `<section><h2>Review missing profiles</h2>
+      <p>Only profiles active at backup time are listed. Later removals may be missing from the backup. Check current records first.</p>
+      <p>Each request needs fresh approval. Old passwords, links and draft checks stay behind.</p>
+      ${options.join('')||'<p>No more eligible profiles.</p>'}
+      ${button('dismiss','Close review')}</section>`;
+  }
   function issueKey() {
+    review=undefined;
     session=undefined;
     expires=time()+5*60000;
     key=token();
@@ -49,6 +77,7 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store,
       <a href="/owner">Refresh requests</a> · <a href="/request" target="_blank" rel="noopener">Try a fictional request</a>
       ${button('logout','Sign out of owner desk')}
       <aside>Approval creates a local dashboard and a separate Squarespace guide. Nothing is uploaded. Keep all Squarespace drafts disabled.</aside>
+      ${recoveryPanel()}
       <div class="grid">${rows.sort((a,b)=>Number(b.state==='pending')-Number(a.state==='pending')).map(card).join('')||'<p>No requests yet. Try Casey Trial, Wattle Sample and casey@example.org.</p>'}</div>
       <details><summary>Recent activity on this computer</summary><ol>${log}</ol></details>`);
   }
@@ -68,6 +97,7 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store,
   }
   function handle({path,req,send,redirect,values}) {
     const cookie=/(?:^|; *)enowner=([a-f0-9]{48})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
+    if (review && time()>=review.expires) review=undefined;
     const authenticated=session && session===cookie && time()<until;
     const setCookie=(value,seconds)=>({'Set-Cookie':`enowner=${value}; Path=/owner; HttpOnly; SameSite=Strict; Max-Age=${seconds}`,Location:'/owner'});
     if (req.method==='GET' && path==='/owner') {
@@ -93,7 +123,25 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store,
     }
     if (path==='/owner/logout') {
       session=undefined;
+      review=undefined;
       return send(303,'',setCookie('',0));
+    }
+    if (path==='/owner/dismiss') {
+      review=undefined;
+      return redirect('/owner');
+    }
+    if (path==='/owner/recover') {
+      if (values.size!==2 || values.get('verified')!=='yes') return send(400);
+      const choice=values.get('choice');
+      const profile=review?.choices.get(choice);
+      // Another request may have arrived while the owner checked the backup.
+      if (!profile || !missing(profile) || members.size>=100)
+        return send(409,page('Review unavailable','<a href="/owner">Check current requests and review again</a>'));
+      const {name,practice,email}=profile;
+      const id=randomBytes(12).toString('hex');
+      change({id,name,practice,email,state:'pending',failures:[]},'Recovered as pending from ES-'+profile.id.slice(0,12));
+      review.choices.delete(choice);
+      return redirect('/owner');
     }
     const id=values.get('id');
     const row=members.get(id);
@@ -125,5 +173,5 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store,
     }
     return send(400);
   }
-  return {issueKey,handle};
+  return {issueKey,handle,reviewBackup};
 }

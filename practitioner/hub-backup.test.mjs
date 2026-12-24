@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {join} from 'node:path';
+import {join,basename,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdtempSync,rmSync,copyFileSync,readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {once} from 'node:events';
 import {localStore} from './hub-store.mjs';
 import {createHub} from './hub.mjs';
-import {createBackup,rehearseRestore} from './hub-backup.mjs';
+import {createBackup,rehearseRestore,recoveryProfiles} from './hub-backup.mjs';
 
 function temporaryFolder(t) {
   const folder = mkdtempSync(join(tmpdir(),'enchiridion-hub-test-'));
@@ -150,5 +150,58 @@ test('suspension and password replacement survive restarts without changing the 
     const history=await (await hub.visit('/owner',await owner(hub))).text();
     assert.match(history,/Password reset issued/);
     assert.ok(!history.includes(password) && !history.includes(code));
+  });
+});
+
+test('recovery blocks known removals and transfers only a fresh pending request to a clean hub', async t=>{
+  const folder=temporaryFolder(t);
+  let readProfiles, oldPath, oldCookie, oldId;
+  async function owner(hub) {
+    const response=await hub.post('/owner/login',{key:hub.ownerKey()});
+    return response.headers.get('set-cookie').split(';')[0];
+  }
+  await runHub(folder,async hub=>{
+    await hub.post('/request',person);
+    oldId=hub.list()[0].id;
+    const code=hub.approve(oldId);
+    await hub.post('/activate',{code,password:credentials.password});
+    oldPath=hub.list()[0].dashboard;
+    oldCookie=await signIn(hub,oldPath);
+    await hub.post('/request',{...person,email:'pending@example.org'});
+    const {snapshot}=await createBackup(folder);
+    readProfiles=()=>recoveryProfiles(folder,basename(dirname(snapshot)));
+    assert.deepEqual(readProfiles(),[{...person,id:oldId}]);
+    assert.throws(()=>recoveryProfiles(folder,'../other'));
+    assert.throws(()=>hub.reviewBackup(readProfiles));
+    await owner(hub);
+    assert.equal(hub.reviewBackup(readProfiles),0);
+    hub.revoke(oldId);
+    assert.equal(hub.reviewBackup(readProfiles),0,'Local removal blocks older snapshot');
+  });
+  const clean=temporaryFolder(t);
+  await runHub(clean,async hub=>{
+    const desk=await owner(hub);
+    assert.equal(hub.reviewBackup(readProfiles),1);
+    const preview=await (await hub.visit('/owner',desk)).text();
+    assert.ok(!preview.includes(oldPath));
+    const choice=preview.match(/name="choice" value="([a-f0-9]+)"/)[1];
+    const confirm={choice,verified:'yes'};
+    assert.equal((await hub.post('/owner/recover',confirm,oldCookie)).status,403);
+    assert.equal((await hub.post('/owner/recover',{choice},desk)).status,400);
+    assert.equal(hub.list().length,0);
+    assert.equal((await hub.post('/owner/recover',confirm,desk)).status,303);
+    assert.equal((await hub.post('/owner/recover',confirm,desk)).status,409);
+    const [request]=hub.list();
+    assert.notEqual(request.id,oldId);
+    assert.equal(request.state,'pending');
+    assert.equal(request.dashboard,null);
+    assert.match(await (await hub.visit('/owner',desk)).text(),/Recovered as pending/);
+  });
+  await runHub(clean,async hub=>{
+    assert.equal((await hub.post('/login',credentials)).status,401);
+    assert.equal((await hub.visit(oldPath,oldCookie)).status,404);
+    const code=hub.approve(hub.list()[0].id);
+    assert.notEqual(hub.list()[0].dashboard,oldPath);
+    assert.equal((await hub.post('/activate',{code,password:'New fictional password'})).status,303);
   });
 });

@@ -208,3 +208,26 @@ test('a suspended practitioner can return without ever re-enabling the old passw
   assert.equal((await login(password)).status,401);
   assert.equal((await login(next)).headers.get('location'),path);
 });
+
+test('backup review expires, can be dismissed and cannot replace a newer applicant',async t=>{
+  const hub=await trial(t);
+  const login=await hub.post('/owner/login',{key:hub.ownerKey()});
+  const desk=login.headers.get('set-cookie').split(';')[0];
+  const person=applicant('Jules');
+  async function review() {
+    assert.equal(hub.reviewBackup(()=>[{...person,id:'a'.repeat(24)}]),1);
+    const html=await (await hub.get('/owner',desk)).text();
+    return {choice:html.match(/name="choice" value="([a-f0-9]+)"/)[1],verified:'yes'};
+  }
+  const expired=await review();
+  hub.advance(5);
+  assert.equal((await hub.post('/owner/recover',expired,desk)).status,409);
+  const dismissed=await review();
+  await hub.post('/owner/dismiss',{},desk);
+  assert.equal((await hub.post('/owner/recover',dismissed,desk)).status,409);
+  const stale=await review();
+  await hub.post('/request',{...person,practice:'New Practice'});
+  assert.equal((await hub.post('/owner/recover',stale,desk)).status,409);
+  assert.equal(hub.list().length,1);
+  assert.equal(hub.list()[0].practice,'New Practice');
+});
