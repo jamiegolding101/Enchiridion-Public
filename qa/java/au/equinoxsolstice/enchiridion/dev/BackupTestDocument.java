@@ -8,10 +8,61 @@ import java.io.*;
 
 /** Private offline test document, never compiled into the private beta. */
 public final class BackupTestDocument extends ContentProvider {
+    enum Fault { ACCESS_DENIED, READ_INTERRUPTED }
+    private static Fault nextRead;
+    private static volatile Fault delivered;
+    private static volatile int reads;
+
+    static synchronized void failNextRead(Fault fault) {
+        delivered = null;
+        nextRead = fault;
+    }
+
+    static int readAttempts() { return reads; }
+    static Fault deliveredFault() { return delivered; }
+
     @Override public boolean onCreate() {return true;}
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode) throws FileNotFoundException {
         if(!"/fixture".equals(uri.getPath()) || !getContext().getPackageName().endsWith(".journalqa")) throw new FileNotFoundException();
-        return ParcelFileDescriptor.open(new File(getContext().getCacheDir(),"qa-roundtrip.enc"),ParcelFileDescriptor.parseMode(mode));
+        File file = new File(getContext().getCacheDir(), "qa-roundtrip.enc");
+        if ("r".equals(mode)) return openForCheck(file);
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
+    }
+
+    private static synchronized ParcelFileDescriptor openForCheck(File file) throws FileNotFoundException {
+        reads++;
+        Fault fault = nextRead;
+        nextRead = null;
+        if (fault == Fault.ACCESS_DENIED) {
+            delivered = fault;
+            throw new SecurityException();
+        }
+        if (fault == Fault.READ_INTERRUPTED) return interruptedStream(file);
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    // Deliver a real prefix, then signal an I/O error instead of normal end-of-file.
+    // Never truncate the original document to simulate a broken connection.
+    private static ParcelFileDescriptor interruptedStream(File file) throws FileNotFoundException {
+        try {
+            int firstByte;
+            try (FileInputStream input = new FileInputStream(file)) {
+                firstByte = input.read();
+            }
+            if (firstByte < 0) throw new IOException();
+            ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createReliablePipe();
+            try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+                out.write(firstByte);
+                pipe[1].closeWithError("Interrupted fictional read");
+            } catch (IOException failure) {
+                pipe[0].close();
+                throw failure;
+            }
+            delivered = Fault.READ_INTERRUPTED;
+            return pipe[0];
+        } catch (IOException setupFailure) {
+            throw new FileNotFoundException();
+        }
     }
     @Override public String getType(Uri uri){return "application/octet-stream";}
     @Override public Cursor query(Uri u,String[] p,String w,String[] args,String order){return null;}

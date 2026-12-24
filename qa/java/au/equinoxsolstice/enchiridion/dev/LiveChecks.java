@@ -2635,6 +2635,159 @@ public final class LiveChecks extends Instrumentation {
         expect(file.delete(),"remove fictional document");
     }
 
+    private void checkBackupReadFailure(BackupActivity backup, SharedPreferences notes,
+                                        SharedPreferences options, SharedPreferences replies,
+                                        int[] pickerCalls, int[] confirmations) throws Exception {
+        Context context = getTargetContext();
+        boolean denied = "backup-access".equals(phase);
+        expect(notes.edit().putString("day/2024-02-29", "{\"body\":\"Sample\"}").commit(), "seed entry");
+        expect(options.edit().putString("waterUnit", "L").commit(), "seed settings");
+        expect(replies.edit().putString("summaries", "[{\"date\":\"2024-02-29\",\"text\":\"Sample\"}]").commit(), "seed reply");
+        JournalBackup original = JournalBackup.capture(notes, options, replies);
+        String password = UUID.randomUUID().toString();
+        String key = reviewSampleBackup(password);
+        tap("Select save location");
+        awaitBackupWork("Check file just saved");
+        java.io.File file = new java.io.File(context.getCacheDir(), "qa-roundtrip.enc");
+        byte[] saved = JournalBackup.read(new java.io.FileInputStream(file));
+
+        // A valid first check must actually offer restore before the fault removes it.
+        SharedPreferences[] empty = { BackupChecks.store(context, "read-notes"),
+            BackupChecks.store(context, "read-settings"), BackupChecks.store(context, "read-replies") };
+        backupStores(backup, empty);
+        tap("Check file just saved");
+        awaitBackupView("Verify file");
+        if (!denied) tap("Use my recovery key");
+        type("Password or recovery key", denied ? password : key);
+        tap("Verify file");
+        awaitBackupWork("Restore on this phone");
+        expect(pickerCalls[0] == 1 && confirmations[0] == 2, "save and shortcut confirmed separately");
+        interruptSecondCheck(denied, password, key);
+        expect(original.review(notes, options, replies).result() == JournalBackup.Comparison.MATCH, "source unchanged");
+        for (SharedPreferences store : empty) expect(store.getAll().isEmpty(), "no destination writes");
+        expect(Arrays.equals(saved, JournalBackup.read(new java.io.FileInputStream(file))), "original file unchanged");
+        checkReadWarning(denied, password, key);
+        retryBothChecks(denied, password, key, pickerCalls, confirmations);
+        for (SharedPreferences store : empty) expect(store.getAll().isEmpty(), "checking is not restoring");
+        expect(file.delete(), "remove fictional test document");
+    }
+
+    private void interruptSecondCheck(boolean denied, String password, String key) throws Exception {
+        BackupTestDocument.Fault fault = denied ? BackupTestDocument.Fault.ACCESS_DENIED
+            : BackupTestDocument.Fault.READ_INTERRUPTED;
+        int reads = BackupTestDocument.readAttempts();
+        expect(reads == 2, "save readback and first credential read succeeded");
+        tap(denied ? "Verify with recovery key" : "Verify with password");
+        BackupTestDocument.failNextRead(fault);
+        type("Password or recovery key", denied ? key : password);
+        ui(() -> {
+            EditText input = edit("Password or recovery key");
+            expect(!input.isSaveEnabled() && input.length() > 0, "credential not saved in view state");
+            named("Verify file").performClick();
+            expect(input.length() == 0, "submitted credential cleared");
+        });
+        // The worker posts its result before the next queue item runs. Drain the UI too.
+        BackupActivity.WORK.submit(() -> {}).get(30, TimeUnit.SECONDS);
+        waitForIdleSync();
+        expect(BackupTestDocument.deliveredFault() == fault && BackupTestDocument.readAttempts() == reads + 1,
+            "only the second credential read failed");
+    }
+
+    private void checkReadWarning(boolean denied, String password, String key) {
+        ui(() -> {
+            expect(named("Restore on this phone") == null && named("Backup verified") == null
+                && named("Check file just saved") == null && named("Restore this backup?") == null, "no stale result");
+            expect(lookup(v -> v instanceof TextView && (((TextView)v).getText().toString().contains(password)
+                || ((TextView)v).getText().toString().contains(key))) == null, "no credentials displayed");
+            expect(named(denied ? "Access to this backup was denied. Choose “Check or restore a backup” and select the file again. Nothing was restored." :
+                "Could not read the whole backup. Check that the file is available, then choose “Check or restore a backup” and select it again. Nothing was restored.") != null, "storage retry guidance, not a credential error");
+        });
+    }
+
+    private void retryBothChecks(boolean denied, String password, String key, int[] pickerCalls, int[] confirmations) {
+        // Re-select the identical bytes. Only the fresh credential may count this time.
+        tap("Check or restore a backup");
+        awaitBackupView("Verify file");
+        expect(pickerCalls[0] == 2 && confirmations[0] == 3, "retry requires fresh selection and confirmation");
+        ui(() -> expect(edit("Password or recovery key").length() == 0, "retry starts blank"));
+        if (denied) tap("Use my recovery key");
+        type("Password or recovery key", denied ? key : password);
+        tap("Verify file");
+        awaitBackupWork(denied ? "Verify with password" : "Verify with recovery key");
+        tap(denied ? "Verify with password" : "Verify with recovery key");
+        type("Password or recovery key", denied ? password : key);
+        tap("Verify file");
+        awaitBackupWork("Both password and recovery key verified for this file.");
+        awaitBackupView("Restore on this phone");
+    }
+
+    // Never run a system prompt by default. Only the explicit owner-operated phases
+    // use real Android confirmation and file selection; rehearsal intercepts both.
+    private void runFieldCheck(Context context, Bundle result) throws Exception {
+        boolean simulated = phase.startsWith("field-rehearsal");
+        boolean play = PLAY_QA.equals(context.getPackageName());
+        SharedPreferences proof = context.getSharedPreferences("qa-field-completion", Context.MODE_PRIVATE);
+        if ("field-verify".equals(phase) || "field-rehearsal-verify".equals(phase)) {
+            // Older recovery-only fixtures predate the process marker.
+            if (play || simulated || proof.contains("pid")) {
+                expect(proof.contains("pid") && proof.getInt("pid", -1) != android.os.Process.myPid(),
+                    "completed field check in an earlier process");
+                expect(proof.getBoolean("simulated", !simulated) == simulated, "matching prompt type");
+            }
+            verifyFieldStores(context);
+            result.putString("checks", simulated ? "Passed simulated field restores after restart"
+                : "Passed both restores after restart");
+            return;
+        }
+        expect("field-recovery".equals(phase) || "field-save".equals(phase) || "field-rehearsal".equals(phase),
+            "unknown field phase");
+        expect(proof.edit().putInt("pid", android.os.Process.myPid()).remove("simulated").commit(),
+            "invalidate earlier field result");
+        if (simulated) rehearseFieldRecovery(context);
+        else fieldRecovery(context);
+        expect(proof.edit().putBoolean("simulated", simulated).commit(), "record completed prompt type");
+        result.putString("checks", simulated ? "Passed simulated field prompts and both restores"
+            : "Passed real picker, authentication, password and key restores");
+    }
+
+    private void verifyFieldStores(Context c) {
+        String[] names={"notes","settings","replies"};
+        for(int i=0;i<3;i++){
+            Map<String,?> source=c.getSharedPreferences("qa-backup-field-"+names[i],0).getAll();
+            expect(!source.isEmpty(),"nonempty source");
+            for(String method:new String[]{"p","k"})
+                expect(source.equals(c.getSharedPreferences("qa-backup-field-"+method+i,0).getAll()),"cold restore match");
+        }
+    }
+
+    private void rehearseFieldRecovery(Context context) throws Exception {
+        int[] confirmations = {0};
+        List<String> pickerActions = new ArrayList<>();
+        ActivityMonitor monitor = new ActivityMonitor() {
+            @Override public ActivityResult onStartActivity(Intent intent) {
+                String action = intent.getAction();
+                if (action != null && action.startsWith("android.app.action.CONFIRM_DEVICE_CREDENTIAL")) {
+                    return new ActivityResult(++confirmations[0] == 1 ? Activity.RESULT_CANCELED : Activity.RESULT_OK, null);
+                }
+                if (Intent.ACTION_OPEN_DOCUMENT.equals(action) || Intent.ACTION_CREATE_DOCUMENT.equals(action)) {
+                    pickerActions.add(action);
+                    if (pickerActions.size() == 1) return new ActivityResult(Activity.RESULT_CANCELED, null);
+                    android.net.Uri uri = android.net.Uri.parse("content://" + context.getPackageName() + ".backup/fixture");
+                    return new ActivityResult(Activity.RESULT_OK, new Intent().setData(uri));
+                }
+                return null;
+            }
+        };
+        addMonitor(monitor);
+        try {
+            fieldRecovery(context);
+            expect(confirmations[0] == 3, "three device confirmations");
+            expect(pickerActions.equals(Arrays.asList(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_CREATE_DOCUMENT,
+                Intent.ACTION_OPEN_DOCUMENT)), "cancel open, save and reopen in order");
+            expect(new java.io.File(context.getCacheDir(), "qa-roundtrip.enc").delete(), "remove rehearsal file");
+        } finally { removeMonitor(monitor); }
+    }
+
     private void fieldRecovery(Context c) throws Exception {
         SharedPreferences n=BackupChecks.store(c,"field-notes"),s=BackupChecks.store(c,"field-settings"),a=BackupChecks.store(c,"field-replies");
         ReportDraft draft=ReportDraft.create("Sample appointment","Fictional report");
@@ -2648,7 +2801,7 @@ public final class LiveChecks extends Instrumentation {
         removeMonitor(opened);
         awaitBackupView("Create encrypted backup");
         backupStores(backup,n,s,a);
-        if (phase.equals("field-recovery")) {
+        if (!"field-save".equals(phase)) {
             tap("Check or restore a backup");
             awaitBackupWork("File selection cancelled. Nothing changed.");
             tap("Create encrypted backup");
@@ -3252,27 +3405,18 @@ public final class LiveChecks extends Instrumentation {
                 if (phase!=null && phase.startsWith("privacy-")) {
                     privacyPhase(c,result);finish(Activity.RESULT_OK,result);return;
                 }
-                if ("field-verify".equals(phase)) {
-                    String[] names={"notes","settings","replies"};
-                    for(int i=0;i<3;i++){
-                        Map<String,?> source=c.getSharedPreferences("qa-backup-field-"+names[i],0).getAll();
-                        expect(!source.isEmpty(),"nonempty source");
-                        for(String method:new String[]{"p","k"})
-                            expect(source.equals(c.getSharedPreferences("qa-backup-field-"+method+i,0).getAll()),"cold restore match");
-                    }
-                    result.putString("checks","Passed both restores after restart");
-                    finish(Activity.RESULT_OK,result);return;
-                }
-                if ("field-recovery".equals(phase) || "field-save".equals(phase)) {
-                    fieldRecovery(c);
-                    result.putString("checks","Passed real picker, authentication, password and key restores");
-                    finish(Activity.RESULT_OK,result);return;
-                }
                 if (phase!=null && phase.startsWith("transfer-")) {
                     ReplacementChecks.run(c,phase);
                     result.putString("checks","Passed "+phase);
                     finish(Activity.RESULT_OK,result); return;
                 }
+            }
+            if (phase != null && phase.startsWith("field-")) {
+                expect(PLAY_QA.equals(c.getPackageName()) || RECOVERY_QA.equals(c.getPackageName()),
+                    "field checks require an offline recovery companion");
+                runFieldCheck(c, result);
+                finish(Activity.RESULT_OK, result);
+                return;
             }
             if ("manual-lock".equals(phase)) {
                 if (!sandbox) throw new AssertionError("offline sandbox required");
@@ -3480,7 +3624,8 @@ public final class LiveChecks extends Instrumentation {
                 result.putString("checks", "Passed backup export, integrity, restore and conflict checks");
                 finish(Activity.RESULT_OK,result); return;
             }
-            if ("backup-ui".equals(phase) || "backup-review".equals(phase)) {
+            boolean readFailure = "backup-access".equals(phase) || "backup-read-error".equals(phase);
+            if ("backup-ui".equals(phase) || "backup-review".equals(phase) || readFailure) {
                 if (!sandbox) throw new AssertionError("offline only");
                 ActivityMonitor opened=addMonitor(BackupActivity.class.getName(),null,false);
                 launch(); checkHeader(); tap("Menu"); tap("Backup & recovery");
@@ -3506,12 +3651,14 @@ public final class LiveChecks extends Instrumentation {
                     expect(inventory!=null && !((TextView)inventory).getText().toString().contains("Private draft text"), "counts without report content");
                 });
                 final boolean[] allow={false}, fileChosen={false};
-                int[] pickerCalls={0};
+                int[] pickerCalls={0}, confirmations={0};
                 ActivityMonitor monitor=new ActivityMonitor(){
                     @Override public ActivityResult onStartActivity(Intent intent){
                         if ("android.app.action.CONFIRM_DEVICE_CREDENTIAL".equals(intent.getAction())
-                            || "android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER".equals(intent.getAction()))
+                            || "android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER".equals(intent.getAction())) {
+                            confirmations[0]++;
                             return new ActivityResult(allow[0]?Activity.RESULT_OK:Activity.RESULT_CANCELED,null);
+                        }
                         if(Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()) || Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) {
                             pickerCalls[0]++;
                             if(!fileChosen[0])return new ActivityResult(Activity.RESULT_CANCELED,null);
@@ -3522,6 +3669,13 @@ public final class LiveChecks extends Instrumentation {
                 };
                 addMonitor(monitor);
                 try {
+                    if (readFailure) {
+                        allow[0] = true;
+                        fileChosen[0] = true;
+                        checkBackupReadFailure(backup, notes, options, replies, pickerCalls, confirmations);
+                        result.putString("checks", "Passed " + steps + " " + phase + " checks and actions");
+                        finish(Activity.RESULT_OK, result); return;
+                    }
                     if ("backup-review".equals(phase)) {
                         allow[0]=true; fileChosen[0]=true;
                         checkBackupReview(c,notes,options,replies,pickerCalls);

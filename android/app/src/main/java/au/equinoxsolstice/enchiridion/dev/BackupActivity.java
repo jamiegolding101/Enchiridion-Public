@@ -442,7 +442,16 @@ public final class BackupActivity extends Activity {
             work("Checking the backup…",()->{
                 byte[] plain=null;
                 try {
-                    byte[] bytes=JournalBackup.read(getContentResolver().openInputStream(uri));
+                    // Only a complete read can be checked. Return home to forget the old
+                    // selection and verification, then require a new picker and device check.
+                    byte[] bytes;
+                    try {
+                        bytes = JournalBackup.read(getContentResolver().openInputStream(uri));
+                    } catch (SecurityException denied) {
+                        return () -> home("Access to this backup was denied. Choose “Check or restore a backup” and select the file again. Nothing was restored.");
+                    } catch (IOException | RuntimeException unavailable) {
+                        return () -> home("Could not read the whole backup. Check that the file is available, then choose “Check or restore a backup” and select it again. Nothing was restored.");
+                    }
                     // A provider can replace a document at the same address between checks.
                     byte[] fingerprint=BackupVerification.fingerprint(bytes);
                     if (expected!=null && !java.security.MessageDigest.isEqual(expected,fingerprint))
