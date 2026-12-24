@@ -3420,9 +3420,17 @@ public final class LiveChecks extends Instrumentation {
                 SharedPreferences notes=BackupChecks.store(c,"ui-notes");
                 SharedPreferences options=BackupChecks.store(c,"ui-options");
                 SharedPreferences replies=BackupChecks.store(c,"ui-replies");
+                expect(!JournalBackup.capture(notes,options,replies).hasJournalRecords(), "empty journal skips automatic rotation");
                 ReportDraft draft=ReportDraft.create("Fictional title","Private draft text");
                 expect(notes.edit().putString(draft.key,draft.json()).commit(),"seed synthetic report");
                 backupStores(backup,notes,options,replies);
+                expect(JournalBackup.capture(notes,options,replies).hasJournalRecords(), "report drafts count for recovery");
+                tap("Check this journal");
+                awaitBackupView("Create encrypted backup");
+                ui(() -> {
+                    View inventory=lookup(v -> v instanceof TextView && ((TextView)v).getText().toString().contains("1 report draft(s)"));
+                    expect(inventory!=null && !((TextView)inventory).getText().toString().contains("Private draft text"), "counts without report content");
+                });
                 final boolean[] allow={false}, fileChosen={false};
                 ActivityMonitor monitor=new ActivityMonitor(){
                     @Override public ActivityResult onStartActivity(Intent intent){

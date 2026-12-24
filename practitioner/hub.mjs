@@ -43,6 +43,7 @@ function form(kind, notice='') {
   return page(titles[kind], `${notice ? '<aside role="alert">'+notice+'</aside>':''}
     <p>${kind==='request'?'Use an invented name and an @example.org address. No patient details.':'Use only your fictional practitioner credentials. Never enter a report password.'}</p>
     <form action="/${kind}" method="post">${controls}<button>${titles[kind]}</button></form>
+    ${kind==='login'?'<details><summary>Forgot your password?</summary><p>Ask the owner to verify your identity and issue a single-use code. Choose Activate a page to set a new password. Never give the owner your password.</p></details>':''}
     <a href="/">Return to hub</a> · <a href="/activate">Activate a page</a>`);
 }
 function workspace(member) {
@@ -87,7 +88,26 @@ export function createHub(now=Date.now,store) {
     store?.save(row,action,time());
     members.set(row.id,row);
   }
-  const owner=ownerDesk({time,page,escape,members,approve,revoke,change,store});
+  // Keep the dashboard address but invalidate every open session on access changes.
+  function manageAccess(id,action) {
+    const row=members.get(id);
+    if (!row) return;
+    if (action==='suspend' && row.state==='active') {
+      change({...row,state:'suspended'},'Suspended');
+    } else if (action==='resume' && row.state==='suspended') {
+      change({...row,state:'active'},'Resumed');
+    } else if (action==='reset' && row.state==='active') {
+      // Remove the old password before issuing a single-use activation code.
+      const code=secret();
+      const {salt,hash,...profile}=row;
+      change({...profile,state:'invited',proof:digest(code),until:time()+15*minute,failures:[]},'Password reset issued');
+      removeSessions(id);
+      return code;
+    } else return;
+    removeSessions(id);
+    return true;
+  }
+  const owner=ownerDesk({time,page,escape,members,approve,revoke,change,store,manageAccess});
   function approve(id) {
     const row = members.get(id);
     if (!row || !['pending','invited'].includes(row.state)) return;

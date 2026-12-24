@@ -581,16 +581,7 @@ private struct SummaryShareReview: View {
                         Text("Enter 1 to 25,000 characters.").foregroundStyle(.red)
                     }
                 }
-                Section {
-                    ShareLink(item: draft) {
-                        Label("Choose app", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!available || scenePhase != .active || !SummaryShare.valid(draft))
-                } footer: {
-                    Text("Only the text above will be shared. Deleting the original cannot recall shared copies.")
-                }
+                PatientReviewActions(text: draft, available: available && scenePhase == .active && SummaryShare.valid(draft))
             }
             .navigationTitle("Review shared copy")
             .navigationBarTitleDisplayMode(.inline)

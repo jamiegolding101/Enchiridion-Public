@@ -151,3 +151,34 @@ test('appointment checklist offers the same choices as Android without collectin
   assert.equal(visit.match(/<input type="checkbox">/g).length,4);
   assert.doesNotMatch(visit,/name=|action=|type="submit"|<textarea|<script|<input(?! type="checkbox">)/i);
 });
+
+test('suspension closes sessions and a verified reset keeps the personal dashboard',async t=>{
+  const hub=await trial(t);
+  const person=applicant('Casey');
+  const {id,cookie,path}=await enrol(hub,person);
+  const other=await enrol(hub,applicant('Jo'));
+  const signIn=pass=>hub.post('/login',{email:person.email,password:pass});
+  const owner=await hub.post('/owner/login',{key:hub.ownerKey()});
+  const desk=owner.headers.get('set-cookie').split(';')[0];
+  const verified={id,verified:'yes'};
+  assert.equal((await hub.post('/owner/reset',verified,cookie)).status,403);
+  assert.equal((await hub.post('/owner/suspend',{id},desk)).status,303);
+  assert.equal((await hub.get(path,cookie)).status,404);
+  assert.equal((await signIn(password)).status,401);
+  assert.equal((await hub.post('/owner/reset',verified,desk)).status,409);
+  assert.equal((await hub.post('/owner/resume',{id},desk)).status,400);
+  assert.equal((await hub.post('/owner/resume',verified,desk)).status,303);
+  assert.equal((await hub.get(path,cookie)).status,404);
+  const fresh=(await signIn(password)).headers.get('set-cookie').split(';')[0];
+  assert.equal((await hub.post('/owner/reset',{id},desk)).status,400);
+  const reset=await hub.post('/owner/reset',verified,desk);
+  const code=(await reset.text()).match(/<code>([a-f0-9]{48})<\/code>/)[1];
+  assert.equal((await hub.get(path,fresh)).status,404);
+  assert.equal((await signIn(password)).status,401);
+  const replacement='New fictional password';
+  assert.equal((await hub.post('/activate',{code,password:replacement})).status,303);
+  assert.equal((await hub.post('/activate',{code,password})).status,403);
+  assert.equal((await signIn(password)).status,401);
+  assert.equal((await signIn(replacement)).headers.get('location'),path);
+  assert.equal((await hub.get(other.path,other.cookie)).status,200);
+});

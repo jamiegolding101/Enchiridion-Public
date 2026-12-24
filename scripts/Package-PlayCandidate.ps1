@@ -1,5 +1,6 @@
 # Called by Build-Android.ps1 -PlayCandidate. Never sign a Play bundle with a debug key.
 param(
+    [switch] $CommercialPreview,
     [Parameter(Mandatory=$true)][string] $Folder,
     [Parameter(Mandatory=$true)][string] $Jdk,
     [Parameter(Mandatory=$true)][string] $VersionCode,
@@ -25,10 +26,17 @@ $module = Join-Path $Folder 'base'
 New-Item -ItemType Directory -Path "$module\manifest","$module\dex" | Out-Null
 Move-Item -LiteralPath "$module\AndroidManifest.xml" -Destination "$module\manifest\AndroidManifest.xml"
 Copy-Item -Path "$Folder\dex\classes*.dex" -Destination "$module\dex"
-if (!(Test-Path "$module\assets\fern.cer") -or !(Test-Path "$module\dex\classes.dex")) { throw 'Incomplete bundle.' }
+if ($CommercialPreview) {
+    if (Test-Path "$module\assets\fern.cer") { throw 'Unexpected trial certificate.' }
+    if (Get-ChildItem "$Folder\classes" -Recurse -Filter '*.class' | Where-Object { $_.Name -match '^(Fern|SharingDemoActivity|ReportAccess|ReportInvitation)' }) {
+        throw 'Trial classes in the commercial preview.'
+    }
+}
+if ((!$CommercialPreview -and !(Test-Path "$module\assets\fern.cer")) -or !(Test-Path "$module\dex\classes.dex")) { throw 'Incomplete bundle.' }
 & "$Jdk\bin\jar.exe" --create --file "$Folder\base.zip" --no-manifest -C $module .
 if ($LASTEXITCODE) { throw 'Could not package the base module.' }
 $name = "Enchiridion-$VersionName-$VersionCode-UNSIGNED.aab"
+if ($CommercialPreview) { $name = "CommercialPreview-$name" }
 $bundle = Join-Path $Folder $name
 Invoke-BundleTool @('build-bundle',"--modules=$Folder\base.zip","--output=$bundle")
 Invoke-BundleTool @('validate',"--bundle=$bundle")
@@ -46,8 +54,10 @@ if ($manifest.manifest.package -ne 'au.equinoxsolstice.enchiridion' -or
     $app.provider.exported -ne 'false' -or $app.provider.grantUriPermissions -ne 'true') { throw 'Unexpected release manifest.' }
 $activities = @($app.activity)
 $exported = @($activities | Where-Object { $_.exported -ne 'false' })
-if ($activities.Count -ne 4 -or $exported.Count -ne 1 -or $exported[0].name -ne 'au.equinoxsolstice.enchiridion.dev.JournalActivity' -or
-    $activities.name -notcontains 'au.equinoxsolstice.enchiridion.dev.FernWifiActivity') { throw 'Check launcher and pilot activities.' }
+$expectedActivities = if ($CommercialPreview) { 2 } else { 4 }
+if ($CommercialPreview -and $activities.name -notcontains 'au.equinoxsolstice.enchiridion.dev.BackupActivity') { throw 'Backup activity missing.' }
+if ($activities.Count -ne $expectedActivities -or $exported.Count -ne 1 -or $exported[0].name -ne 'au.equinoxsolstice.enchiridion.dev.JournalActivity' -or
+    (!$CommercialPreview -and $activities.name -notcontains 'au.equinoxsolstice.enchiridion.dev.FernWifiActivity')) { throw 'Check launcher and pilot activities.' }
 
 # Review additions to permissions and entry points before creating a new Play artifact.
 $allowed = @('INTERNET','ACCESS_NETWORK_STATE','USE_BIOMETRIC','POST_NOTIFICATIONS','RECEIVE_BOOT_COMPLETED')
@@ -64,6 +74,9 @@ try {
         if ($entry.FullName -match '\.(jks|keystore|pfx|p12|dpapi|pem|key|sqlite|db|pdf)$') { throw 'Unexpected private file type.' }
     }
 } finally { $archive.Dispose() }
+
+# Inspect the assembled bytecode as well as the inputs before copying the result.
+if ($CommercialPreview) { & "$PSScriptRoot\Test-CommercialPreview.ps1" -Bundle $bundle }
 
 # Publish a local copy only after validation, with an explicit unsigned filename.
 $destination = Join-Path $build $name

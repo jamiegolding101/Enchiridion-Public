@@ -93,6 +93,8 @@ public final class AutomaticBackup extends JobService {
         } finally { Arrays.fill(plain.array(), (byte)0); }
     }
 
+    private static final class EmptyJournal extends IOException { }
+
     static byte[] seal(Context context, JSONObject state) throws Exception {
         if (!context.getSystemService(KeyguardManager.class).isDeviceSecure()) throw new IOException();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -107,7 +109,9 @@ public final class AutomaticBackup extends JobService {
             for (int index = 0; index < pass.length; index++) pass[index] = secrets.getChar();
             String key = new String(decoded, secrets.position(), secrets.remaining(), StandardCharsets.US_ASCII);
             JournalData data = new JournalData(context);
-            journal = JournalBackup.capture(data.notes, data.settings, context.getSharedPreferences("ai-summaries", MODE_PRIVATE)).bytes();
+            JournalBackup snapshot = JournalBackup.capture(data.notes, data.settings, context.getSharedPreferences("ai-summaries", MODE_PRIVATE));
+            if (!snapshot.hasJournalRecords()) throw new EmptyJournal();
+            journal = snapshot.bytes();
             return BackupCrypto.sealChecked(journal, pass, key);
         } finally {
             Arrays.fill(decoded, (byte)0);
@@ -203,7 +207,13 @@ public final class AutomaticBackup extends JobService {
             files[index] = file(context.getContentResolver(), location);
         }
         File marker = new File(context.getNoBackupFilesDir(), "automatic-write-pending");
-        byte[] encryptedJournal = seal(context, state);
+        byte[] encryptedJournal;
+        try {
+            encryptedJournal = seal(context, state);
+        } catch (EmptyJournal empty) {
+            store(context, state.put("status","empty"));
+            return false;
+        }
         BackupRotation.write(state, files, encryptedJournal, marker, active, System.currentTimeMillis());
         store(context, state.put("status","checked"));
         return false;

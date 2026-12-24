@@ -2450,20 +2450,12 @@ public class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Milestones", this::milestones);
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
-        if (getPackageName().equals("au.equinoxsolstice.enchiridion")
-                || getPackageName().equals("au.equinoxsolstice.enchiridion.owner036")
-                || getPackageName().equals("au.equinoxsolstice.enchiridion.backend.journalqa")) {
-            drawerAction(panel, drawer, "Fern Practice", () -> {
-                // Do not pass journal fields, export text or a saved report into the trial.
-                if (resumed && !locked && (!dirty || save()))
-                    startActivity(new Intent(this, FernWifiActivity.class));
-            });
-        }
         if (!offlinePilot()) {
-            drawerAction(panel, drawer, "Sharing demo", () -> {
-                if (resumed && !locked && (!dirty || save()))
-                    startActivity(new Intent(this, SharingDemoActivity.class));
-            });
+            PracticeTrials.menu(getPackageName(), (title, activity) ->
+                drawerAction(panel, drawer, title, () -> {
+                    if (resumed && !locked && (!dirty || save()))
+                        startActivity(new Intent(this, activity));
+                }));
         }
         if (!offlinePilot()) {
             drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
@@ -4468,7 +4460,7 @@ public class JournalActivity extends Activity {
             label(body, "Optional ChatGPT", 19, true);
             label(body, "Connecting and loading models contacts OpenAI. Send shares the preview with OpenAI, which may include health information. Long reviews also send intermediate summaries. Check each part first. Withdrawing consent disconnects the account and removes local summaries. It cannot recall sent data.", 16, false);
             label(body, "Practice sharing", 19, true);
-            label(body, "Sharing demos use fictional records. Fern Practice can send sample information to a paired computer. Never enter real patient details in a demo.", 16, false);
+            label(body, PracticeTrials.guidance(), 16, false);
         }
         label(body, "Backups and exports", 19, true);
         label(body, "Your chosen storage provider may sync files online. Your practitioner can keep a PDF you choose to share. Give them its password separately. Deleting your report cannot withdraw a copy. The app offers no practitioner forwarding control.", 16, false);

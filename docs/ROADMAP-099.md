@@ -1,6 +1,6 @@
 # Enchiridion · Readiness for 0.99
 
-**Decision — remain at 0.92 (60).** See the [current release record](PLAY-RELEASE-092.md). This is a local Android candidate. The roadmap defines the intended milestones. Each row distinguishes working code or rehearsal evidence from acceptance for real users. The [build record](PLAY-RELEASE-092.md) identifies the exact artifact and limitations.
+**0.94 (62) is in local review. Commercial launch remains on hold.** The [release record](PLAY-RELEASE-094.md) distinguishes the commercial preview from the all-feature rehearsal. Earlier evidence below does not certify a new build.
 
 | Version | Evidence available | Required before marking complete |
 | --- | --- | --- |
@@ -26,6 +26,6 @@
 ## Release blockers to close in order
 
 1. **Services and product scope.** Confirm the public ChatGPT client, practitioner identity system, secure deployment, support arrangements and commercial billing. If a feature cannot ship, obtain a scope decision before changing the all-feature plan.
-2. **Privacy and safety.** Complete the [privacy review](PLAY-PRIVACY-092.md), independent security review and Australian legal and compliance review. Resolve critical and high-risk findings. Verify consent and deletion across device, backups, provider and recipient copies.
+2. **Privacy and safety.** Complete the [privacy review](PLAY-PRIVACY-094.md), independent security review and Australian legal and compliance review. Resolve critical and high-risk findings. Verify consent and deletion across device, backups, provider and recipient copies.
 3. **Final artefact.** Establish upload-key custody, verify signing and conduct release testing using only fictional records. Confirm upgrade paths and data recovery before any migration. Record the tested hash, versions, results and unresolved limitations.
-4. **Store and distribution.** Complete the [Play listing](PLAY-LISTING-092.md), support and policy pages, declarations, visual assets and testing requirements. Obtain explicit authorisation for each external step. Public release remains a separate decision.
+4. **Store and distribution.** Complete the [Play listing](PLAY-LISTING-094.md), support and policy pages, declarations, visual assets and testing requirements. Obtain explicit authorisation for each external step. Public release remains a separate decision.

@@ -115,3 +115,40 @@ test('restart preserves approved dashboards, drops sessions and honours revocati
     assert.equal((await hub.visit(path,cookie)).status,404);
   });
 });
+
+test('suspension and password replacement survive restarts without changing the page',async t=>{
+  const folder=temporaryFolder(t);
+  let id,path,code;
+  async function owner(hub) {
+    const login=await hub.post('/owner/login',{key:hub.ownerKey()});
+    return login.headers.get('set-cookie').split(';')[0];
+  }
+  await runHub(folder,async hub=>{
+    await hub.post('/request',person);
+    id=hub.list()[0].id;
+    const initial=hub.approve(id);
+    path=hub.list()[0].dashboard;
+    await hub.post('/activate',{code:initial,password:credentials.password});
+    await signIn(hub,path);
+    assert.equal((await hub.post('/owner/suspend',{id},await owner(hub))).status,303);
+  });
+  await runHub(folder,async hub=>{
+    assert.equal(hub.list()[0].state,'suspended');
+    assert.equal((await hub.post('/login',credentials)).status,401);
+    const desk=await owner(hub);
+    const checked={id,verified:'yes'};
+    assert.equal((await hub.post('/owner/resume',checked,desk)).status,303);
+    const reset=await hub.post('/owner/reset',checked,desk);
+    code=(await reset.text()).match(/<code>([a-f0-9]{48})<\/code>/)[1];
+  });
+  await runHub(folder,async hub=>{
+    assert.equal((await hub.post('/login',credentials)).status,401);
+    const password='A replacement fictional password';
+    assert.equal((await hub.post('/activate',{code,password})).status,303);
+    const login=await hub.post('/login',{email:credentials.email,password});
+    assert.equal(login.headers.get('location'),path);
+    const history=await (await hub.visit('/owner',await owner(hub))).text();
+    assert.match(history,/Password reset issued/);
+    assert.ok(!history.includes(password) && !history.includes(code));
+  });
+});

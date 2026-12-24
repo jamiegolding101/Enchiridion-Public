@@ -1,5 +1,6 @@
 param(
     [switch] $PlayCandidate,
+    [switch] $CommercialPreview,
     [switch] $PlayQA,
     [switch] $QA,
     [switch] $OwnerPilot,
@@ -22,7 +23,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Keep the Play bundle separate from every instrumented and development build.
-if ($PlayCandidate -and ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayCandidate','Sdk','Jdk' })) {
+if ($CommercialPreview) { $PlayCandidate = $true }
+if ($PlayCandidate -and ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayCandidate','CommercialPreview','Sdk','Jdk' })) {
     throw 'Build the Play candidate alone, without test flags or a signing key.'
 }
 if ($PlayQA) {
@@ -100,6 +102,8 @@ if ($OwnerPilot) {
 
 if ($PlayCandidate) {
     $package = 'au.equinoxsolstice.enchiridion'
+}
+if ($PlayCandidate -and !$CommercialPreview) {
     $certificate = Join-Path $root 'build\android-owner036\fern-public\fern.cer'
     if (!(Test-Path -LiteralPath $certificate)) { throw 'Missing public Fern pilot certificate. Build the owner pilot first.' }
 }
@@ -136,7 +140,9 @@ if ($OfflinePilot) {
 }
 if ($PlayCandidate) { $label = 'Enchiridion' }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
-if ($PlayCandidate -or $OwnerPilot -or $BackendQA) {
+if ($CommercialPreview) {
+    $manifest = [regex]::Replace($manifest, '(?s)<activity android:name="\.SharingDemoActivity"[^>]*/>', '')
+} elseif ($PlayCandidate -or $OwnerPilot -or $BackendQA) {
     # Only these builds have the public certificate for this computer.
     $manifest = $manifest.Replace('</application>', '<activity android:name=".FernWifiActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"/></application>')
 }
@@ -195,7 +201,9 @@ if (!$Previous) {
     $libraries += $pdfJar
     $linkOptions += @('-A', "$pdfFolder\assets")
 }
-if ($PlayCandidate) {
+if ($CommercialPreview) {
+    $linkOptions += '--proto-format'
+} elseif ($PlayCandidate) {
     # Stage only the public certificate, never the directory containing it.
     $publicAssets = Join-Path $out 'fern-public'
     New-Item -ItemType Directory -Path $publicAssets | Out-Null
@@ -220,12 +228,17 @@ if ($OwnerPilot) { $sourceDirs += Join-Path $root 'qa\owner' }
 if ($QA -or $JournalQA) { $sourceDirs += Join-Path $root 'qa\java' }
 if ($UpgradeQA) { $sourceDirs += Join-Path $root 'qa\upgrade' }
 $sources = @(Get-ChildItem $sourceDirs -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName)
+# Compile the preview without the fictional activities or trial network clients.
+if ($CommercialPreview) {
+    $sources = @($sources | Where-Object { (Split-Path $_ -Leaf) -notmatch '^(Fern.*|PracticeTrials|SharingDemoActivity|ReportAccess|ReportInvitation)\.java$' })
+    $sources += Join-Path $root 'android\commercial\PracticeTrials.java'
+}
 Invoke-Tool "$Jdk\bin\javac.exe" (@('--release','17','-encoding','UTF-8','-classpath',$compilePath,'-d',"$out\classes") + $sources)
 Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.')
 Invoke-Tool "$Jdk\bin\java.exe" (@('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
     '--output',"$out\dex","$out\classes.jar") + $libraries)
 if ($PlayCandidate) {
-    & "$PSScriptRoot\Package-PlayCandidate.ps1" -Folder $out -Jdk $Jdk -VersionCode $versionCode -VersionName $versionName
+    & "$PSScriptRoot\Package-PlayCandidate.ps1" -Folder $out -Jdk $Jdk -VersionCode $versionCode -VersionName $versionName -CommercialPreview:$CommercialPreview
     return
 }
 Copy-Item -LiteralPath "$out\resources.apk" -Destination "$out\combined.apk" -Force

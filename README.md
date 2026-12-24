@@ -2,6 +2,8 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
+**0.94 Android commercial preparation** · [Builds, tests and remaining release work](docs/PLAY-RELEASE-094.md) · [Full roadmap](docs/ROADMAP-099.md) · [Local practitioner accounts](docs/PRACTITIONER-HUB-092.md). The commercial preview excludes the fictional practice trials. Neither Android bundle is signed for release.
+
 **0.90 Android rehearsal** · [Riley’s device checks and Squarespace results](docs/PRACTITIONER-090.md). Owner and BackendQA build 58 support 60, 15 and 5 minutes of fictional Fern Wi-Fi access. The disabled Squarespace example remains at 0.85.
 
 **Practitioner portal 0.85 · Fern Practice** · [Start Fern Wi-Fi](Start-Fern-WiFi.cmd), open [the inbox](http://127.0.0.1:49770/) on this computer and choose **Menu → Fern Practice** in Enchiridion Owner 0.85. [Riley’s eight weeks, ChatGPT and test evidence](docs/PRACTITIONER-085.md) · [Local AUD $15 monthly simulation and goals](docs/PRACTITIONER-080.md) · [Joint pilot and release review](docs/PRACTITIONER-PILOT.md). Three fictional patients. No payments or commercial distribution. The [original USB rehearsal](docs/PRACTITIONER-070.md) remains separate.

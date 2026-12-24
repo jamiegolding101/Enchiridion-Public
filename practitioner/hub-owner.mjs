@@ -9,7 +9,7 @@ const guide=row=>template.replace('{{reference}}',reference(row));
 const button=(action,label,id='')=>`<form method="post" action="/owner/${action}">
   <input type="hidden" name="id" value="${id}"><button class="secondary">${label}</button></form>`;
 
-export function ownerDesk({time,page,escape,members,approve,revoke,change,store}) {
+export function ownerDesk({time,page,escape,members,approve,revoke,change,store,manageAccess}) {
   let key, expires, session, until;
   function issueKey() {
     session=undefined;
@@ -17,13 +17,22 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store}
     key=token();
     return key;
   }
+  function verifiedAction(row,action,title,explanation) {
+    return `<details><summary>${title}</summary><p>${explanation}</p>
+      <form action="/owner/${action}" method="post"><input type="hidden" name="id" value="${row.id}">
+      <label><input type="checkbox" name="verified" value="yes" required> I verified the practitioner, practice and work address again.</label>
+      <button>Confirm and continue</button></form></details>`;
+  }
   function card(row) {
     const {id,name,practice,email,state}=row;
     const pending=state==='pending';
     return `<section><small>${state.toUpperCase()} · ${reference(row)}</small>
       <h2>${escape(name)}</h2><p>${escape(practice)}<br>${escape(email)}</p>
       ${pending?'':`<a href="/owner/page/${id}">Squarespace guide · ${row.checked?'draft checked':'awaiting check'}</a>`}
-      ${state==='active'?'':`<form method="post" action="/owner/approve">
+      ${state==='active'?button('suspend','Suspend access',id):''}
+      ${state==='suspended'?verifiedAction(row,'resume','Restore access','The practitioner must sign in again. Their password stays the same.'):''}
+      ${state==='active'?verifiedAction(row,'reset','Reset password','This ends all local sessions and disables the old password immediately. Give the new code privately to this practitioner.'):''}
+      ${!pending && state!=='invited'?'':`<form method="post" action="/owner/approve">
       <input type="hidden" name="id" value="${id}">
       <label><input type="checkbox" name="verified" value="yes" required> I checked identity, practice and work email in this rehearsal.</label>
       <button>${pending?'Approve and create page':'Replace approval code'}</button></form>`}
@@ -33,7 +42,7 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store}
   }
   function overview() {
     const rows=[...members.values()];
-    const counts=['pending','invited','active'].map(state=>rows.filter(row=>row.state===state).length+' '+state);
+    const counts=['pending','invited','active','suspended'].map(state=>rows.filter(row=>row.state===state).length+' '+state);
     const log=(store?.recent()??[]).map(event=>`<li>${new Date(event.at).toLocaleString('en-AU')} · ES-${escape(event.reference)} · ${escape(event.action)}</li>`).join('');
     return page('Practitioner access',`<p>${counts.join(' &nbsp; · &nbsp; ')}</p>
       <a href="/owner">Refresh requests</a> · <a href="/request" target="_blank" rel="noopener">Try a fictional request</a>
@@ -88,10 +97,17 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store}
     const id=values.get('id');
     const row=members.get(id);
     if (!row) return send(404);
-    if (path==='/owner/approve' && values.size===2 && values.get('verified')==='yes') {
-      const code=approve(id);
+    if (path==='/owner/suspend' && values.size===1) {
+      return manageAccess(id,'suspend') ? redirect('/owner') : send(409);
+    }
+    if (path==='/owner/resume' && values.size===2 && values.get('verified')==='yes') {
+      return manageAccess(id,'resume') ? redirect('/owner') : send(409);
+    }
+    const reset=path==='/owner/reset';
+    if ((path==='/owner/approve'||reset) && values.size===2 && values.get('verified')==='yes') {
+      const code=reset ? manageAccess(id,'reset') : approve(id);
       if (!code) return send(409);
-      return send(200,page('Dashboard created',`<p>${escape(row.name)} · ${escape(row.email)}</p>
+      return send(200,page(reset?'Set a new password':'Dashboard created',`<p>${escape(row.name)} · ${escape(row.email)}</p>
         <aside>Single-use activation code · 15 minutes<p><code>${code}</code></p></aside>
         <p>Use this code in a separate test browser. Keep it off Squarespace. Refreshing this submission can replace the code.</p>
         <a href="/owner/page/${id}">Prepare Squarespace draft</a> · <a href="/owner">Back to owner desk</a>`));

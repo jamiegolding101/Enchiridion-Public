@@ -175,7 +175,15 @@ final class JournalFlowTests: XCTestCase {
             XCTAssertTrue(text.contains(name) && text.contains("Fictional priority"))
             original[name] = text
             XCTAssertEqual(app.buttons["Preview dated evidence"].exists, name == gp)
-            reveal(app.buttons["Choose app"], name: "share control")
+            reveal(app.buttons["Show on this phone"], name: "review on phone")
+            app.buttons["Show on this phone"].tap()
+            XCTAssertTrue(app.staticTexts["reviewed-copy"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["reviewed-copy"].label, text)
+            app.buttons["End review"].tap()
+            let consent = app.switches["approve-text-copy"]
+            reveal(consent, name: "consent to text sharing")
+            XCTAssertFalse(app.buttons["Choose app"].isEnabled)
+            consent.tap()
             XCTAssertTrue(app.buttons["Choose app"].isEnabled)
             save.tap()
             XCTAssertTrue(journal.waitForExistence(timeout: 5))
@@ -296,9 +304,14 @@ final class JournalFlowTests: XCTestCase {
         let text = copy.value as? String ?? ""
         XCTAssertTrue(text.contains("Synthetic direct reply") && text.contains("Period covered"))
         XCTAssertFalse(text.contains("fixture-model") || text.contains("Synthetic selected writing") || text.contains("synthetic-access"))
+        let consent = app.switches["approve-text-copy"]
+        reveal(consent, name: "summary sharing consent")
+        XCTAssertFalse(app.buttons["Choose app"].isEnabled)
+        consent.tap()
         XCTAssertTrue(app.buttons["Choose app"].isEnabled)
         copy.tap()
         copy.typeText(" Changed copy only")
+        XCTAssertFalse(app.buttons["Choose app"].isEnabled)
         app.navigationBars["Review shared copy"].buttons["Cancel"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic direct reply"].waitForExistence(timeout: 5))
         app.navigationBars["Saved summary"].buttons["Close"].tap()

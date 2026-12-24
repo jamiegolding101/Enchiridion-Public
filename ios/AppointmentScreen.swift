@@ -1,5 +1,64 @@
 import SwiftUI
 
+// A review belongs to the edited copy. Editing or leaving the app cancels approval.
+struct PatientReviewActions: View {
+    let text: String
+    let available: Bool
+    @Environment(\.scenePhase) private var phase
+    @State private var reading = false
+    @State private var approved = false
+
+    var body: some View {
+        Section {
+            Button("Show on this phone") {
+                approved = false
+                reading = true
+            }
+            .disabled(!available)
+            .fullScreenCover(isPresented: $reading) {
+                NavigationStack {
+                    if phase == .active && available {
+                        ScrollView {
+                            Text(verbatim: text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                                .accessibilityIdentifier("reviewed-copy")
+                        }
+                        .navigationTitle("On this phone only")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("End review") { reading = false }
+                            }
+                        }
+                    } else {
+                        Color(uiColor: .systemBackground).ignoresSafeArea()
+                    }
+                }
+            }
+        } footer: {
+            Text("Keep hold of your phone. End review returns to your edits without sending a copy.")
+        }
+        Section {
+            Toggle("I agree to share this text with an app that can keep a copy.", isOn: $approved)
+                .accessibilityIdentifier("approve-text-copy")
+                .disabled(!available)
+            ShareLink(item: text) {
+                Label("Choose app", systemImage: "square.and.arrow.up")
+            }.disabled(!approved || !available || phase != .active)
+        } footer: {
+            Text("This sends plain text. Check the recipient and remove private details first. A shared copy cannot be recalled.")
+        }
+        .onChange(of: text) { _ in approved = false }
+        .onChange(of: available) { valid in
+            if !valid { approved = false; reading = false }
+        }
+        .onChange(of: phase) { state in
+            if state != .active { approved = false; reading = false }
+        }
+    }
+}
+
 enum AppointmentDestination: String, Identifiable {
     case prepare, drafts
     var id: String { rawValue }
@@ -314,20 +373,17 @@ private struct ReportEditor: View {
                         Text("This draft changed or is unavailable. Reopen it to continue.").foregroundStyle(.red)
                     }
                 } header: { Text("Review and edit the text to share") }
-                Section {
-                    ShareLink(item: text) {
-                        Label("Choose app", systemImage: "square.and.arrow.up")
-                    }.disabled(!canShare)
-                } footer: {
-                    Text("Only the text above goes to the app you choose. Check the recipient and remove private details. You can’t recall a shared copy.")
-                }
+                PatientReviewActions(text: text, available: canShare)
                 Section {
                     TextField("Draft name", text: $title).accessibilityIdentifier("report-name")
                     if !ReportDraft.validTitle(title) {
                         Text("Give the draft a name of up to 1,500 characters.").foregroundStyle(.red)
                     }
-                } header: { Text("Save on this iPhone") }
-                footer: { Text("The draft name stays private. Tap Save draft to keep this copy without sending it.") }
+                } header: {
+                    Text("Save on this iPhone")
+                } footer: {
+                    Text("The draft name stays private. Tap Save draft to keep this copy without sending it.")
+                }
             }
             .autocorrectionDisabled()
             .scrollDismissesKeyboard(.interactively)

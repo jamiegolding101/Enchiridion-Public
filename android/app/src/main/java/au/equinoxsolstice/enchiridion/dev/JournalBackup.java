@@ -68,6 +68,9 @@ final class JournalBackup {
             LocalDate.parse(summary.getString("date"));
         }
     }
+    // Never rotate a blank journal over a previously useful automatic copy.
+    boolean hasJournalRecords() { return notes.length() > 0; }
+
     String description() {
         return doc.optString("created")+"  ·  "+(notes.length()-drafts-reports)+" entries & reviews, "+drafts+" journal draft(s), "+reports+" report draft(s), "+summaries.length()+" saved summaries";
     }

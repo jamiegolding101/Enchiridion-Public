@@ -118,6 +118,14 @@ public final class BackupActivity extends Activity {
             text("A backup write is unconfirmed. The file may be incomplete. Keep your previous copy. Check available space and create a new backup to clear this warning.",16);
         }
         text("Keep an encrypted copy of your entries, drafts, goals, reviews, tracker settings and saved summaries. Sign-ins, permissions and reminders stay on this phone.",17);
+        action("Check this journal", false, () -> work("Checking saved records…", () -> {
+            JournalBackup snapshot = JournalBackup.capture(journal, settings, summaries);
+            String notice = snapshot.hasJournalRecords() ? "Saved on this phone" :
+                "No journal entries or drafts here. Check which app you opened before replacing a backup.";
+            String app = getPackageManager().getApplicationLabel(getApplicationInfo()).toString();
+            return () -> home(app + " · " + notice + "\n" + snapshot.description()
+                + "\nThis checks local records only. Check your backup file separately.");
+        }, "Could not check every record. Keep your previous backup and try again."));
         action("Create encrypted backup",true,()->authenticate(AUTH_CREATE));
         action("Check or restore a backup",false,()->external(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),PICK));
@@ -197,7 +205,9 @@ public final class BackupActivity extends Activity {
                 warning().setText("Scheduling is unavailable. Turn off automatic backups and set them up again.");
             }
             String status = state.optString("status");
-            if ("offline".equals(status)) {
+            if ("empty".equals(status)) {
+                warning().setText("Automatic copy skipped because the journal has no entries or drafts. Both previous files were left alone. Check your journal before starting a new backup.");
+            } else if ("offline".equals(status)) {
                 warning().setText("No internet connection. Reconnect and try again.");
             } else if (!"checked".equals(status)) {
                 warning().setText("Latest write unconfirmed. Check access, free space and both files. If a file changed, set up a new pair.");
