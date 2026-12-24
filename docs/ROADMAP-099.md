@@ -26,6 +26,14 @@
 | 0.99 | Two unsigned builds and local validation are available. | Resolve the release blockers below and retain evidence for the final signed artifact. |
 | 1.0 | Commercial launch is on hold. | Owner approval after all applicable checks and Play review. No automatic promotion. |
 
+## Android backup review in development after 0.99
+
+The installed 0.99 build predates this change. **Check this journal** identifies the app by launcher name and package and shows counts by review period. Different installations keep separate journals. The app reads only its own records.
+
+After confirming the recovery key, choose **Review backup**. The counts come from the same snapshot that was encrypted. Check the app and counts before choosing a new file. If you expected writing but see **Save without entries or reviews**, cancel and check your other installations. A draft-only backup can still be useful. Keep older copies until you verify the new file with both credentials and compare the restored records.
+
+Before release, exercise both branches on an isolated test device. Cancel a draft-only review and confirm the file picker never opens. Repeat and save the draft, then check it with both credentials. Repeat with daily entries and each review period. Confirm the file preview identifies the destination app and shows matching counts without journal text. Check the original journal after cancellation and after saving.
+
 ## Release blockers to close in order
 
 1. **Services and product scope.** Confirm the public ChatGPT client, practitioner identity system, secure deployment, support arrangements and commercial billing. If a feature cannot ship, obtain a scope decision before changing the all-feature plan.

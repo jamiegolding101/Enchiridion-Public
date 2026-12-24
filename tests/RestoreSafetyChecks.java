@@ -212,7 +212,34 @@ public final class RestoreSafetyChecks {
         System.out.println("PASS: private category preview, partial retry and conflict priority");
     }
 
+    static void inventoryChecks() throws Exception {
+        Store notes=new Store(), settings=new Store(), replies=new Store();
+        JournalBackup empty=JournalBackup.capture(notes.prefs,settings.prefs,replies.prefs);
+        check(!empty.hasSavedEntries() && !empty.hasJournalRecords(),"empty preview");
+        ReportDraft report=ReportDraft.create("Sensitive title","Private report");
+        notes.values.put(report.key,report.json());
+        notes.values.put("draft/"+DAY,EDIT);
+        JournalBackup drafts=JournalBackup.capture(notes.prefs,settings.prefs,replies.prefs);
+        check(drafts.hasJournalRecords() && !drafts.hasSavedEntries(),"drafts still need backup");
+        check(drafts.inventory().contains("No saved entries") && drafts.inventory().contains("1 report draft"),"draft warning");
+        for (JournalData.Period period:JournalData.Period.values())
+            notes.values.put(period.key(LocalDate.of(2024,2,29)),ENTRY);
+        replies.values.put("summaries","[{\"date\":\"2024-02-29\",\"text\":\"Sensitive reply\"}]");
+        JournalBackup captured=JournalBackup.capture(notes.prefs,settings.prefs,replies.prefs);
+        notes.values.clear();
+        JournalBackup file=JournalBackup.decode(captured.bytes());
+        String counts=file.inventory();
+        check(file.hasSavedEntries() && counts.equals(captured.inventory()),"preview matches frozen file");
+        for (JournalData.Period period:JournalData.Period.values())
+            check(counts.contains(period.label+" · 1"),"one saved record per period");
+        check(counts.contains("1 journal draft") && counts.contains("Saved summaries · 1"),"draft and reply counts");
+        for (String secret:List.of("2024","Sensitive","Private","Synthetic","Newer",report.key))
+            check(!counts.contains(secret),"inventory leaked private details");
+        System.out.println("PASS: backup inventory distinguishes saved periods, drafts and replies");
+    }
+
     public static void main(String[] args) throws Exception {
+        inventoryChecks();
         reviewCategories();
         comparison();
         snapshotGuard();

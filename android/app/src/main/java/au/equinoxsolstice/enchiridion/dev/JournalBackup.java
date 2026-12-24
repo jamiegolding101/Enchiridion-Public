@@ -13,6 +13,7 @@ final class JournalBackup {
     private final JSONObject doc, notes, settings;
     private final JSONArray summaries;
     private int drafts, reports;
+    private final EnumMap<JournalData.Period,Integer> savedCounts = new EnumMap<>(JournalData.Period.class);
 
     private static boolean flag(String k) { return k.startsWith("enabled/") || k.startsWith("atMost/"); }
     private static boolean setting(String k) {
@@ -56,6 +57,8 @@ final class JournalBackup {
             LocalDate date=LocalDate.parse(k.substring(slash+1));
             if (!k.equals(p.key(p==JournalData.Period.WEEK ? date.plusDays(1) : date))) throw new IOException();
             JournalData.parse((String)notes.get(name));
+            // A draft and its saved entry may share a date. Count the entry once.
+            if (!name.startsWith("draft/")) savedCounts.merge(p,1,Integer::sum);
         }
         for (Iterator<String> it=settings.keys();it.hasNext();) {
             String k=it.next(); Object v=settings.get(k);
@@ -70,6 +73,20 @@ final class JournalBackup {
     }
     // Never rotate a blank journal over a previously useful automatic copy.
     boolean hasJournalRecords() { return notes.length() > 0; }
+
+    String inventory() {
+        List<String> lines=new ArrayList<>();
+        if (savedCounts.isEmpty()) lines.add("No saved entries or reviews in this copy.");
+        else for (JournalData.Period period:JournalData.Period.values()) {
+            lines.add(period.label+" · "+savedCounts.getOrDefault(period,0));
+        }
+        lines.add(drafts+" journal draft(s), "+reports+" report draft(s)");
+        lines.add("Saved summaries · "+summaries.length());
+        return String.join("\n",lines);
+    }
+
+    boolean hasSavedEntries() { return !savedCounts.isEmpty(); }
+    String createdDate() { return doc.optString("created"); }
 
     String description() {
         return doc.optString("created")+"  ·  "+(notes.length()-drafts-reports)+" entries & reviews, "+drafts+" journal draft(s), "+reports+" report draft(s), "+summaries.length()+" saved summaries";

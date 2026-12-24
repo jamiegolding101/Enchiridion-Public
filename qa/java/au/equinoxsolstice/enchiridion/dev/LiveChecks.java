@@ -2597,7 +2597,9 @@ public final class LiveChecks extends Instrumentation {
         String[] key={null};
         ui(()->key[0]=((TextView)lookup(v->v instanceof TextView && ((TextView)v).getText().toString()
             .matches("[0-9a-f]{4}(-[0-9a-f]{4}){7}"))).getText().toString());
-        type("Last four characters",key[0].substring(key[0].length()-4));tap("I saved the key");tap("Select save location");
+        type("Last four characters",key[0].substring(key[0].length()-4));tap("I saved the key");tap("Review backup");
+        awaitBackupWork("Select save location");
+        tap("Select save location");
         awaitBackupView("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.",300000);
         SharedPreferences[] dest={BackupChecks.store(c,"field-p0"),BackupChecks.store(c,"field-p1"),BackupChecks.store(c,"field-p2")};
         backupStores(backup,dest);
@@ -3462,7 +3464,7 @@ public final class LiveChecks extends Instrumentation {
                     tap("Show recovery key"); awaitBackupView("Passwords do not match.");
                     type("Repeat password","Synthetic long password"); tap("Show recovery key");
                     awaitBackupView("I saved the key");
-                    type("Last four characters","zzzz"); tap("Select save location");
+                    type("Last four characters","zzzz"); tap("Review backup");
                     awaitBackupView("Check the last four characters of your key.");
                     tap("Cancel"); awaitBackupView("Check or restore a backup");
                     tap("Check or restore a backup"); awaitBackupView("File selection cancelled. Nothing changed.");
@@ -3478,7 +3480,10 @@ public final class LiveChecks extends Instrumentation {
                         expect(!keyText.isTextSelectable(),"key not selectable");
                     });
                     type("Last four characters",secret[0].substring(secret[0].length()-4));
-                    tap("I saved the key");tap("Select save location");
+                    tap("I saved the key");tap("Review backup");
+                    awaitBackupWork("Save without entries or reviews");
+                    awaitBackupView("Check what you’re saving");
+                    tap("Save without entries or reviews");
                     awaitBackupWork("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
                     tap("Check or restore a backup");awaitBackupView("Verify file");
                     type("Password or recovery key","Wrong synthetic password");tap("Verify file");

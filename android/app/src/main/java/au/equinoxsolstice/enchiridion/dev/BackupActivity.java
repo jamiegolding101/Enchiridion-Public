@@ -122,10 +122,8 @@ public final class BackupActivity extends Activity {
             JournalBackup snapshot = JournalBackup.capture(journal, settings, summaries);
             String notice = snapshot.hasJournalRecords() ? "Saved on this phone" :
                 "No journal entries or drafts here. Check which app you opened before replacing a backup.";
-            String app = getPackageManager().getApplicationLabel(getApplicationInfo()).toString();
-            String installation = getPackageName().endsWith(".owner036") ? "Personal owner app" :
-                getPackageName().endsWith(".journalqa") ? "Separate test app" : app;
-            return () -> home(installation + " · " + notice + "\n" + snapshot.description()
+            String inventory=snapshot.inventory();
+            return () -> home(installationLabel() + "\n" + notice + "\n" + inventory
                 + "\nThis checks local records only. Check your backup file separately.");
         }, "Could not check every record. Keep your previous backup and try again."));
         action("Create encrypted backup",true,()->authenticate(AUTH_CREATE));
@@ -142,6 +140,11 @@ public final class BackupActivity extends Activity {
         text("Uses temporary sample data on this phone. Keep the app open until the result appears.",15);
         action("Return to journal",false,this::finish);
     }
+    private String installationLabel() {
+        // Test apps may have the same launcher label but separate journals.
+        return getPackageManager().getApplicationLabel(getApplicationInfo())+"\n"+getPackageName();
+    }
+
     private void transferGuide() {
         page("Keep your original journal");
         text("1. Open the app that contains your writing. Different installations can have separate journals. Choose Check this journal and check the counts.",16);
@@ -357,7 +360,7 @@ public final class BackupActivity extends Activity {
         EditText confirm=secret("Last four characters");
         CheckBox done=new CheckBox(this);done.setText("I saved the key");done.setTextColor(INK);form.addView(done);
         TextView error=warning();
-        action("Select save location",true,()->{
+        action("Review backup",true,()->{
             if(!key.substring(key.length()-4).equalsIgnoreCase(confirm.getText().toString())){
                 error.setText("Check the last four characters of your key.");return;
             }
@@ -368,15 +371,36 @@ public final class BackupActivity extends Activity {
             work("Encrypting your journal…",()->{
                 byte[] plain=null;
                 try {
-                    plain=JournalBackup.capture(journal,settings,summaries).bytes();
+                    // Build the preview from exactly the snapshot we encrypt.
+                    JournalBackup snapshot=JournalBackup.capture(journal,settings,summaries);
+                    String inventory=snapshot.inventory();
+                    boolean hasEntries=snapshot.hasSavedEntries();
+                    plain=snapshot.bytes();
                     byte[] result=BackupCrypto.sealChecked(plain,pass,key);
-                    return ()->{sealed=result;external(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,filename),SAVE);};
+                    return ()->reviewBeforeSaving(filename,result,inventory,hasEntries);
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null) Arrays.fill(plain,(byte)0);}
             },"No backup created. Try again after the journal finishes saving. Check for unreadable records or a journal over the size limit.");
         });
         action("Cancel",false,()->home(""));
     }
+    private void reviewBeforeSaving(String filename,byte[] encrypted,String inventory,boolean hasEntries) {
+        page("Check what you’re saving");
+        text(installationLabel(),15);
+        text(inventory,17);
+        if (!hasEntries) {
+            text("If you expected writing, cancel and check your other Enchiridion apps. Keep your previous backups.",16)
+                .setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        text("Choose a new file. Changes made after this check need another backup.",16);
+        action("Cancel",!hasEntries,()->home("No file saved. Your journal is unchanged."));
+        action(hasEntries ? "Select save location" : "Save without entries or reviews",hasEntries,()->{
+            if (pending!=0) return;
+            sealed=encrypted;
+            external(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,filename),SAVE);
+        });
+    }
+
     private void saveFile(Uri uri,byte[] bytes){
         work("Saving and checking the file…",()->{
             BackupWrite.save(writeMarker(),bytes,new BackupWrite.Destination(){
@@ -416,7 +440,9 @@ public final class BackupActivity extends Activity {
     }
     private void preview(JournalBackup copy, JournalBackup.Review review){
         JournalBackup.Comparison comparison=review.result();
-        page("Backup verified");text(copy.description(),17);
+        page("Backup verified");text("Destination app\n"+installationLabel(),15);
+        text("File created "+copy.createdDate(),15);
+        text(copy.inventory(),17);
         if (comparison != JournalBackup.Comparison.BUSY) text(review.recordCounts(),16);
         if (verification.passwordVerified() && verification.recoveryVerified()) {
             text("Both password and recovery key verified for this file.",16);
