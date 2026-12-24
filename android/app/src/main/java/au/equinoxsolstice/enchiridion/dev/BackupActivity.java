@@ -29,6 +29,8 @@ public final class BackupActivity extends Activity {
     private SharedPreferences journal, settings, summaries;
     private int pending;
     private Uri source;
+    // Only the shortcut pins a particular file. The ordinary picker can check any backup.
+    private byte[] justSavedFingerprint;
     private byte[] sealed;
     private char[] pendingPassword;
     private final BackupVerification verification=new BackupVerification();
@@ -108,12 +110,23 @@ public final class BackupActivity extends Activity {
         pendingPassword=null;
     }
     private void home(String note) {
+        home(note,null,null);
+    }
+    private void home(String note,Uri savedFile,byte[] fingerprint) {
+        justSavedFingerprint=null;
         clearPendingPassword(); verification.clear();
         sealed=null;source=null;pending=0;busy=false;
         firstFile = null;
         series = null;
         page("Backup & recovery");
         if (!note.isEmpty()) text(note,17).setTypeface(Typeface.DEFAULT_BOLD);
+        if (savedFile!=null) {
+            action("Check file just saved",true,()->{
+                source=savedFile;
+                justSavedFingerprint=fingerprint;
+                authenticate(AUTH_READ);
+            });
+        }
         if (writeMarker().exists()) {
             text("A backup write is unconfirmed. The file may be incomplete. Keep your previous copy. Check available space and create a new backup to clear this warning.",16);
         }
@@ -411,7 +424,8 @@ public final class BackupActivity extends Activity {
                     return JournalBackup.read(getContentResolver().openInputStream(uri));
                 }
             });
-            return ()->home("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
+            byte[] fingerprint=BackupVerification.fingerprint(bytes);
+            return ()->home("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.",uri,fingerprint);
         },"Could not verify the saved file. Keep your previous backups and try another location.");
     }
     private void unlock(){ unlock(false,""); }
@@ -424,13 +438,17 @@ public final class BackupActivity extends Activity {
         action("Verify file",true,()->{
             if(p.length()==0){p.setError("Enter your password or recovery key.");return;}
             char[] pass=take(p);boolean useKey=key.isChecked();Uri uri=source;
+            byte[] expected=justSavedFingerprint;
             work("Checking the backup…",()->{
                 byte[] plain=null;
                 try {
                     byte[] bytes=JournalBackup.read(getContentResolver().openInputStream(uri));
+                    // A provider can replace a document at the same address between checks.
+                    byte[] fingerprint=BackupVerification.fingerprint(bytes);
+                    if (expected!=null && !java.security.MessageDigest.isEqual(expected,fingerprint))
+                        return ()->home("This file changed after saving. Check the location and keep your previous backups. Nothing was restored.");
                     plain=BackupCrypto.open(bytes,pass,useKey);
                     JournalBackup copy=JournalBackup.decode(plain);
-                    byte[] fingerprint=BackupVerification.fingerprint(bytes);
                     JournalBackup.Review review=copy.review(journal,settings,summaries);
                     return ()->{verification.record(fingerprint,useKey);preview(copy,review);};
                 } finally {Arrays.fill(pass,(char)0);if(plain!=null)Arrays.fill(plain,(byte)0);}

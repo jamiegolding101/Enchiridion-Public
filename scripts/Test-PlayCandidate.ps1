@@ -1,7 +1,7 @@
 # Run only the network-disabled synthetic companion. Never open the owner package.
 param(
     [Parameter(Mandatory=$true)][string[]] $Serial,
-    [string[]] $Phases = @('recent-summaries','daily-layout','review-flow','backup','backup-ui','restore-return','manual-lock','discoveries','appointment','ask-journal',
+    [string[]] $Phases = @('recent-summaries','daily-layout','review-flow','backup','backup-ui','backup-review','restore-return','manual-lock','discoveries','appointment','ask-journal',
         'milestones','search-filters','journal-search','calendar-periods','insight-windows',
         'prepare-writing','verify-writing','prepare-retry','verify-retry',
         'single-recovery','multipart-recovery','year-history','pdf','sharing'),

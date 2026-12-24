@@ -32,7 +32,9 @@ The installed 0.99 build predates this change. **Check this journal** identifies
 
 After confirming the recovery key, choose **Review backup**. The counts come from the same snapshot that was encrypted. Check the app and counts before choosing a new file. If you expected writing but see **Save without entries or reviews**, cancel and check your other installations. A draft-only backup can still be useful. Keep older copies until you verify the new file with both credentials and compare the restored records.
 
-Before release, exercise both branches on an isolated test device. Cancel a draft-only review and confirm the file picker never opens. Repeat and save the draft, then check it with both credentials. Repeat with daily entries and each review period. Confirm the file preview identifies the destination app and shows matching counts without journal text. Check the original journal after cancellation and after saving.
+After saving, select **Check file just saved** and confirm the device lock. Enter the password you recorded and choose **Verify with recovery key** to check your other credential. The app reads the file again each time. If its contents change, the shortcut stops and discards the earlier check. The shortcut lasts only on the save result screen. Later, use **Check or restore a backup** to select the file again.
+
+See [Android backup checks on the T450H](QA-BACKUP-V1.md) for the fictional test scope. Before release, repeat both branches with real Android prompts and storage providers using fictional data. Verify the destination app label, cancellation, counts, both unlock methods and the original journal after saving. Confirm recovery on a clean replacement device.
 
 ## Release blockers to close in order
 

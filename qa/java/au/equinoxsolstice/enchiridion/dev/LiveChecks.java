@@ -2571,6 +2571,70 @@ public final class LiveChecks extends Instrumentation {
         } catch(ReflectiveOperationException e){throw new AssertionError(e);}
     }
 
+    // The sandbox redirects both Android prompts to a private fictional document.
+    private String reviewSampleBackup(String password) {
+        tap("Create encrypted backup"); awaitBackupView("Backup password");
+        type("Backup password",password); type("Repeat password",password);
+        tap("Show recovery key"); awaitBackupView("I saved the key");
+        String[] key={null};
+        ui(()->{
+            TextView code=(TextView)lookup(v->v instanceof TextView &&
+                ((TextView)v).getText().toString().matches("[0-9a-f]{4}(-[0-9a-f]{4}){7}"));
+            expect(code!=null && !code.isTextSelectable(),"protected sample key");
+            key[0]=code.getText().toString();
+        });
+        type("Last four characters",key[0].substring(key[0].length()-4));
+        tap("I saved the key"); tap("Review backup");
+        awaitBackupWork("Check what you’re saving");
+        return key[0];
+    }
+
+    private void checkBackupReview(Context c,SharedPreferences notes,SharedPreferences options,
+                                   SharedPreferences replies,int[] pickerCalls) throws Exception {
+        String password="Fictional backup review";
+        Map<String,?> original=notes.getAll();
+        reviewSampleBackup(password);
+        awaitBackupView("Save without entries or reviews");
+        tap("Cancel"); awaitBackupView("No file saved. Your journal is unchanged.");
+        expect(pickerCalls[0]==0 && notes.getAll().equals(original),"cancel before picker preserves drafts");
+
+        LocalDate date=LocalDate.of(2024,2,29);
+        SharedPreferences.Editor editor=notes.edit();
+        for (Period period:Period.values()) editor.putString(period.key(date),"{\"body\":\"Sample\"}");
+        expect(editor.putString("draft/"+Period.DAY.key(date),"{\"body\":\"Unfinished\"}").commit(),"seed periods");
+        expect(replies.edit().putString("summaries","[{\"date\":\"2024-02-29\",\"text\":\"Sample reply\"}]").commit(),"seed reply");
+        JournalBackup snapshot=JournalBackup.capture(notes,options,replies);
+        String key=reviewSampleBackup(password);
+        String counts="Daily · 1\nWeekly · 1\nMonthly · 1\nQuarterly · 1\nYearly · 1\n1 journal draft(s), 1 report draft(s)\nSaved summaries · 1";
+        awaitBackupView(counts);
+        expect(pickerCalls[0]==0,"review precedes picker");
+        tap("Select save location"); awaitBackupWork("Check file just saved");
+        tap("Check file just saved"); awaitBackupView("Verify file");
+        expect(pickerCalls[0]==1,"shortcut avoids reopening picker");
+        type("Password or recovery key",password); tap("Verify file");
+        awaitBackupWork("Password verified. You can also check your stored recovery key.");
+        awaitBackupView(counts);
+
+        // Simulate the provider returning different bytes for the second credential.
+        java.io.File file=new java.io.File(c.getCacheDir(),"qa-roundtrip.enc");
+        byte[] saved=JournalBackup.read(new java.io.FileInputStream(file));
+        try (java.io.FileOutputStream out=new java.io.FileOutputStream(file)) { out.write(1); }
+        tap("Verify with recovery key"); type("Password or recovery key",key); tap("Verify file");
+        awaitBackupView("This file changed after saving. Check the location and keep your previous backups. Nothing was restored.");
+        ui(()->expect(named("Restore on this phone")==null && named("Check file just saved")==null,"changed copy blocked"));
+
+        // Reopen the original test bytes through the ordinary picker and check both credentials.
+        try (java.io.FileOutputStream out=new java.io.FileOutputStream(file)) { out.write(saved); }
+        tap("Check or restore a backup"); awaitBackupView("Verify file");
+        type("Password or recovery key",key); tap("Use my recovery key"); tap("Verify file");
+        awaitBackupWork("Recovery key verified. You can also check your stored password.");
+        tap("Verify with password"); type("Password or recovery key",password); tap("Verify file");
+        awaitBackupWork("Both password and recovery key verified for this file.");
+        awaitBackupView(counts);
+        expect(snapshot.review(notes,options,replies).result()==JournalBackup.Comparison.MATCH,"source unchanged");
+        expect(file.delete(),"remove fictional document");
+    }
+
     private void fieldRecovery(Context c) throws Exception {
         SharedPreferences n=BackupChecks.store(c,"field-notes"),s=BackupChecks.store(c,"field-settings"),a=BackupChecks.store(c,"field-replies");
         ReportDraft draft=ReportDraft.create("Sample appointment","Fictional report");
@@ -3416,7 +3480,7 @@ public final class LiveChecks extends Instrumentation {
                 result.putString("checks", "Passed backup export, integrity, restore and conflict checks");
                 finish(Activity.RESULT_OK,result); return;
             }
-            if ("backup-ui".equals(phase)) {
+            if ("backup-ui".equals(phase) || "backup-review".equals(phase)) {
                 if (!sandbox) throw new AssertionError("offline only");
                 ActivityMonitor opened=addMonitor(BackupActivity.class.getName(),null,false);
                 launch(); checkHeader(); tap("Menu"); tap("Backup & recovery");
@@ -3442,12 +3506,14 @@ public final class LiveChecks extends Instrumentation {
                     expect(inventory!=null && !((TextView)inventory).getText().toString().contains("Private draft text"), "counts without report content");
                 });
                 final boolean[] allow={false}, fileChosen={false};
+                int[] pickerCalls={0};
                 ActivityMonitor monitor=new ActivityMonitor(){
                     @Override public ActivityResult onStartActivity(Intent intent){
                         if ("android.app.action.CONFIRM_DEVICE_CREDENTIAL".equals(intent.getAction())
                             || "android.app.action.CONFIRM_DEVICE_CREDENTIAL_WITH_USER".equals(intent.getAction()))
                             return new ActivityResult(allow[0]?Activity.RESULT_OK:Activity.RESULT_CANCELED,null);
                         if(Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()) || Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) {
+                            pickerCalls[0]++;
                             if(!fileChosen[0])return new ActivityResult(Activity.RESULT_CANCELED,null);
                             return new ActivityResult(Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://"+c.getPackageName()+".backup/fixture")));
                         }
@@ -3456,6 +3522,12 @@ public final class LiveChecks extends Instrumentation {
                 };
                 addMonitor(monitor);
                 try {
+                    if ("backup-review".equals(phase)) {
+                        allow[0]=true; fileChosen[0]=true;
+                        checkBackupReview(c,notes,options,replies,pickerCalls);
+                        result.putString("checks","Passed "+steps+" backup review actions");
+                        finish(Activity.RESULT_OK,result); return;
+                    }
                     tap("Create encrypted backup"); awaitBackupView("Authentication cancelled. Nothing changed.");
                     allow[0]=true; tap("Create encrypted backup"); awaitBackupView("Backup password");
                     type("Backup password","short"); tap("Show recovery key");
@@ -3485,7 +3557,7 @@ public final class LiveChecks extends Instrumentation {
                     awaitBackupView("Check what you’re saving");
                     tap("Save without entries or reviews");
                     awaitBackupWork("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
-                    tap("Check or restore a backup");awaitBackupView("Verify file");
+                    tap("Check file just saved");awaitBackupView("Verify file");
                     type("Password or recovery key","Wrong synthetic password");tap("Verify file");
                     awaitBackupWork("Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored.");
                     type("Password or recovery key","Another synthetic password");tap("Verify file");
