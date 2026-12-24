@@ -1,5 +1,5 @@
-// Protocol spike for the documented OSS/local-app ChatGPT plan route.
-// Not yet connected to either mobile UI. Tokens remain in caller-owned memory.
+// Direct plan protocol for the local practitioner inbox. The Android journal
+// uses a separate client and credentials. Tokens stay in caller-owned memory.
 import {randomBytes, createHash, timingSafeEqual, createPublicKey, verify} from 'node:crypto';
 
 const issuer = 'https://auth.openai.com';
@@ -108,7 +108,8 @@ async function request(url, init, fetchImpl) {
 }
 
 async function json(response) {
-  if (!response.ok) fail(response.status === 401 ? 'sign_in_required' : 'provider_error');
+  if (!response.ok) fail(response.status === 401 ? 'sign_in_required'
+    : response.status === 403 ? 'plan_restricted' : 'provider_error');
   try { return await response.json(); } catch { fail('invalid_response'); }
 }
 
@@ -149,30 +150,51 @@ export async function generateInsight({accessToken, model, prompt, signal, fetch
       || typeof model !== 'string' || !model) fail('invalid_selection');
   if (signal?.aborted) fail('cancelled');
   const response = await request(resource + '/responses', {
-    method: 'POST', headers: {Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
+    method: 'POST', headers: {Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json', Accept:'text/event-stream'},
     body: JSON.stringify({model, input: [{role: 'user', content: prompt}], store: false, stream: true}), signal
   }, fetchImpl);
-  if (!response.ok) fail(response.status === 401 ? 'sign_in_required' : response.status === 429 ? 'usage_unavailable' : 'provider_error');
-  if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) fail('invalid_response');
+  if (!response.ok) fail(response.status === 401 ? 'sign_in_required' : response.status === 403 ? 'plan_restricted'
+    : response.status === 429 ? 'usage_unavailable' : 'provider_error');
+  const format = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (!response.body || ![undefined,'text/event-stream','text/plain','application/json'].includes(format)) fail('invalid_response');
   const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', {fatal: true});
   let buffer = '', completed, received = 0;
+  const parts = new Map();
+  let characters = 0;
+  function complete(response) {
+    if (completed || response?.status !== 'completed' || response.error) fail('invalid_response');
+    const output = Array.isArray(response.output) ? response.output : [];
+    const fullText = output.filter(item => item.type === 'message')
+      .flatMap(item => Array.isArray(item.content) ? item.content : [])
+      .filter(item => item.type === 'output_text' && typeof item.text === 'string').map(item => item.text).join('\n');
+    // A completed event can contain just the final status. Never use the
+    // accumulated pieces without a matching terminal completion event.
+    const text = fullText || [...parts.keys()].sort((a,b) => a-b).map(i => parts.get(i)).join('\n');
+    if (!text.trim() || text.length > 24_000) fail('invalid_response');
+    completed = text;
+  }
   function event(block) {
     const data = block.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
     if (!data || data === '[DONE]') return;
     let value;
     try { value = JSON.parse(data); } catch { fail('invalid_response'); }
     if (['response.failed', 'response.incomplete', 'error'].includes(value.type)) {
-      const code = value.response?.error?.code ?? value.code;
+      const code = value.response?.error?.code ?? value.error?.code ?? value.code;
       fail(['subscription_sharing_usage_limit_exceeded', 'subscription_sharing_usage_unavailable'].includes(code)
         ? 'usage_unavailable' : 'inference_failed');
     }
-    if (value.type === 'response.completed') {
-      if (completed || value.response?.status !== 'completed' || !Array.isArray(value.response.output)) fail('invalid_response');
-      const text = value.response.output.filter(item => item.type === 'message')
-        .flatMap(item => Array.isArray(item.content) ? item.content : [])
-        .filter(item => item.type === 'output_text' && typeof item.text === 'string').map(item => item.text).join('\n');
-      if (!text.trim() || text.length > 24_000) fail('invalid_response');
-      completed = text;
+    if (value.type === 'response.completed') complete(value.response);
+    if (value.type === 'response.output_text.delta' || value.type === 'response.output_text.done') {
+      const {output_index:output = 0,content_index:index = 0} = value;
+      if (completed || ![output,index].every(n => Number.isInteger(n) && n >= 0 && n < 256)) fail('invalid_response');
+      const key = 256*output + index;
+      const previous = parts.get(key) ?? '';
+      const done = value.type.endsWith('.done');
+      const part = done ? value.text : value.delta;
+      if (typeof part !== 'string') fail('invalid_response');
+      characters += part.length - (done ? previous.length : 0);
+      if (characters > 24_000) fail('invalid_response');
+      parts.set(key,done ? part : previous + part);
     }
   }
   try {
@@ -183,6 +205,7 @@ export async function generateInsight({accessToken, model, prompt, signal, fetch
       received += value.byteLength;
       if (received > 2_000_000) fail('invalid_response');
       buffer += decoder.decode(value, {stream: true});
+      if (format === 'application/json') continue;
       // Normalize CRLF without losing a CR split across transport chunks.
       let boundary;
       while ((boundary = buffer.search(/\r?\n\r?\n/)) >= 0) {
@@ -193,6 +216,12 @@ export async function generateInsight({accessToken, model, prompt, signal, fetch
       if (buffer.length > 250_000) fail('invalid_response');
     }
     buffer += decoder.decode();
+    if (format === 'application/json') {
+      let response;
+      try { response = JSON.parse(buffer); } catch { fail('invalid_response'); }
+      complete(response);
+      buffer = '';
+    }
     if (buffer.trim()) fail('interrupted_stream');
     if (signal?.aborted) fail('cancelled');
     if (!completed) fail('interrupted_stream');

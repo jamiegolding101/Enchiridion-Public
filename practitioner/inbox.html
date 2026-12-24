@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Android inbox · Fern Practice</title>
+  <link rel="stylesheet" href="/portal.css">
+  <link rel="stylesheet" href="/inbox.css">
+  <script defer src="/inbox.js"></script>
+</head>
+<body>
+  <!-- MASTHEAD -->
+    <main>
+      <div class="card connect" id="pair">
+        <div class="overline">Local connection</div>
+        <h2>Pair with Android</h2>
+        <p><!-- PAIRING INSTRUCTIONS --></p>
+        <label for="pairCode">Trial code</label>
+        <div class="entry">
+          <input id="pairCode" autocomplete="off" inputmode="numeric" <!-- CODE FORMAT -->>
+          <button type="button" id="join">Pair with Fern Practice</button>
+        </div>
+        <p id="feedback" role="status" class="muted">Keep this tab open. The code works once and the trial lasts up to 12 minutes.</p>
+      </div>
+      <div id="desk" hidden>
+        <div class="line strip">
+          <span id="connection" role="status">Checking the USB trial…</span>
+          <!-- ADD PHONE -->
+          <button class="secondary" type="button" id="end">End trial</button>
+        </div>
+        <div class="workspace">
+          <div class="rail">
+          <div class="card roster">
+            <div class="line"><h2>Shared reports</h2><span class="total" id="count">0</span></div>
+            <div id="rows"></div>
+            <p class="muted" id="empty">No active reports. On a test phone, check the copy and recipient, then choose Share with Fern Practice.</p>
+          </div>
+          <div id="accountBox" class="card plan" hidden>
+            <h3>Practitioner ChatGPT</h3>
+            <p id="accountState" role="status"></p>
+            <p id="accountHelp" class="muted"></p>
+            <div class="actions">
+              <button id="connectChat" type="button">Connect ChatGPT</button>
+              <a id="loginLink" target="_blank" rel="noopener noreferrer" hidden>Continue to sign in ↗</a>
+              <button id="disconnectChat" class="secondary" type="button">Disconnect</button>
+            </div>
+          </div>
+          <div id="practicePlan" class="card plan" hidden>
+            <h3>Practice plan</h3>
+            <p id="planStatus" role="status"></p>
+            <p class="muted">Local simulation only. No card or payment. A plan never gives permission to read a report.</p>
+            <div class="actions">
+              <button type="button" id="subscribe">Try AUD $15/month</button>
+              <button class="secondary" type="button" id="cancel">Cancel renewal</button>
+              <button class="secondary" type="button" id="refund">Simulate refund</button>
+              <button class="secondary" type="button" id="fail">Simulate failed payment</button>
+            </div>
+          </div>
+          </div>
+          <div class="card record">
+            <div class="line patient"><h2 id="name">Awaiting selection</h2><span id="expiry" class="badge" hidden></span></div>
+            <p id="prompt" role="status">Select an approved report to open it. The phone will show that Sam viewed the copy.</p>
+            <div id="contents" hidden>
+              <div class="overline">Approved copy from Android</div>
+              <p id="report"></p>
+              <button id="close" class="secondary" type="button">Close report</button>
+              <div id="visit" hidden>
+                <div class="note" id="chatPanel" hidden>
+                  <div class="overline">Appointment preparation</div>
+                  <h3>ChatGPT brief</h3>
+                  <p id="chatPermission" role="status"></p>
+                  <div id="modelBox" hidden>
+                    <label for="model">Practitioner’s model</label>
+                    <select id="model"></select>
+                    <button id="previewChat" type="button">Preview request</button>
+                  </div>
+                  <div id="previewBox" class="box" hidden>
+                    <div class="overline" id="requestHeading"></div>
+                    <p id="chatPrompt"></p>
+                    <p id="sendNotice" class="muted"></p>
+                    <div class="actions">
+                      <button id="sendChat" type="button">Send to ChatGPT</button>
+                      <button id="discardChat" type="button" class="secondary">Discard preview</button>
+                    </div>
+                  </div>
+                  <button id="cancelChat" type="button" class="secondary" hidden>Cancel request</button>
+                  <p id="chatError" role="status"></p>
+                  <div id="replyBox" class="box" hidden>
+                    <div class="overline" id="chatStatus"></div>
+                    <p id="chatReply"></p>
+                    <details id="sourceBox">
+                      <summary>Check the numbered sources</summary>
+                      <p id="chatSources"></p>
+                    </details>
+                    <p class="muted">Check each figure and question against the report. The model may make mistakes. This draft stays in the practitioner trial.</p>
+                    <button id="reviewChat" type="button">I checked this against the report</button>
+                  </div>
+                </div>
+                <div class="note">
+                  <h3>Compare reports</h3>
+                  <p id="comparison"></p>
+                </div>
+                <div class="note">
+                  <h3>Shared goal</h3>
+                  <p id="goal" role="status"></p>
+                  <p id="progress" class="muted"></p>
+                  <div class="actions">
+                    <button type="button" id="propose">Propose goal</button>
+                    <button type="button" id="agree">Agree to change</button>
+                    <button type="button" id="pass" class="secondary">Decline change</button>
+                  </div>
+                </div>
+                <div class="note">
+                  <h3>Offline preparation</h3>
+                  <p id="consent" class="muted"></p>
+                  <div class="actions">
+                    <button type="button" id="priorities">What matters to them?</button>
+                    <button type="button" id="coverage" class="secondary">What’s missing?</button>
+                  </div>
+                  <div class="box" id="briefBox" hidden>
+                    <div class="overline" id="reviewStatus"></div>
+                    <p id="brief"></p>
+                    <button type="button" id="review">I checked this against the report</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p role="status" id="feedbackVisit"></p>
+      </div>
+      <div class="foot"><span>Enchiridion · Fern Practice</span><span>Fictional patients only · This computer and USB phones</span></div>
+    </main>
+  </div>
+</body>
+</html>

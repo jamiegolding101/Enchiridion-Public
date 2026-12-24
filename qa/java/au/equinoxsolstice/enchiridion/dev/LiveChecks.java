@@ -2800,11 +2800,162 @@ public final class LiveChecks extends Instrumentation {
         awaitBackupView("Menu");
     }
 
+    // This separate, fictional test build can drive its own Wi-Fi screen.
+    // The owner package has neither this runner nor a pairing-code export.
+    private void chooseVisitAction(String label) {
+        awaitBackupView(label, 25000);
+        tap(label);
+    }
+
+    private void collaborativeVisit() {
+        if (phase.contains("maya")) {
+            chooseVisitAction("Suggest twice this week");
+            awaitBackupView("Waiting for Sam to agree to your change.");
+        } else {
+            chooseVisitAction("Accept this goal");
+        }
+        chooseVisitAction("Share one completion with Sam");
+        awaitBackupView("Stop sharing progress");
+        chooseVisitAction("Share earlier summary for comparison");
+        awaitBackupView("Stop the comparison");
+        chooseVisitAction("Allow preparation for this visit");
+        awaitBackupView("Withdraw preparation permission");
+        long until = SystemClock.elapsedRealtime() + 20000;
+        boolean[] seen = {false};
+        while (!seen[0] && SystemClock.elapsedRealtime() < until) {
+            ui(() -> seen[0] = lookup(v -> v instanceof TextView
+                && ((TextView)v).getText().toString().startsWith("Sam requested 1 brief.")) != null);
+            SystemClock.sleep(100);
+        }
+        expect(seen[0], "patient sees preparation use");
+        chooseVisitAction("Withdraw preparation permission");
+        awaitBackupView("Allow preparation for this visit");
+        chooseVisitAction("Stop sharing progress");
+        awaitBackupView("Share one completion with Sam");
+        chooseVisitAction("Stop the comparison");
+        awaitBackupView("Share earlier summary for comparison");
+        if (phase.contains("maya")) {
+            tap("Cancel visit and end access");
+            awaitBackupView("Visit cancelled. Access ended.");
+        } else {
+            tap("Move visit and end access");
+            awaitBackupView("Visit moved. A new approval is required.");
+        }
+    }
+
+    // The two periods are already in Riley's approved report. The other
+    // phone leaves the screen while this patient negotiates a goal.
+    private void rileyPilot() {
+        chooseVisitAction("Suggest twice this week");
+        chooseVisitAction("Share one completion with Sam");
+        awaitBackupView("Stop sharing progress");
+        chooseVisitAction("Allow preparation for this visit");
+        long until = SystemClock.elapsedRealtime() + 25000;
+        boolean[] seen = {false};
+        while (!seen[0] && SystemClock.elapsedRealtime() < until) {
+            ui(() -> seen[0] = lookup(v -> v instanceof TextView &&
+                ((TextView)v).getText().toString().startsWith("Sam requested 2 briefs.")) != null);
+            SystemClock.sleep(120);
+        }
+        expect(seen[0], "Riley sees both preparation requests");
+        chooseVisitAction("Withdraw preparation permission");
+        awaitBackupView("Allow preparation for this visit");
+        chooseVisitAction("Stop sharing progress");
+        awaitBackupView("Share one completion with Sam");
+        awaitBackupView("The practice dashboard is off. Sam can still read your approved report.",20000);
+        SystemClock.sleep(1000);
+        if ("T450H".equals(android.os.Build.MODEL)) {
+            tap("Move visit and end access");
+            awaitBackupView("Visit moved. A new approval is required.");
+        } else {
+            tap("Cancel visit and end access");
+            awaitBackupView("Visit cancelled. Access ended.");
+        }
+    }
+
+    private void wirelessTrial() {
+        launch();
+        awaitBackupView("Menu");
+        tap("Menu");
+        tap("Fern Practice");
+        boolean riley = phase.contains("riley");
+        String patient = riley ? "Riley Hart  ·  Eight weeks" :
+                phase.contains("maya") ? "Maya Chen  ·  Sleep" : "Noah Bell  ·  Walking";
+        awaitBackupView(patient);
+        tap(patient);
+        awaitBackupView("Enter this code in the computer inbox");
+        ui(() -> {
+            TextView code = (TextView) lookup(view -> view instanceof TextView
+                && ((TextView)view).getText().toString().matches("[0-9]{3} [0-9]{4} [0-9]{4}"));
+            expect(code != null, "Wi-Fi pairing screen");
+            Bundle status = new Bundle();
+            status.putString("testPair", code.getText().toString().replace(" ", ""));
+            sendStatus(1, status);
+        });
+        String share = "Share with Fern Practice";
+        String approve = "I approve this copy for Sam Reed at Fern Practice";
+        awaitBackupView(share, 30000);
+        ui(() -> expect(!named(share).isEnabled(), "consent starts off"));
+        ui(() -> expect(((android.widget.RadioButton) named("60 minutes")).isChecked(), "one-hour default"));
+        tap(approve);
+        tap(phase.endsWith("-expire") ? "5 minutes" : "15 minutes");
+        ui(() -> expect(!named(share).isEnabled(), "duration change clears consent"));
+        if (!phase.endsWith("-expire")) tap("60 minutes");
+        tap(approve);
+        String summary = riley ? "Include both four-week summaries" : "Include the seven-day summary";
+        tap(summary);
+        ui(() -> expect(!named(share).isEnabled(), "consent clears when changing summary"));
+        if (phase.endsWith("-short")) tap(summary);
+        tap(approve);
+        tap(share);
+        awaitBackupView("Report shared");
+        awaitBackupView("Sam Reed opened this report at Fern Practice.", 30000);
+        if (phase.endsWith("-chat")) {
+            chooseVisitAction("Allow ChatGPT for this visit");
+            awaitBackupView("Sam reviewed the ChatGPT brief", 120000);
+            chooseVisitAction("Stop ChatGPT access");
+            awaitBackupView("Allow ChatGPT for this visit");
+            SystemClock.sleep(1500);
+        }
+        if (phase.endsWith("-expire")) {
+            awaitBackupView("Access ended",320000);
+        } else if (phase.endsWith("-pilot")) {
+            rileyPilot();
+        } else if (phase.endsWith("-goals")) {
+            collaborativeVisit();
+        } else if (phase.endsWith("-close")) {
+            // Simulate leaving the activity while the report is still available.
+            ui(() -> {
+                android.content.Context current = named("Withdraw access").getContext();
+                while (!(current instanceof Activity) && current instanceof ContextWrapper)
+                    current = ((ContextWrapper)current).getBaseContext();
+                ((Activity)current).finish();
+            });
+            awaitBackupView("Menu");
+        } else {
+            tap("End Sam’s access to this report");
+            tap("Withdraw access");
+            awaitBackupView("Access withdrawn");
+        }
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
             if ("au.equinoxsolstice.enchiridion.backend.journalqa".equals(c.getPackageName())) {
+                if (phase != null && phase.matches("wifi-(maya|noah|riley)(-short|-close|-goals|-chat|-pilot|-expire)?")) {
+                    wirelessTrial();
+                    result.putString("checks", "Passed Wi-Fi trial");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if ("fern".equals(phase)) {
+                    FernTrial.run(this, BackendChecks.readTrial(c));
+                    result.putString("checks", "Passed Fern trial");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
                 expect("backend".equals(phase), "expected backend trial");
                 BackendChecks.run(this, c, result);
                 finish(Activity.RESULT_OK, result);

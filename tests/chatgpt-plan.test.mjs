@@ -159,6 +159,17 @@ test('inference sends only supported parameters and handles byte-split Unicode S
   assert.equal(result, 'Observed a pattern 🌿');
 });
 
+test('terminal status with ordered text parts and completed JSON responses work', async () => {
+  assert.equal(await insight(async () => stream([
+    {type:'response.output_text.delta',content_index:1,delta:'second'},
+    {type:'response.output_text.delta',content_index:0,delta:'fir'},
+    {type:'response.output_text.done',content_index:0,text:'first'},
+    {type:'response.completed',response:{status:'completed'}}
+  ],{split:true})), 'first\nsecond');
+  assert.equal(await insight(async () => Response.json(completed('Full reply').response)), 'Full reply');
+  await rejectedAsync(() => insight(async () => new Response('private body',{status:403})), 'plan_restricted');
+});
+
 test('partial output, failed requests and missing terminal events never become saved insights', async () => {
   await rejectedAsync(() => insight(async () => stream([{type: 'response.output_text.delta', delta: 'partial'}])), 'interrupted_stream');
   await rejectedAsync(() => insight(async () => stream([{type: 'response.incomplete'}])), 'inference_failed');

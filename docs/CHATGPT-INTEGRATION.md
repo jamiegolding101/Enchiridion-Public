@@ -1,5 +1,9 @@
 # ChatGPT integration — decisions and next steps
 
+## Practitioner trial 0.85
+
+The [paired Fern inbox](PRACTITIONER-085.md) uses the local Node client with the practitioner’s own account. It can send only the approved fictional sources after a separate permission and preview. The Squarespace walkthrough uses fixed examples. Neither the Android journal’s saved accounts nor its archive are connected to the practitioner session.
+
 ## Android 0.36 owner pilot
 
 Connecting from AI summaries returns to the account controls. Choose the fictional example to test with fixed data. Check the exact preview, cancel, then reopen and load models. Only Send starts inference. An interrupted stream or failed response must leave the archive unchanged. See [the two-phone checks](QA-ANDROID-036.md).

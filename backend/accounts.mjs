@@ -60,7 +60,7 @@ export function resetRestoredAccounts(state) {
   return kits;
 }
 
-export function accountService({ path, key, accounts, directory, now = Date.now }) {
+export function accountService({ path, key, accounts, directory, now = Date.now, fern }) {
   const vault = openVault(path, key, accounts ? provision(accounts) : undefined);
   const sessions = new Map();
 
@@ -81,7 +81,9 @@ export function accountService({ path, key, accounts, directory, now = Date.now 
         return null;
       }
       failures.length = 0;
-      return { id: account.id, role: account.role, generation: account.generation, expires: time + 15 * minute };
+      // Only the temporary fictional Wi-Fi practice lasts for the appointment.
+      const expires = fern?.wifi ? fern.deadline : time + 15 * minute;
+      return { id: account.id, role: account.role, generation: account.generation, expires };
     });
     if (!identity) return denied();
     const token = randomBytes(32).toString('hex');
@@ -149,7 +151,7 @@ export function accountService({ path, key, accounts, directory, now = Date.now 
       if (action === 'verify') return verifyPractitioner(current, directory, body, state.latest);
       const verified = verifiedDirectory(state.accounts, directory, state.latest);
       const grants = new Map(state.grants);
-      const share = createSharing({ sessions, directory: verified, grants, clock: state, now: () => state.latest });
+      const share = createSharing({ sessions, directory: verified, grants, clock: state, now: () => state.latest, fern });
       const result = share(token, action, body);
       state.grants = [...grants];
       return result;

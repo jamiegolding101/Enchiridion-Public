@@ -1,0 +1,239 @@
+/* Only the Squarespace section containing this demo spans the page grid. */
+.fe-block:has(#fern70) { grid-column: 2 / -2 !important; grid-row: 1 / -1 !important; }
+.page-section:has(#fern70) .content-wrapper { padding-top: 0 !important; padding-bottom: 0 !important; }
+.page-section:has(#fern70) .section-background { background: #f7f6f0 !important; }
+#fern70 {
+  --ink: #153d33;
+  --muted: #506661;
+  --green: #216451;
+  --wash: #ebf3eb;
+  --rule: #dee5dc;
+  --paper: #fffefa;
+  --serif: Georgia, 'Times New Roman', serif;
+  color: var(--ink);
+  font: 16px/1.5 'Segoe UI', system-ui, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  max-width: 1120px;
+  margin: auto;
+  container-type: inline-size;
+}
+#fern70 * {box-sizing: border-box;}
+#fern70 :is(h1,h2,h3,p,small,summary,label,strong) {
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+  margin: 0;
+}
+#fern70 strong {font-weight: 600;}
+#fern70 .mast, #fern70 .row, #fern70 .line, #fern70 .foot, #fern70 h3, #fern70 summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#fern70 :is(.mast,.line,.foot,summary) {justify-content: space-between;}
+#fern70 .mast {padding: 21px 0;font-size: 15px;}
+#fern70 .brand {font: 29px/1 var(--serif);letter-spacing: -1.1px;}
+#fern70 .product {border-left: 1px solid #bdc9be;padding: 2px 0 2px 19px;margin-left: 10px;font: 500 15px/1.25 'Segoe UI',system-ui,sans-serif;letter-spacing: 0;color: var(--muted);}
+#fern70 .avatar {display: grid;place-items: center;border-radius: 50%;width: 42px;height: 42px;font-size: 14px;font-weight: 600;color: #244c3f;background: #d6e8d9;flex-shrink: 0;}
+#fern70 .mast .avatar {width: 36px;height: 36px;background: #204e42;color: white;font-size: 13px;}
+#fern70 .sand {background: #f3e4cc;color: #784c27;}
+#fern70 .lilac {background: #e9e4ef;color: #5c4c6c;}
+#fern70 .demo {margin-right: 12px;border: 1px solid #a9bcb1;border-radius: 99px;padding: 4px 13px;font-weight: 500;font-size: 13px;}
+#fern70 .banner {position: relative;isolation: isolate;overflow: hidden;background: #183f35;color: #fffdf3;border-radius: 20px;}
+#fern70 .valley {position: absolute;inset: 0;width: 100%;height: 100%;z-index: -1;}
+#fern70 .intro {padding: 30px 38px;}
+#fern70 .overline {font: 650 12px/1.4 'Segoe UI',system-ui,sans-serif;letter-spacing: 1.55px;text-transform: uppercase;color: var(--green);}
+#fern70 .intro .overline {color: #f4d69e;}
+#fern70 h1 {font: 54px/1.08 var(--serif);letter-spacing: -1.7px;margin: 4px 0 12px;}
+#fern70 .date {font-size: 15px;color: #f5f6ef;}
+#fern70 .workspace {display: grid;grid-template-columns: 32% minmax(0,1fr);gap: 24px;margin: 24px 0;align-items: start;}
+#fern70 .card {border-radius: 18px;border: 1px solid var(--rule);background: var(--paper);box-shadow: 0 3px 10px #213e3110;}
+#fern70 .roster {padding: 10px;}
+#fern70 h2 {font: 27px/1.15 var(--serif);letter-spacing: -.8px;}
+#fern70 .roster .line {padding: 12px 12px 19px;}
+#fern70 .total {border-radius: 99px;background: #eef1eb;min-width: 26px;text-align: center;line-height: 26px;font-size: 14px;}
+#fern70 :is(summary,label,input) {cursor: pointer;}
+#fern70 label {position: relative;}
+#fern70 :is(label:has(:focus-visible),summary:focus-visible) {outline: 3px solid #ae632c;outline-offset: 2px;}
+#fern70 input[type=radio] {position: absolute;inset: 0;opacity: 0;width: 100%;height: 100%;margin: 0;}
+#fern70 .visit {display: flex;align-items: center;gap: 12px;padding: 17px 12px;border: 1px solid transparent;border-radius: 11px;}
+#fern70 .visit + .visit {margin-top: 5px;}
+#fern70 .visit:hover, #fern70 .choices label:hover {background: #f6f5ed;}
+#fern70 .visit:has(:checked) {background: var(--wash);border-color: #86ab93;}
+#fern70 .visit small {display: block;font-size: 14px;color: var(--muted);}
+#fern70 .status {margin-left: auto;font-size: 13px;font-weight: 600;color: var(--green);}
+#fern70 .status span, #fern70 .status.grey {display: flex;align-items: center;gap: 6px;}
+#fern70 .status span::before, #fern70 .status.grey::before {content: "";width: 7px;height: 7px;background: currentColor;border-radius: 50%;}
+#fern70 .wait {color: #905915;}
+#fern70 .grey, #fern70 .ended {color: #676267;}
+#fern70 .plan {margin: 16px 0 0;padding: 0 20px;font-size: 15px;}
+#fern70 .billing {margin: 0 0 14px;}
+#fern70 .billing .choices label {font-size: 14px;min-height: 44px;padding: 7px 11px;}
+#fern70 .billing .plan-result {border-left: 3px solid var(--green);padding-left: 12px;}
+#fern70 .billing summary .paid {background:var(--wash);color:var(--green);}
+#fern70 .usb a {display: block;text-align: center;background: var(--ink);color: white;padding: 12px 8px;border-radius: 10px;margin-top: 16px;text-decoration: none;font-weight: 600;}
+#fern70 .usb a:is(:hover,:focus-visible) {background: var(--green);text-decoration: underline;}
+#fern70 .usb p {font-size: 14px;color: var(--muted);}
+#fern70 summary {min-height: 54px;padding: 9px 0;font-weight: 600;color: var(--green);list-style: none;}
+#fern70 summary::-webkit-details-marker {display: none;}
+#fern70 summary::after {content: '+';font: 22px/1 system-ui,sans-serif;margin-left: auto;}
+#fern70 details[open]>summary::after {content: '−';}
+#fern70 summary:hover {text-decoration: underline;}
+#fern70 .plan summary span {font-size: 12px;background: #f2eee4;padding: 3px 8px;border-radius: 6px;color: #725529;}
+#fern70 .record {padding: 0 30px 24px;min-width: 0;}
+#fern70 .patient {padding: 24px 0 10px;flex-wrap: wrap;}
+#fern70 .patient h2 {font-size: 34px;}
+#fern70 .badge {display: inline-flex;align-items: center;gap: 6px;background: var(--wash);padding: 6px 11px;border-radius: 20px;font-size: 13px;font-weight: 600;}
+#fern70 .badge.wait {background: #faf0dc;}
+#fern70 .badge:is(.grey,.ended) {background: #f0eeeb;}
+#fern70 .switch {display: flex;gap: 28px;border-bottom: 1px solid var(--rule);}
+#fern70 .switch label {padding: 11px 0 12px;color: var(--muted);font-weight: 600;font-size: 15px;border-bottom: 3px solid transparent;}
+#fern70 .switch label:has(:checked) {color: var(--green);border-bottom-color: var(--green);}
+#fern70 .switch label:hover {color: var(--ink);}
+#fern70 .pane {padding-top: 21px;}
+#fern70 p {margin: 12px 0 16px;}
+#fern70 p.quote {font: 23px/1.35 var(--serif);letter-spacing: -.27px;margin: 7px 0 20px;max-width: 53ch;}
+#fern70 h3 {font-size: 20px;font-weight: 600;margin: 12px 0;}
+#fern70 .chart-title {border-top: 1px solid var(--rule);padding-top: 3px;}
+#fern70 .chart-title h3 {font-size: 18px;}
+#fern70 .chart-title span, #fern70 .caption, #fern70 .muted {font-size: 14px;color: var(--muted);}
+#fern70 .bars {display: flex;background: repeating-linear-gradient(to top,transparent 0 29px,#e8ede6 29px 30px) 0 calc(100% - 26px)/100% 91px no-repeat;}
+#fern70 .bars div {flex: 1;display: flex;flex-direction: column;justify-content: end;align-items: center;gap: 6px;font-size: 13px;color: var(--muted);height: 125px;}
+#fern70 .bars i {width: 48%;max-width: 46px;background: #49816d;height: calc(var(--sleep) * .78);border-radius: 6px 6px 0 0;}
+#fern70 .bars .missing {height: 4px;background: #c6ccc4;border-radius: 3px;}
+#fern70 .caption {padding: 12px 0 16px;}
+#fern70 .caption strong {color: var(--ink);}
+#fern70 .note {border-top: 1px solid var(--rule);font-size: 15px;}
+#fern70 .weeks {display: grid;grid-template-columns: 1fr 1fr;gap: 9px;}
+#fern70 .weeks div {background: #f3f3ec;border-radius: 10px;padding: 13px;font-size: 14px;}
+#fern70 .weeks div:last-child {background: var(--wash);}
+#fern70 .weeks strong {display: block;font: 24px/1.5 var(--serif);}
+#fern70 .pane > p:last-child {margin-bottom: 0;}
+#fern70 .box {background: #f2f5ee;padding: 17px 20px;border-radius: 12px;margin: 16px 0;}
+#fern70 .box p:first-child {margin-top: 0;}
+#fern70 .check {display: flex;align-items: start;gap: 10px;padding: 10px 0;font-weight: 500;}
+#fern70 .check input {appearance: auto;opacity: 1;accent-color: var(--green);width: 20px;height: 20px;margin: 2px 0 0;flex-shrink: 0;}
+#fern70 .choices {display: flex;gap: 8px;flex-wrap: wrap;margin: 14px 0;}
+#fern70 .choices label {display: flex;align-items: center;min-height: 44px;border-radius: 9px;border: 1px solid #a9bcb1;font-size: 15px;font-weight: 600;padding: 8px 14px;}
+#fern70 .choices label:has(:checked) {color: white;background: var(--green);border-color: var(--green);}
+#fern70 .pair {display: flex;align-items: center;gap: 17px;margin: 10px 0 22px;}
+#fern70 .pair svg {flex-shrink: 0;}
+#fern70 .history {border-left: 2px solid #cedfcf;padding-left: 15px;margin: 24px 0;}
+#fern70 .history strong {display: inline-block;min-width: 96px;}
+#fern70 .foot {font-size: 13px;color: var(--muted);border-top: 1px solid #cad5cb;padding: 18px 0 25px;flex-wrap: wrap;}
+
+#fern70 .trend-grid {font-variant-numeric:tabular-nums;font-size:clamp(13px,1.6cqw,17px);}
+#fern70 .trend-grid > div {display:grid;grid-template-columns:1.35fr 1fr 1fr;border-bottom:1px solid var(--rule);align-items:stretch;}
+#fern70 .trend-grid > div > * {display:flex;flex-direction:column;justify-content:center;padding:11px 3px;}
+#fern70 .trend-grid > div > :not(:first-child) {text-align:center;}
+#fern70 .trend-grid > div > :last-child {background:var(--wash);color:var(--green);}
+#fern70 .trend-grid small {display:block;color:var(--muted);font-size:.85em;}
+#fern70 .sample-reply {border-top:1px solid var(--rule);padding-top:14px;margin-top:12px;}
+/* The controls select scenes, never accounts. All the text is fictional and public to the browser. */
+#fern70:has(#fern-riley:checked) .day-main,
+#fern70:not(:has(#fern-riley:checked)) :is(.riley,.day-riley),
+#fern70:not(:has(#fern-send:checked)) .sample-reply,
+#fern70:not(:has(#fern-maya:checked)) .maya,
+#fern70:not(:has(#fern-noah:checked)) .noah,
+#fern70:not(:has(#fern-alex:checked)) .alex,
+#fern70:not(:has(#fern-report:checked)) .report,
+#fern70:not(:has(#fern-goal:checked)) .goals,
+#fern70:not(:has(#fern-prep:checked)) .prep,
+#fern70:not(:has(#fern-access:checked)) .access,
+#fern70:not(:has(#fern-stop:checked)) .revoked,
+#fern70:not(:has(#fern-time:checked)) .expired,
+#fern70:not(:has(#fern-cancel:checked)) .cancelled,
+#fern70:not(:has(#fern-move:checked)) .moved,
+#fern70:has(#fern-open:checked) :is(.closed,.ended),
+#fern70:has(#fern-access:checked) .closed,
+#fern70:not(:has(#fern-open:checked)) :is(.current,.report,.goals,.prep),
+#fern70:not(:has(#fern-paid:checked,#fern-ending:checked)) .paid,
+#fern70:has(#fern-paid:checked,#fern-ending:checked) .free,
+#fern70:not(:has(#fern-compare:checked)) .comparison,
+#fern70:not(:has(#fern-free:checked)) .basic,
+#fern70:not(:has(#fern-paid:checked)) .subscribed,
+#fern70:not(:has(#fern-ending:checked)) .ending-plan,
+#fern70:not(:has(#fern-fail:checked)) .failure,
+#fern70:not(:has(#fern-refund:checked)) .refund,
+#fern70:not(:has(#fern-change:checked)) :is(.counter,.revised),
+#fern70:not(:has(#fern-yes:checked)) .original,
+#fern70:not(:has(#fern-yes:checked,#fern-change:checked)) .agreed,
+#fern70:has(#fern-change:checked):not(:has(#fern-agree:checked)) .agreed,
+#fern70:not(:has(#fern-no:checked)) .declined,
+#fern70:has(#fern-yes:checked):has(#fern-progress:checked) .private,
+#fern70:has(#fern-yes:checked):not(:has(#fern-progress:checked)) .progress,
+#fern70:has(#fern-change:checked):has(#fern-new-progress:checked) .private,
+#fern70:has(#fern-change:checked):not(:has(#fern-new-progress:checked)) .progress,
+#fern70:not(:has(#fern-ai:checked)) :is(.brief,.ai-on),
+#fern70:has(#fern-ai:checked) .ai-off,
+#fern70:not(:has(#fern-reviewed:checked)) .reviewed,
+#fern70:has(#fern-sam:checked) .mismatch,
+#fern70:not(:has(#fern-sam:checked)) :is(.match,.paired),
+#fern70:not(:has(#fern-share:checked)) .paired,
+#fern70:has(#fern-sam:checked):has(#fern-share:checked) .wait {display: none;}
+
+@container (max-width: 975px) {
+  #fern70 .workspace {grid-template-columns: 285px minmax(0,1fr);gap: 16px;}
+  #fern70 .record {padding: 0 21px 21px;}
+  #fern70 .visit {padding: 13px 7px;gap: 8px;font-size: 15px;}
+  #fern70 .visit .avatar {width: 34px;height: 34px;font-size: 12px;}
+  #fern70 .switch {gap: 21px;}
+  #fern70 .valley {width: 108%;}
+}
+@container (max-width: 760px) {
+  #fern70 .workspace {display: flex;flex-direction: column;align-items: stretch;gap: 14px;margin: 14px 0;}
+  #fern70 .rail {display: contents;}
+  #fern70 .plan {order: 3;margin: 0;}
+  #fern70 .billing {order: -1;}
+  #fern70 .usb {order: 2;}
+  #fern70 .intro {padding: 22px;}
+  #fern70 h1 {font-size: 40px;}
+  #fern70 .valley {width: 120%;left: auto;right: -10%;}
+  #fern70 .banner {background: #153e36;}
+  #fern70 .banner::after {content: "";position: absolute;inset: 0;z-index: -1;background: linear-gradient(90deg,#163e35 0%,#163e35cc 33%,transparent 73%);}
+  #fern70 .mast {padding: 15px 0;}
+  #fern70 .brand {font-size: 24px;gap: 7px;}
+  #fern70 .product, #fern70 .signed {display: none;}
+  #fern70 .roster .line {padding: 4px 8px 10px;}
+  #fern70 .visit {padding: 8px 10px;}
+  #fern70 .visit small {display: inline;margin-left: 12px;}
+  #fern70 .visit + .visit {margin-top: 1px;}
+  #fern70 .pair {flex-wrap: wrap;gap: 4px;}
+  #fern70 .foot {justify-content: center;text-align: center;gap: 3px;}
+}
+@container (max-width: 485px) {
+  #fern70 .brand {font-size: 22px;}
+  #fern70 .brand svg {width: 32px;height: 32px;}
+  #fern70 .mast .avatar {display: none;}
+  #fern70 .demo {font-size: 12px;margin: 0;padding: 4px 9px;}
+  #fern70 .intro {padding: 18px 16px;}
+  #fern70 .date {font-size: 13px;}
+  #fern70 .overline {font-size: 11px;letter-spacing: 1.1px;}
+  #fern70 h1 {font-size: 35px;}
+  #fern70 .valley {width: 152%;right: -26%;}
+  #fern70 .banner::after {background: linear-gradient(90deg,#133b32 0%,#183f36ed 37%,transparent 75%),linear-gradient(0deg,#143f35e6,transparent 48%);}
+  #fern70 h2 {font-size: 23px;}
+  #fern70 .roster {padding: 7px;}
+  #fern70 .visit {padding: 6px;}
+  #fern70 .visit small {display: block;font-size: 12px;margin: 0;}
+  #fern70 .status {font-size: 12px;}
+  #fern70 .record {padding: 0 14px 17px;}
+  #fern70 .patient {padding: 17px 0 7px;}
+  #fern70 .patient h2 {font-size: 26px;}
+  #fern70 .badge {font-size: 12px;padding: 4px 8px;}
+  #fern70 .switch {gap: 0;justify-content: space-between;}
+  #fern70 .switch label {font-size: 13px;min-height: 44px;}
+  #fern70 .pane {padding-top: 16px;}
+  #fern70 p.quote {font-size: 20px;}
+  #fern70 .box {padding: 13px;}
+  #fern70 .caption {font-size: 13px;}
+}
+@container (max-width: 315px) {
+  #fern70 .valley {right: -34%;}
+  #fern70 h1 {font-size: 30px;}
+  #fern70 .switch {flex-wrap: wrap;justify-content: start;gap: 0 12px;}
+  #fern70 .visit .avatar, #fern70 .brand svg {display: none;}
+  #fern70 .date {font-size: 12px;}
+}

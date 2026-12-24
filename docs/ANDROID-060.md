@@ -1,5 +1,7 @@
 # Android 0.60 · Report access
 
+For a connected demonstration with a computer, see the [0.70 Fern Practice USB trial](PRACTITIONER-070.md). The 0.60 rehearsal described here stays on the phone.
+
 ## What works now
 
 **Menu → Sharing demo** opens a local rehearsal with one fictional appointment report and a fictional practitioner. It accepts no report input, reads no drafts and sends no messages. The app builds sample addresses in memory and displays only the proposed host. It never opens, copies or sends the addresses. The access history lives in memory until the demo ends. Alerts are on-screen messages only.

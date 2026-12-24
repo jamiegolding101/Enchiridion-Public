@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 174" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" class="valley">
+  <defs>
+    <linearGradient id="fern-sky" x1="0" y1="0" x2="0.4" y2="1">
+      <stop stop-color="#42685e"/><stop offset=".47" stop-color="#98ada0"/><stop offset="1" stop-color="#f6d4a1"/>
+    </linearGradient>
+    <linearGradient id="fern-water" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#60897f"/><stop offset=".72" stop-color="#9daf91"/><stop offset=".79" stop-color="#e0c38a"/><stop offset="1" stop-color="#759688"/>
+    </linearGradient>
+    <linearGradient id="fern-shade">
+      <stop stop-color="#133e36"/><stop offset=".28" stop-color="#173f36" stop-opacity=".99"/><stop offset=".63" stop-color="#21473a" stop-opacity="0"/>
+    </linearGradient>
+    <path id="fern-leaf" d="M0 0Q24 -7 54 18C29 7 18 19 0 0"/>
+    <g id="fern-sprig">
+      <path d="M0 0Q38 -44 141 -60" stroke="currentColor" stroke-width="2" fill="none"/>
+      <use href="#fern-leaf" transform="translate(22 -17) rotate(-78)"/>
+      <use href="#fern-leaf" transform="translate(44 -29) rotate(14) scale(1.2)"/>
+      <use href="#fern-leaf" transform="translate(59 -36) rotate(-66) scale(1.1)"/>
+      <use href="#fern-leaf" transform="translate(82 -45) rotate(-11)"/>
+      <use href="#fern-leaf" transform="translate(100 -50) rotate(-56) scale(.8)"/>
+      <use href="#fern-leaf" transform="translate(115 -55) rotate(-27) scale(.86)"/>
+    </g>
+    <filter id="fern-grain"><feTurbulence type="fractalNoise" baseFrequency=".52" numOctaves="3" stitchTiles="stitch"/></filter>
+  </defs>
+  <path fill="url(#fern-sky)" d="M0 0H1120V174H0Z"/>
+  <circle cx="866" cy="74" r="48" fill="#ffdc9b" opacity=".13"/>
+  <circle cx="866" cy="74" r="34" fill="#ffe0a2"/>
+  <path fill="#eae1bb" opacity=".35" d="M505 53q133 -12 245 0L680 54l-8 2zM744 66q54 -6 145 0h-81l-8 2zM889 37q56 -8 139 -1z"/>
+  <path fill="#9ca58a" d="M310 85L435 31L602 82Q663 75 702 67L744 54L774 61Q833 79 872 85Q929 70 953 56L989 49L1049 23L1120 15V160H310Z"/>
+  <path fill="#729183" d="M220 26Q464 0 608 61T833 101Q934 91 964 76L1033 56Q1077 44 1120 37V145H220Z"/>
+  <path fill="#50796d" d="M360 29Q532 50 625 84C682 106 715 99 775 111L929 116L985 95Q1047 74 1120 55V150H360Z"/>
+  <path fill="url(#fern-water)" d="M480 112H1120V174H480Z"/>
+  <path fill="#f5da9d" d="M818 115h109l-66 2zm12 5h63l-29 2zm24 5h46l-73 1zm-62 7h102l-48 2zm31 7h57l-49 2zm-83 10h129l-55 2zm91 9h61l-85 2z"/>
+  <path fill="#315d52" d="M165 0H359Q480 34 553 85T801 119L675 124L741 131H273Z M1120 62Q1059 68 993 100L960 108L917 115L904 119L1002 120L954 125H1120Z"/>
+  <path fill="#234e44" d="M160 5Q406 32 561 94C635 123 630 114 668 124L711 134L686 136L768 153L747 157L819 174H160Z M1120 101L1022 120L998 131L942 139L986 143L887 165L877 174H1120Z"/>
+  <path fill="#153f35" d="M222 11Q505 68 609 131L693 174H222Z M1120 125Q1030 125 949 174H1120Z"/>
+  <g fill="#143e35" color="#143e35">
+    <use href="#fern-sprig" transform="translate(1126 106) scale(-1 1) rotate(-4)"/>
+    <use href="#fern-sprig" transform="translate(1124 161) scale(-.94 1) rotate(-15)"/>
+    <use href="#fern-sprig" transform="translate(1132 22) scale(-.96 1) rotate(39)"/>
+    <use href="#fern-sprig" transform="translate(1040 192) scale(-.7 .7) rotate(2)"/>
+    <use href="#fern-sprig" transform="translate(510 191) rotate(-14) scale(.8)"/>
+  </g>
+  <path fill="none" stroke="#294c42" stroke-linecap="round" stroke-width="1.6" d="M729 30q9 1 12 6 5 -6 14 -6m15 13q6 -1 10 3 2 -4 8 -6m-31 -22q4 0 8 3 3 -4 7 -4"/>
+  <path fill="url(#fern-shade)" d="M0 0H1120V174H0Z"/>
+  <path filter="url(#fern-grain)" opacity=".12" d="M0 0H1120V174H0Z"/>
+</svg>

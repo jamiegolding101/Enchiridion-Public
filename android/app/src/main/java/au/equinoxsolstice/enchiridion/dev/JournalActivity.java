@@ -2435,6 +2435,14 @@ public class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Milestones", this::milestones);
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
+        if (getPackageName().equals("au.equinoxsolstice.enchiridion.owner036")
+                || getPackageName().equals("au.equinoxsolstice.enchiridion.backend.journalqa")) {
+            drawerAction(panel, drawer, "Fern Practice", () -> {
+                // Do not pass journal fields, export text or a saved report into the trial.
+                if (resumed && !locked && (!dirty || save()))
+                    startActivity(new Intent(this, FernWifiActivity.class));
+            });
+        }
         if (!offlinePilot()) {
             drawerAction(panel, drawer, "Sharing demo", () -> {
                 if (resumed && !locked && (!dirty || save()))

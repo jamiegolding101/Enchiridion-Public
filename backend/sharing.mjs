@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:https';
+import { planView, simulatePlan } from './fern-plan.mjs';
+import { visitAction } from './fern-visit.mjs';
+import { chatWork } from './fern-chatgpt.mjs';
 
 const invitationPrefix = 'https://share.equinoxandsolstice.com.au/r/';
 const unavailable = status => ({ status, body: { error: 'Unavailable' } });
 const success = body => ({ status: 200, body });
 
-// This prototype deliberately accepts only one reviewed fictional copy.
+// The original phone-to-phone checks accept only this one reviewed fictional copy.
 const sample = 'Fictional Sam walked by the river.';
 function exactFields(body, fields) {
   return body && typeof body === 'object' && !Array.isArray(body)
@@ -13,10 +16,12 @@ function exactFields(body, fields) {
 }
 
 // Identity and practice records come from the host, never from claims in the request.
-export function createSharing({ sessions, directory, now = Date.now, grants = new Map(), clock = { latest: 0 } }) {
+export function createSharing({ sessions, directory, now = Date.now, grants = new Map(), clock = { latest: 0 }, fern }) {
 
   function newLink(grant) {
     const link = invitationPrefix + randomUUID();
+    // The browser never receives an invitation URL. A new invitation also retires the old inbox row.
+    if (fern) grant.row = randomUUID();
     grants.set(link, grant);
     return success({ link, expires: grant.expires });
   }
@@ -26,13 +31,21 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     const person = directory.get(body.recipient);
     if (!person?.verified || person.type !== 'individual') return unavailable(404);
     return success({ name: person.name, membership: person.membership, practice: person.practice,
-      report: sample, purpose: 'Appointment preparation' });
+      ...(fern ? {} : { report: sample }), purpose: 'Appointment preparation' });
   }
 
   function approve(owner, body, time) {
-    if (!exactFields(body, ['recipient', 'practice', 'approved', 'hours', 'report', 'membership', 'purpose', 'alerts'])
-        || typeof body.alerts !== 'boolean' || body.purpose !== 'Appointment preparation' || body.approved !== true || body.report !== sample || ![1, 24, 168].includes(body.hours))
+    const duration = fern ? 'minutes' : 'hours';
+    if (!exactFields(body, ['recipient', 'practice', 'approved', duration, 'report', 'membership', 'purpose', 'alerts'])
+        || typeof body.alerts !== 'boolean' || body.purpose !== 'Appointment preparation' || body.approved !== true)
       return unavailable(400);
+    if (fern) {
+      // Only the two exact Android-generated examples for this patient can leave the test app.
+      const allowedMinutes = fern.wifi ? [5, 15, 60] : [5];
+      if (!allowedMinutes.includes(body.minutes) || body.recipient !== 'sam' || body.practice !== 'fern'
+          || !fern.patients.get(owner)?.copies.includes(body.report) || !(time < fern.deadline))
+        return unavailable(400);
+    } else if (body.report !== sample || ![1, 24, 168].includes(body.hours)) return unavailable(400);
     const person = directory.get(body.recipient);
     if (!person?.verified || person.type !== 'individual' || person.practice !== body.practice
         || !person.membership || person.membership !== body.membership)
@@ -41,7 +54,8 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
       version: 1, approvedAt: time, purpose: body.purpose, alerts: body.alerts,
       membership: person.membership, name: person.name, registration: person.registration,
       owner, recipient: body.recipient, practice: body.practice, report: body.report,
-      expires: time + body.hours * 3600000, events: ['approved'], ended: false
+      expires: fern ? Math.min(time + body.minutes * 60000, fern.deadline) : time + body.hours * 3600000,
+      events: ['approved'], ended: false
     });
   }
 
@@ -55,7 +69,83 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     notify(grant, reason);
     grant.events.push(reason);
     grant.ended = true;
+    delete grant.visit;
     delete grant.report;
+  }
+
+  function currentMember(grant) {
+    const person = directory.get(grant.recipient);
+    if (!person) return false;
+    if (!person.verified || person.type !== 'individual' || person.practice !== grant.practice
+        || !grant.membership || person.membership !== grant.membership
+        || person.name !== grant.name || person.registration !== grant.registration) {
+      endAccess(grant, 'membership-ended');
+      return false;
+    }
+    return true;
+  }
+
+  // Private adapter for the paired computer only. Listing never reads a report
+  // or records an opening. Opening follows the normal access checks below.
+  function available(actor, time) {
+    const rows = [];
+    for (const grant of grants.values()) {
+      if (grant.ended || grant.recipient !== actor.id || grant.practice !== 'fern') continue;
+      if (time >= grant.expires) {
+        endAccess(grant, 'expired');
+        continue;
+      }
+      const patient = fern.patients.get(grant.owner);
+      if (patient && grant.row && currentMember(grant))
+        rows.push({ id: grant.row, name: patient.name, expires: grant.expires });
+    }
+    return success({ rows });
+  }
+
+  // Only the isolated trial can simulate a payment. This never creates a grant.
+  function practicePlan(actor, body, time) {
+    const person = directory.get(actor.id);
+    if (actor.role !== 'practitioner' || actor.id !== 'sam' || !person?.verified || person.practice !== 'fern')
+      return unavailable(404);
+    const plan = clock.fernPlan ??= {state:'free', version:0};
+    if (!exactFields(body, [])) {
+      if (!exactFields(body, ['choice','version']) || !simulatePlan(plan, body, time)) return unavailable(409);
+      if (!planView(plan,time).dashboard) {
+        for (const grant of grants.values()) {
+          if (!grant.visit) continue;
+          grant.visit.compare = false;
+          if (grant.visit.goal) grant.visit.goal.progress = false;
+          grant.visit.revision++;
+        }
+      }
+    }
+    return success(planView(plan, time));
+  }
+
+  function appointment(actor, body, time, internal = false) {
+    const owner = actor.role === 'owner';
+    const key = owner ? 'link' : 'id';
+    const fields = body?.choice === 'status' ? [key,'choice'] : [key,'choice','revision'];
+    if ((internal ? owner : !exactFields(body,fields)) || typeof body[key] !== 'string') return unavailable(400);
+    const grant = owner ? grants.get(body.link) : [...grants.values()].find(item => item.row === body.id);
+    if (!grant || grant.ended || grant.practice !== 'fern' || grant.recipient !== 'sam') return unavailable(404);
+    const matched = owner ? actor.id === grant.owner :
+      actor.role === 'practitioner' && actor.id === grant.recipient;
+    if (!matched)
+      return unavailable(404);
+    if (time >= grant.expires) {
+      endAccess(grant,'expired');
+      return unavailable(404);
+    }
+    if (!currentMember(grant)) return unavailable(404);
+    if (!owner && !grant.events.includes('opened')) return unavailable(404);
+    if (internal) {
+      const result = chatWork(grant,body,time);
+      return result ? success(result) : unavailable(409);
+    }
+    const dashboard = planView(clock.fernPlan ?? {state:'free'}, time).dashboard;
+    const result = visitAction(grant,owner,body,dashboard,time);
+    return result ? success(result) : unavailable(409);
   }
 
   // No asynchronous work between a permission check and the associated state change.
@@ -63,6 +153,20 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
     const actor = sessions.get(token);
     if (!actor) return unavailable(401);
     const latestTime = clock.latest = Math.max(clock.latest, now());
+    if (fern && (action === 'plan' || action === 'visit' || action === 'chatWork')) {
+      if (latestTime >= fern.deadline) return unavailable(404);
+      return action === 'plan' ? practicePlan(actor,body,latestTime)
+        : appointment(actor,body,latestTime,action === 'chatWork');
+    }
+    if (fern && (action === 'available' || action === 'readRow')) {
+      if (actor.role !== 'practitioner' || actor.id !== 'sam' || latestTime >= fern.deadline) return unavailable(404);
+      if (action === 'available') return exactFields(body, []) ? available(actor, latestTime) : unavailable(400);
+      if (!exactFields(body, ['id']) || typeof body.id !== 'string') return unavailable(400);
+      const item = [...grants.entries()].find(([, grant]) => grant.row === body.id);
+      if (!item) return unavailable(404);
+      action = 'open';
+      body = { link: item[0] };
+    }
     if (action === 'inbox' || action === 'ack') {
       if (actor.role !== 'owner') return unavailable(404);
       if (!exactFields(body, action === 'ack' ? ['id'] : [])) return unavailable(400);
@@ -110,16 +214,10 @@ export function createSharing({ sessions, directory, now = Date.now, grants = ne
       return success({ ended: true });
     }
 
-    const person = directory.get(grant.recipient);
-    if (!person) return unavailable(404);
-    if (!person.verified || person.type !== 'individual' || person.practice !== grant.practice
-        || !grant.membership || person.membership !== grant.membership
-        || person.name !== grant.name || person.registration !== grant.registration) {
-      endAccess(grant, 'membership-ended');
-      return unavailable(404);
-    }
+    if (!currentMember(grant)) return unavailable(404);
     if (action === 'replace') {
       grants.delete(body.link);
+      delete grant.visit;
       grant.events.push('replaced');
       return newLink(grant);
     }

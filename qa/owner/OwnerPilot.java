@@ -114,6 +114,12 @@ public final class OwnerPilot extends Instrumentation {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
+            if ("seed-trends".equals(phase) || "verify-trends".equals(phase)) {
+                stage="Checking T450H sample dates, drafts and recovery status";
+                result.putString("checks",TrendJournal.run(c,"seed-trends".equals(phase)));
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             if(!c.getPackageName().equals("au.equinoxsolstice.enchiridion.owner036")
                     || !java.util.Arrays.asList("live","reopen","config","reauth").contains(phase))throw new AssertionError();
             if(!new JournalData(c).notes.getAll().isEmpty()) throw new AssertionError();

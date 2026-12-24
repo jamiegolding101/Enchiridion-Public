@@ -35,6 +35,8 @@ The private development branch uses the owner rehearsal and both phones’ techn
 
 ## Then: connect patients and practices
 
+**24 December 2026** · [0.80 goals and local billing](PRACTITIONER-080.md) · [0.85 ChatGPT preparation and eight-week report](PRACTITIONER-085.md) · [0.90 Android rehearsal](PRACTITIONER-090.md) · [Participant tasks and 0.99 release review](PRACTITIONER-PILOT.md). Billing remains a local rehearsal by owner choice. Independent review and launch approval are outstanding.
+
 | Version | Work remaining | Exit check |
 |---|---|---|
 | 0.50 | Build reviewed, password-protected PDF reports with concise findings, graphs and approved measurements. Supply passwords separately. | Inspect the actual PDF, including metadata. Unselected categories, writing and embedded notes are absent. Explain that downloaded copies cannot be recalled. |

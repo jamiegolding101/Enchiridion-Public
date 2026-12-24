@@ -2,6 +2,10 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
+**0.90 Android rehearsal** · [Riley’s device checks and Squarespace results](docs/PRACTITIONER-090.md). Owner and BackendQA build 58 support 60, 15 and 5 minutes of fictional Fern Wi-Fi access. The disabled Squarespace example remains at 0.85.
+
+**Practitioner portal 0.85 · Fern Practice** · [Start Fern Wi-Fi](Start-Fern-WiFi.cmd), open [the inbox](http://127.0.0.1:49770/) on this computer and choose **Menu → Fern Practice** in Enchiridion Owner 0.85. [Riley’s eight weeks, ChatGPT and test evidence](docs/PRACTITIONER-085.md) · [Local AUD $15 monthly simulation and goals](docs/PRACTITIONER-080.md) · [Joint pilot and release review](docs/PRACTITIONER-PILOT.md). Three fictional patients. No payments or commercial distribution. The [original USB rehearsal](docs/PRACTITIONER-070.md) remains separate.
+
 **Android 0.41 (49), development candidate** · [Automatic encrypted backups, code guide and verification](docs/QA-ANDROID-041.md)
 
 **iPhone 0.40 (40), source in progress** · [Appointment reports, test results and remaining device checks](docs/QA-IPHONE-040.md)
@@ -14,7 +18,7 @@ Start with the [product vision](docs/PRODUCT-VISION.md) for the priorities behin
 
 The target for **1 January 2027** is a working Android and iPhone beta for invited testers, with direct ChatGPT connection. Prioritise the Android pilot while iPhone access is arranged. See the [delivery plan and acceptance gates](docs/MVP-PLAN.md) and [device test results](docs/QA-2026-12-17.md). No additional spending is approved.
 
-`node --test tests/chatgpt-plan.test.mjs` checks the direct-account protocol spike using synthetic identities and streams, without sign-in or live inference. It is not connected to the apps. On macOS, `bash scripts/Check-iOS.sh` runs Foundation checks and an unsigned simulator build with Xcode/XcodeGen. The manual `.github/workflows/ios-checks.yml` can use included compute in the private repository only after verifying an account-wide $0 hard Actions budget and available allowance. A simulator build does not provide iPhone tester distribution.
+`node --test tests/chatgpt-plan.test.mjs` checks the practitioner inbox’s ChatGPT protocol using synthetic identities and streams, without live inference. Android journal accounts remain separate. On macOS, `bash scripts/Check-iOS.sh` runs Foundation checks and an unsigned simulator build with Xcode/XcodeGen. The manual `.github/workflows/ios-checks.yml` can use included compute in the private repository only after verifying an account-wide $0 hard Actions budget and available allowance. A simulator build does not provide iPhone tester distribution.
 
 ## Whole-journal insights
 

@@ -48,15 +48,18 @@ final class BackendChecks {
         return tls;
     }
 
-    static void run(Instrumentation runner, Context context, Bundle result) throws Exception {
+    static JSONObject readTrial(Context context) throws Exception {
         // The host writes one fictional account into this test app's private directory.
         File request = new File(context.getApplicationInfo().dataDir, "trial.json");
-        JSONObject trial;
         try {
-            trial = readJson(new FileInputStream(request));
+            return readJson(new FileInputStream(request));
         } finally {
             if (!request.delete()) throw new Exception("Could not remove trial input");
         }
+    }
+
+    static void run(Instrumentation runner, Context context, Bundle result) throws Exception {
+        JSONObject trial = readTrial(context);
         String action = trial.getString("action");
         if (!action.matches("create|open|replace|revoke|history|recover|verify|consent|alerts|inbox|review")) throw new Exception("Unknown action");
         if ("recover".equals(action)) {

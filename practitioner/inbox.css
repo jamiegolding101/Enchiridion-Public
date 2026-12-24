@@ -1,0 +1,47 @@
+body {background:#f7f6f0;margin:0 4%;}
+#fern70 [hidden] {display:none!important;}
+#fern70 .connect {max-width:630px;margin:28px auto;padding:clamp(16px,4vw,36px);}
+#fern70 .connect h2 {font-size:34px;margin:6px 0 12px;}
+#fern70 .connect label {font-weight:600;}
+#fern70 .entry {display:flex;flex-wrap:wrap;gap:12px;margin:7px 0 16px;}
+#fern70 .entry input {min-width:130px;flex:1;padding:12px 14px;border-radius:9px;border:1px solid #789484;font-size:19px;letter-spacing:3px;color:var(--ink);}
+#fern70 button {font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--green);border-radius:10px;background:var(--green);color:white;padding:12px 16px;}
+#fern70 button.secondary {background:var(--paper);color:var(--green);font-size:14px;}
+#fern70 button:hover {filter:brightness(.94);}
+#fern70 button:disabled {opacity:.65;cursor:wait;}
+#fern70 :focus-visible {outline:3px solid #b16e30;outline-offset:3px;}
+#fern70 .strip {margin-top:20px;color:var(--muted);font-size:15px;}
+#fern70 .roster button {width:100%;background:var(--paper);color:var(--ink);text-align:left;border-color:var(--rule);}
+#fern70 .roster button[aria-pressed=true] {background:var(--wash);border-color:var(--green);}
+#fern70 #empty {padding:0 12px;}
+#fern70 #report {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;}
+#fern70 #report::first-line {font-weight:600;}
+#fern70 #connection {max-width:70%;}
+#fern70 .record .patient {margin-bottom:18px;padding-bottom:18px;border-bottom:1px solid var(--rule);}
+#fern70 .strip {flex-wrap:wrap;}
+#fern70 #connection {flex:1 1 290px;max-width:100%;}
+#fern70 #pairCode {cursor:text;font-variant-numeric:tabular-nums;}
+#fern70 #pairCode[data-wireless] {min-width:208px;letter-spacing:2px;}
+#fern70 .entry button {flex-grow:1;}
+#fern70 #another {background:var(--wash);}
+#fern70 .actions {display:flex;flex-wrap:wrap;gap:9px;}
+#fern70 .actions button {min-height:44px;}
+#fern70 #practicePlan {padding:6px 18px 20px;}
+#fern70 #visit .note {margin-top:20px;padding-top:5px;}
+#fern70 :is(#brief,#goal,#planStatus) {white-space:pre-line;}
+#fern70 #progress {font-weight:600;}
+#fern70 #feedbackVisit {color:#854a23;}
+#fern70 [hidden] {display:none!important;}
+#fern70 #accountBox {padding:6px 18px 20px;overflow-wrap:anywhere;}
+#fern70 #model {display:block;width:100%;padding:12px;margin:6px 0 12px;font:inherit;color:var(--ink);background:white;border:1px solid #789484;border-radius:8px;}
+#fern70 :is(#chatPrompt,#chatSources,#chatReply) {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;}
+#fern70 :is(#chatPrompt,#chatSources) {font-size:15px;}
+#fern70 #chatError {color:#854a23;}
+#fern70 #chatError:empty {margin:0;}
+#fern70 #loginLink {display:inline-block;padding:10px 0;font-weight:600;color:var(--green);}
+#fern70 #chatPanel {padding-top:18px;}
+#fern70 #chatPanel h3 {margin:5px 0;}
+@container (max-width:760px) {
+  #fern70 #practicePlan {order:0;}
+  #fern70 #visit button {flex-grow:1;}
+}

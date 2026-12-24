@@ -66,12 +66,20 @@ if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa'
 if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
 if ($PdfQA) { $package = 'au.equinoxsolstice.enchiridion.pdf.journalqa' }
 if ($AccessQA) { $package = 'au.equinoxsolstice.enchiridion.access.journalqa' }
-if ($BackendQA) { $package = 'au.equinoxsolstice.enchiridion.backend.journalqa' }
+if ($BackendQA) {
+    $package = 'au.equinoxsolstice.enchiridion.backend.journalqa'
+    $versionName = '0.90'
+    $versionCode = '58'
+}
 
 if ($OnboardingQA) { $package = 'au.equinoxsolstice.enchiridion.start.journalqa' }
 if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
 if ($PilotQA) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot.journalqa' }
-if ($OwnerPilot) { $package = 'au.equinoxsolstice.enchiridion.owner036' }
+if ($OwnerPilot) {
+    $package = 'au.equinoxsolstice.enchiridion.owner036'
+    $versionName = '0.90'
+    $versionCode = '58'
+}
 
 function Invoke-Tool($exe, [string[]] $arguments) {
     & $exe @arguments
@@ -101,8 +109,12 @@ if ($OfflinePilot) {
     if ($manifest -match 'android.permission.INTERNET|BROWSABLE|instrumentation') { throw 'Unexpected offline pilot capability.' }
 }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
+if ($OwnerPilot -or $BackendQA) {
+    # Only these builds have the public certificate for this computer.
+    $manifest = $manifest.Replace('</application>', '<activity android:name=".FernWifiActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"/></application>')
+}
 if ($JournalQA -or $UpgradeQA) {
-    # Only the separate USB backend trial needs HTTPS. Keep every offline check offline.
+    # Only the backend test needs network access. Keep every offline check offline.
     if (!$BackendQA) {
         $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
     } elseif ($package -ne 'au.equinoxsolstice.enchiridion.backend.journalqa') {
@@ -118,6 +130,7 @@ if ($JournalQA -or $UpgradeQA) {
         $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
     if ($BackendQA) {
+        $manifest = $manifest.Replace('</application>', '<activity android:name=".FernTrialActivity" android:exported="false" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"/></application>')
         $manifest = $manifest.Replace('</application>', '<activity android:name=".SharingReviewActivity" android:exported="false"/></application>')
         $manifest = $manifest.Replace('</application>', '<activity android:name=".AccountRecoveryActivity" android:exported="false" android:windowSoftInputMode="adjustResize|stateAlwaysHidden"/></application>')
     }
@@ -150,6 +163,12 @@ if (!$Previous) {
     $compilePath += ";$pdfJar"
     $libraries += $pdfJar
     $linkOptions += @('-A', "$root\build\pdf-library\assets")
+}
+if ($OwnerPilot -or $BackendQA) {
+    $publicAssets = Join-Path $out 'fern-public'
+    New-Item -ItemType Directory -Force -Path $publicAssets | Out-Null
+    & "$root\practitioner\Fern-Certificate.ps1" -PublicFile "$publicAssets\fern.cer"
+    $linkOptions += @('-A', $publicAssets)
 }
 Invoke-Tool "$tools\aapt2.exe" ($linkOptions + @('--java',"$out\generated",'-o',"$out\resources.apk","$out\resources.zip"))
 $sourceDirs = @("$main\java","$out\generated")
