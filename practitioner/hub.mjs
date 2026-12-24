@@ -46,8 +46,10 @@ function form(kind, notice='') {
     ${kind==='login'?'<details><summary>Forgot your password?</summary><p>Ask the owner to verify your identity and issue a single-use code. Choose Activate a page to set a new password. Never give the owner your password.</p></details>':''}
     <a href="/">Return to hub</a> · <a href="/activate">Activate a page</a>`);
 }
-function workspace(member) {
+function workspace(member,until) {
+  const expiry=new Date(until).toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit',second:'2-digit'});
   return page(member.name,`<p>${escape(member.practice)} · Private practitioner dashboard</p>
+  <p>Local session ends at ${expiry}. Close downloaded reports separately.</p>
   <form action="/logout" method="post"><button class="secondary">Sign out</button></form>
   <section class="visit"><small>APPOINTMENT CHECKLIST</small>
   <h2>What would you like to discuss today?</h2>
@@ -96,11 +98,14 @@ export function createHub(now=Date.now,store) {
       change({...row,state:'suspended'},'Suspended');
     } else if (action==='resume' && row.state==='suspended') {
       change({...row,state:'active'},'Resumed');
-    } else if (action==='reset' && row.state==='active') {
+    } else if ((action==='reset' && row.state==='active') ||
+               (action==='replace' && row.state==='suspended')) {
       // Remove the old password before issuing a single-use activation code.
       const code=secret();
       const {salt,hash,...profile}=row;
-      change({...profile,state:'invited',proof:digest(code),until:time()+15*minute,failures:[]},'Password reset issued');
+      // Reinstate a suspended person without briefly enabling their previous password.
+      const event=action==='replace'?'Suspended password replaced':'Password reset issued';
+      change({...profile,state:'invited',proof:digest(code),until:time()+15*minute,failures:[]},event);
       removeSessions(id);
       return code;
     } else return;
@@ -147,7 +152,10 @@ export function createHub(now=Date.now,store) {
         if (path==='/hub.css') return send(200,css,{'Content-Type':'text/css;charset=utf-8'});
         if (path==='/') return send(200,home());
         if (['/login','/request','/activate'].includes(path)) return send(200,form(path.slice(1)));
-        if (member?.state==='active' && path===member.dashboard) return send(200,workspace(member));
+        if (member?.state==='active' && path===member.dashboard) return send(200,workspace(member,session.until),{
+          // Return to sign-in at expiry without refreshing the checklist mid-appointment.
+          Refresh: Math.max(1,Math.ceil((session.until-time())/1000))+'; url=/login'
+        });
         return denied();
       }
       if (req.method!=='POST' || req.headers.origin!==origin ||

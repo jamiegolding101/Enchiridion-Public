@@ -107,6 +107,15 @@ final class JournalBackup {
         final EnumSet<Part> missing=EnumSet.noneOf(Part.class);
         final EnumSet<Part> different=EnumSet.noneOf(Part.class);
         private boolean busy;
+        private int matchingRecords, onlyOnPhone, onlyInFile, changedRecords;
+
+        // A saved note and an unsaved draft are separate records. Do not include their dates or contents.
+        String recordCounts() {
+            if (busy) return "";
+            return "Journal records, including drafts and reports\n"
+                + "Identical: " + matchingRecords + " · In file only: " + onlyInFile
+                + "\nOn phone only: " + onlyOnPhone + " · Changed: " + changedRecords;
+        }
 
         Comparison result() {
             if (busy) return Comparison.BUSY;
@@ -127,12 +136,20 @@ final class JournalBackup {
             for (Map.Entry<String,?> pair:current.entrySet()) {
                 String key=pair.getKey();
                 if (preferences && !setting(key)) continue;
+                if (!preferences) {
+                    if (!backup.has(key)) onlyOnPhone++;
+                    else if (Objects.equals(pair.getValue(),backup.opt(key))) matchingRecords++;
+                    else changedRecords++;
+                }
                 if (!Objects.equals(pair.getValue(),backup.opt(key)))
                     different.add(preferences ? Part.SETTINGS : Part.note(key));
             }
             for (Iterator<String> it=backup.keys();it.hasNext();) {
                 String key=it.next();
-                if (!current.containsKey(key)) missing.add(preferences ? Part.SETTINGS : Part.note(key));
+                if (!current.containsKey(key)) {
+                    if (!preferences) onlyInFile++;
+                    missing.add(preferences ? Part.SETTINGS : Part.note(key));
+                }
             }
         }
     }

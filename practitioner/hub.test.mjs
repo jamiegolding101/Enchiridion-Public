@@ -182,3 +182,29 @@ test('suspension closes sessions and a verified reset keeps the personal dashboa
   assert.equal((await signIn(replacement)).headers.get('location'),path);
   assert.equal((await hub.get(other.path,other.cookie)).status,200);
 });
+
+test('a suspended practitioner can return without ever re-enabling the old password',async t=>{
+  const hub=await trial(t);
+  const person=applicant('Jordan');
+  const {id,path,cookie}=await enrol(hub,person);
+  const desk=(await hub.post('/owner/login',{key:hub.ownerKey()})).headers.get('set-cookie').split(';')[0];
+  const verified={id,verified:'yes'};
+  const login=pass=>hub.post('/login',{email:person.email,password:pass});
+  assert.equal((await hub.get(path,cookie)).headers.get('refresh'),'900; url=/login');
+  hub.advance(4);
+  assert.equal((await hub.get(path,cookie)).headers.get('refresh'),'660; url=/login');
+  assert.equal((await hub.post('/owner/replace',verified,desk)).status,409);
+  await hub.post('/owner/suspend',{id},desk);
+  assert.equal((await hub.post('/owner/replace',verified,cookie)).status,403);
+  assert.equal((await hub.post('/owner/replace',{id},desk)).status,400);
+  const response=await hub.post('/owner/replace',verified,desk);
+  assert.equal(response.status,200);
+  const code=(await response.text()).match(/<code>([a-f0-9]{48})<\/code>/)[1];
+  assert.equal((await login(password)).status,401);
+  assert.equal((await hub.post('/owner/resume',verified,desk)).status,409);
+  const next='Replacement for fictional trial';
+  assert.equal((await hub.post('/activate',{code,password:next})).status,303);
+  assert.equal((await hub.get(path,cookie)).status,404);
+  assert.equal((await login(password)).status,401);
+  assert.equal((await login(next)).headers.get('location'),path);
+});

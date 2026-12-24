@@ -197,6 +197,12 @@ public final class RestoreSafetyChecks {
         JournalBackup.Review conflict=copy.review(n.prefs,s.prefs,a.prefs);
         check(conflict.result()==JournalBackup.Comparison.DIFFERENT && conflict.different.equals(partial.missing)
             && conflict.missing.equals(EnumSet.of(JournalBackup.Part.ENTRIES)),"differences take priority over missing data");
+        String totals=conflict.recordCounts();
+        check(totals.contains("In file only: 1") && totals.contains("Changed: 2"), "count missing entry and changed drafts separately");
+        check(!totals.contains(DAY) && !totals.contains("Private") && !totals.contains("Sensitive"), "counts reveal no dates or content");
+        n.values.put("day/2025-01-02",ENTRY);
+        check(copy.review(n.prefs,s.prefs,a.prefs).recordCounts().contains("On phone only: 1"), "warn about phone-only entry");
+        n.values.remove("day/2025-01-02");
         String details=conflict.details();
         for (String secret:List.of("Sensitive","Private","Changed","New reply",DAY,report.key,"2024","Synthetic"))
             check(!details.contains(secret),"comparison exposed record details");

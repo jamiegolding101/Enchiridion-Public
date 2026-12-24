@@ -1,6 +1,6 @@
 # Enchiridion · Readiness for 0.99
 
-**0.95 (63) is in local review. Commercial launch remains on hold.** The [release record](PLAY-RELEASE-095.md) distinguishes the commercial preview from the all-feature rehearsal. Earlier evidence below does not certify a new build.
+**0.99 (67) is in local review. Commercial launch remains on hold.** The [release record](PLAY-RELEASE-099.md) distinguishes the commercial preview from the all-feature rehearsal. Earlier evidence below does not certify a new build.
 
 | Version | Evidence available | Required before marking complete |
 | --- | --- | --- |
@@ -20,7 +20,10 @@
 | 0.80 | [A$15/month practice plan](PRACTITIONER-080.md) is simulated. Collaborative goals use fictional examples. | Confirm the sales channel and payment obligations, implement real entitlements and test renewal, cancellation, refund and failure. Preserve independent consent for progress sharing. No charges authorised. |
 | 0.85 | [Practitioner AI preparation](PRACTITIONER-085.md) uses separately approved fictional material. | Validate minimum necessary disclosure, provider eligibility, withdrawal during processing, audit and independent review. |
 | 0.90 | [Combined rehearsal](PRACTITIONER-090.md) uses fictional patients. | Complete [independent patient and practitioner trials](PRACTITIONER-PILOT.md). Two Android versions represent platform coverage, not participant evidence. |
-| 0.99 | Build validation and targeted regression checks are underway. | Resolve the release blockers below and retain evidence for the final signed artifact. |
+| 0.96 | Backup comparison counts and migration instructions. | Repeat on a clean destination with both unlock methods and two independently verified copies. |
+| 0.97 | The local owner desk can restore a suspended user with a new password while leaving the previous one disabled. | Verify identity, revocation and second-factor controls with the production account provider. |
+| 0.98 | Optional iPhone device authentication and a lock screen are implemented in source. | Test authentication, cancellation, backgrounding and recovery on Apple hardware. |
+| 0.99 | Two unsigned builds and local validation are available. | Resolve the release blockers below and retain evidence for the final signed artifact. |
 | 1.0 | Commercial launch is on hold. | Owner approval after all applicable checks and Play review. No automatic promotion. |
 
 ## Release blockers to close in order

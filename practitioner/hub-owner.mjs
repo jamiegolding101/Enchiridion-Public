@@ -31,6 +31,7 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store,
       ${pending?'':`<a href="/owner/page/${id}">Squarespace guide · ${row.checked?'draft checked':'awaiting check'}</a>`}
       ${state==='active'?button('suspend','Suspend access',id):''}
       ${state==='suspended'?verifiedAction(row,'resume','Restore access','The practitioner must sign in again. Their password stays the same.'):''}
+      ${state==='suspended'?verifiedAction(row,'replace','Restore with a new password','The old password stays disabled. Give a verified practitioner a private one-use code. They must activate the page again.'):''}
       ${state==='active'?verifiedAction(row,'reset','Reset password','This ends all local sessions and disables the old password immediately. Give the new code privately to this practitioner.'):''}
       ${!pending && state!=='invited'?'':`<form method="post" action="/owner/approve">
       <input type="hidden" name="id" value="${id}">
@@ -103,9 +104,10 @@ export function ownerDesk({time,page,escape,members,approve,revoke,change,store,
     if (path==='/owner/resume' && values.size===2 && values.get('verified')==='yes') {
       return manageAccess(id,'resume') ? redirect('/owner') : send(409);
     }
-    const reset=path==='/owner/reset';
+    const replace=path==='/owner/replace';
+    const reset=path==='/owner/reset' || replace;
     if ((path==='/owner/approve'||reset) && values.size===2 && values.get('verified')==='yes') {
-      const code=reset ? manageAccess(id,'reset') : approve(id);
+      const code=reset ? manageAccess(id,replace?'replace':'reset') : approve(id);
       if (!code) return send(409);
       return send(200,page(reset?'Set a new password':'Dashboard created',`<p>${escape(row.name)} · ${escape(row.email)}</p>
         <aside>Single-use activation code · 15 minutes<p><code>${code}</code></p></aside>

@@ -3430,6 +3430,9 @@ public final class LiveChecks extends Instrumentation {
                 expect(notes.edit().putString(draft.key,draft.json()).commit(),"seed synthetic report");
                 backupStores(backup,notes,options,replies);
                 expect(JournalBackup.capture(notes,options,replies).hasJournalRecords(), "report drafts count for recovery");
+                tap("Moving to another phone or app");
+                awaitBackupView("Keep your original journal");
+                tap("Back to backups");
                 tap("Check this journal");
                 awaitBackupView("Create encrypted backup");
                 ui(() -> {
@@ -3490,6 +3493,7 @@ public final class LiveChecks extends Instrumentation {
                     type("Password or recovery key",secret[0]);tap("Verify file");
                     awaitBackupView("Both password and recovery key verified for this file.");
                     awaitBackupView("Report drafts missing from this phone");
+                    awaitBackupView("Journal records, including drafts and reports\nIdentical: 0 · In file only: 1\nOn phone only: 0 · Changed: 0");
                     tap("Restore on this phone"); awaitBackupView("Restore this backup?");
                     ui(()->{
                         View dialog=named("Restore this backup?").getRootView();
@@ -3512,6 +3516,7 @@ public final class LiveChecks extends Instrumentation {
                     tap("Check or restore a backup"); awaitBackupView("Verify file");
                     type("Password or recovery key",secret[0]); tap("Use my recovery key"); tap("Verify file");
                     awaitBackupView("Report drafts differ on this phone");
+                    awaitBackupView("Journal records, including drafts and reports\nIdentical: 0 · In file only: 0\nOn phone only: 0 · Changed: 1");
                     ui(()->expect(named("Restore on this phone")==null,"different report blocks restore"));
                     expect(empty.getString(draft.key,"").contains("Different report"),"preserve changed report");
                     expect(new java.io.File(c.getCacheDir(),"qa-roundtrip.enc").delete(),"remove synthetic document");

@@ -49,3 +49,17 @@ The simulator test `testAppointmentDraftsStaySeparate` covers creation, relaunch
 3. For each physical run record build, device model, OS, journey, expected and actual outcome, defect and retest. Exclude names, journal text, authentication details and recovery keys.
 
 The [roadmap](ROADMAP-V1.md) requires physical iPhone evidence and an invited pilot before closing 0.40.
+
+## Optional iPhone app lock
+
+The lock uses [Apple device authentication](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication). It relies on device security credentials. A person who knows the device passcode may also open the journal. No independent journal PIN is implemented on iPhone.
+
+Use a disposable device with fictional content. Keep credentials out of test notes.
+
+1. Start with app lock off. Open Menu and App lock. Cancel activation, check that the setting remains off, then enable it using device authentication.
+2. Choose Lock now. Cancel an unlock and confirm the journal stays hidden. Try the device passcode fallback. Test with Face ID or Touch ID if available.
+3. Leave a report sheet open with unsaved edits. Send the app to the background, inspect the app switcher and reopen it. Check that the entire sheet remains hidden until authentication, and that the edits survive.
+4. Repeat from the consent sheet, calendar and an edited daily entry. Check hardware keyboard input, accessibility focus, external sign-in return and multiple iPad windows for unintended access.
+5. Relaunch after termination. Verify the lock persists and that cancelling a request to turn it off keeps protection enabled. Test unavailable device authentication only with synthetic data.
+
+These are acceptance steps. Apple runtime results are still outstanding.

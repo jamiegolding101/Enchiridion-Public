@@ -354,6 +354,19 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Enable AI summaries"].waitForExistence(timeout: 5))
     }
 
+    func testAppLockIsOptionalOnFirstUse() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 10))
+        app.buttons["Menu"].tap()
+        app.buttons["App lock"].tap()
+        XCTAssertTrue(app.staticTexts["App lock is off"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Turn on app lock"].exists)
+        app.navigationBars["App lock"].buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Enchiridion"].waitForExistence(timeout: 5))
+    }
+
     func testJournalGoalsReviewsAndConsent() throws {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_AU"]

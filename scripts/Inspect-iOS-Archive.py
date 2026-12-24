@@ -26,6 +26,9 @@ def inspect(archive, mode, project):
         require(len(expected) == 1 and info.get(field) == expected[0] and props.get(field) == expected[0], key)
     require(info.get("CFBundleIdentifier") == props.get("CFBundleIdentifier") == bundle, "release identifier")
     require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], "device platform")
+    # Face ID may only be requested after the user has read a clear purpose.
+    reason = info.get("NSFaceIDUsageDescription")
+    require(isinstance(reason, str) and "journal" in reason.lower(), "journal Face ID purpose")
     require(1 in info.get("UIDeviceFamily", []), "iPhone support")
     require(info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName") == "AppIcon", "app icon")
     require((app / "Assets.car").stat().st_size > 0, "asset catalog")

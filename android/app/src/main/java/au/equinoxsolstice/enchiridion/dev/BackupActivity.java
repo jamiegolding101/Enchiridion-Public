@@ -123,7 +123,9 @@ public final class BackupActivity extends Activity {
             String notice = snapshot.hasJournalRecords() ? "Saved on this phone" :
                 "No journal entries or drafts here. Check which app you opened before replacing a backup.";
             String app = getPackageManager().getApplicationLabel(getApplicationInfo()).toString();
-            return () -> home(app + " · " + notice + "\n" + snapshot.description()
+            String installation = getPackageName().endsWith(".owner036") ? "Personal owner app" :
+                getPackageName().endsWith(".journalqa") ? "Separate test app" : app;
+            return () -> home(installation + " · " + notice + "\n" + snapshot.description()
                 + "\nThis checks local records only. Check your backup file separately.");
         }, "Could not check every record. Keep your previous backup and try again."));
         action("Create encrypted backup",true,()->authenticate(AUTH_CREATE));
@@ -132,6 +134,7 @@ public final class BackupActivity extends Activity {
         text("Checking a file never changes your journal. Restore is intended for a new or empty journal and won’t replace conflicting records.",15);
         text("8 MiB file limit. Keep a separate copy off this phone.",15);
         if (AutomaticBackup.available(this)) showAutomaticStatus();
+        action("Moving to another phone or app", false, this::transferGuide);
         action("Run recovery test",false,()->work("Testing with fictional records…",()->{
             RecoveryCheck.run(getApplicationContext());
             return ()->home("Recovery test passed on this phone. Both unlock methods restored the sample data. A damaged file and a conflicting edit were rejected. Your own backup was not tested.");
@@ -139,6 +142,15 @@ public final class BackupActivity extends Activity {
         text("Uses temporary sample data on this phone. Keep the app open until the result appears.",15);
         action("Return to journal",false,this::finish);
     }
+    private void transferGuide() {
+        page("Keep your original journal");
+        text("1. Open the app that contains your writing. Different installations can have separate journals. Choose Check this journal and check the counts.",16);
+        text("2. Create an encrypted backup in a new file. Keep the password and recovery key separately. Check the file here with both unlock methods.",16);
+        text("3. In the destination app, check the same file before restoring. Stop if you see unexpected records or conflicts. Never clear the original to resolve them.",16);
+        text("4. After restoring, reopen the destination app. Verify the file again and check that all categories match. Open a few entries, reports and saved replies before retiring the original.",16);
+        action("Back to backups",true,()->home(""));
+    }
+
     private void external(Intent intent,int code) {
         pending=code;
         try { startActivityForResult(intent,code); }
@@ -405,6 +417,7 @@ public final class BackupActivity extends Activity {
     private void preview(JournalBackup copy, JournalBackup.Review review){
         JournalBackup.Comparison comparison=review.result();
         page("Backup verified");text(copy.description(),17);
+        if (comparison != JournalBackup.Comparison.BUSY) text(review.recordCounts(),16);
         if (verification.passwordVerified() && verification.recoveryVerified()) {
             text("Both password and recovery key verified for this file.",16);
         } else if (verification.passwordVerified()) {

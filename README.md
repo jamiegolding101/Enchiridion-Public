@@ -2,7 +2,7 @@
 
 Private development by Equinox and Solstice Health and Wellness.
 
-**0.95 Android commercial preparation** · [Builds, tests and remaining release work](docs/PLAY-RELEASE-095.md) · [Full roadmap](docs/ROADMAP-099.md) · [Local practitioner accounts](docs/PRACTITIONER-HUB-092.md). The commercial preview excludes the fictional practice trials. Neither Android bundle is signed for release.
+**0.99 Android release review** · [Builds, tests and remaining work for 1.0](docs/PLAY-RELEASE-099.md) · [Full roadmap](docs/ROADMAP-099.md) · [Local practitioner accounts](docs/PRACTITIONER-HUB-092.md). The commercial preview excludes the fictional practice trials. Neither Android bundle is signed for release.
 
 **0.90 Android rehearsal** · [Riley’s device checks and Squarespace results](docs/PRACTITIONER-090.md). Owner and BackendQA build 58 support 60, 15 and 5 minutes of fictional Fern Wi-Fi access. The disabled Squarespace example remains at 0.85.
 

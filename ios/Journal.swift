@@ -154,18 +154,24 @@ final class JournalStore: ObservableObject {
 }
 @main struct EnchiridionApp: App {
     @StateObject private var journal = JournalStore()
+    @StateObject private var lock = JournalLock()
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             ZStack {
-                DailyScreen(journal: journal)
-                if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() }
+                DailyScreen(journal: journal, lock: lock)
+                    .allowsHitTesting(!lock.locked)
+                    .accessibilityHidden(lock.locked)
+                if phase != .active || lock.locked { Color(uiColor: .systemBackground).ignoresSafeArea() }
             }
+            .onAppear { lock.refresh() }
         }
     }
 }
 struct DailyScreen: View {
     @ObservedObject var journal: JournalStore
+    @ObservedObject var lock: JournalLock
+    @State private var showingLock = false
     @State private var editing: LogItem?
     @State private var removing: UUID?
     @State private var showingCalendar = false
@@ -237,6 +243,9 @@ struct DailyScreen: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu("Menu") {
+                        if lock.enabled {
+                            Button("Lock now") { lock.lockNow() }
+                        }
                         Button("Calendar") { if journal.prepareToLeave() { showingCalendar = true } }
                         ForEach(JournalPeriod.allCases) { period in
                             Button(period.label) { if journal.prepareToLeave() { reviewPeriod = period } }
@@ -244,6 +253,7 @@ struct DailyScreen: View {
                         Button("Prepare for appointment") { if journal.prepareToLeave() { appointment = .prepare } }
                         Button("Report drafts") { if journal.prepareToLeave() { appointment = .drafts } }
                         Button("AI summaries") { if journal.prepareToLeave() { summaryDestination = .overview } }
+                        Button("App lock") { if journal.prepareToLeave() { showingLock = true } }
                     }
                 }
             }
@@ -254,6 +264,7 @@ struct DailyScreen: View {
                     journal.save()
                 }
             }
+            .sheet(isPresented: $showingLock) { JournalLockSettings(lock: lock) }
             .sheet(isPresented: $showingCalendar) {
                 CalendarPicker(journal: journal)
             }
