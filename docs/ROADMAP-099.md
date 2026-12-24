@@ -28,13 +28,21 @@
 
 ## Android backup review in development after 0.99
 
-The installed 0.99 build predates this change. **Check this journal** identifies the app by launcher name and package and shows counts by review period. Different installations keep separate journals. The app reads only its own records.
+The original 0.99 owner build predates this change. The offline QA app uses the same version label, so check the revision and APK hash in the [QA log](QA-BACKUP-V1.md). **Check this journal** identifies the app by launcher name and package and shows counts by review period. Different installations keep separate journals. The app reads only its own records.
 
 After confirming the recovery key, choose **Review backup**. The counts come from the same snapshot that was encrypted. Check the app and counts before choosing a new file. If you expected writing but see **Save without entries or reviews**, cancel and check your other installations. A draft-only backup can still be useful. Keep older copies until you verify the new file with both credentials and compare the restored records.
 
 After saving, select **Check file just saved** and confirm the device lock. Enter the password you recorded and choose **Verify with recovery key** to check your other credential. The app reads the file again each time. If its contents change, the shortcut stops and discards the earlier check. The shortcut lasts only on the save result screen. Later, use **Check or restore a backup** to select the file again.
 
-See [Android backup checks on the T450H](QA-BACKUP-V1.md) for the fictional test scope. Before release, repeat both branches with real Android prompts and storage providers using fictional data. Verify the destination app label, cancellation, counts, both unlock methods and the original journal after saving. Confirm recovery on a clean replacement device.
+If Android denies access or the file cannot be read completely, the app drops the earlier check and returns to **Backup & recovery**. Check that the file is available. Select it again using **Check or restore a backup** and confirm the device lock. A storage failure is not evidence that your password is wrong. Either credential can still unlock an intact backup. Checking both is recommended before changing phones, not a requirement to recover your journal.
+
+### Next recovery checks before release
+
+1. **With the phone owner:** follow the [field checklist](QA-BACKUP-V1.md#owner-operated-checks) on the spare with fictional data. Test cancellation, the real lock prompt, two independent storage destinations, loss of access and retry. Keep older known-good copies. Check how each provider handles duplicate names and replacement before trusting it with an existing backup. The manual save path requests a new document but opens the returned location for truncating writes. Readback alone cannot protect against a provider returning the wrong file.
+2. **With a schedule running:** observe two natural rotations, including an offline retry. Record which copy is still readable after each attempt. An early job started by a developer does not count.
+3. **With a second authorised test phone:** restore each way into clean test storage, restart, compare all portable data and check that a later edit survives a conflicting restore. Repeat through the real provider and on the final signed candidate. A second store on one phone cannot establish recovery after losing that phone.
+
+The all-feature V1 scope above is unchanged. These development checks do not update the owner installation or either unsigned 0.99 bundle. Allocate a fresh version code before distribution.
 
 ## Release blockers to close in order
 
