@@ -43,6 +43,7 @@ public class JournalActivity extends Activity {
     private DailyBar dailyBar;
     private FrameLayout page;
     private JournalTour tourOverlay;
+    private Runnable unregisterTourBack;
     private Dialog navigationDialog;
     private final List<Dialog> dialogs = new ArrayList<>();
     private final View[] tourAnchors = new View[5];
@@ -57,6 +58,7 @@ public class JournalActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        excludeFromCapture(getWindow());
         if (Build.VERSION.SDK_INT>=33) setRecentsScreenshotEnabled(false);
         data = new JournalData(this);
         if (state == null) destination(getIntent());
@@ -95,6 +97,9 @@ public class JournalActivity extends Activity {
         try {
             Period target = Period.valueOf(intent.getStringExtra("period"));
             LocalDate day = LocalDate.parse(intent.getStringExtra("date"));
+            // An exported launcher can receive dates from outside the app.
+            // Leave room for adjacent weeks and years in calendar calculations.
+            if (day.getYear() < 1 || day.getYear() > 9999) return;
             period = target;
             date = day;
             reminderTarget = intent.getStringExtra("once");
@@ -312,9 +317,16 @@ public class JournalActivity extends Activity {
     // Membership ends on dismiss; callback ownership lasts for the dialog instance.
     private final java.util.Set<Dialog> wrappedDialogs = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
+    // Exclude this window and its children from Android content capture without disabling TalkBack.
+    static void excludeFromCapture(Window window) {
+        if (Build.VERSION.SDK_INT >= 29) window.getDecorView().setImportantForContentCapture(
+            View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+    }
+
     private <T extends Dialog> T showDialog(T dialog) {
         Window window = dialog.getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        excludeFromCapture(window);
         // Dialog input belongs to its own window, not Activity.onUserInteraction().
         Window.Callback original = window.getCallback();
         if (original != null && wrappedDialogs.add(dialog)) {
@@ -718,6 +730,9 @@ public class JournalActivity extends Activity {
         field.setTextColor(INK);
         field.setHintTextColor(MUTED);
         field.setHint(hint);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(field.getImeOptions() | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         field.setContentDescription(hint);
         field.setTextSize(16);
         field.setSingleLine(single);
@@ -2435,7 +2450,8 @@ public class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Milestones", this::milestones);
         drawerAction(panel, drawer, "Prepare for appointment", this::appointment);
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
-        if (getPackageName().equals("au.equinoxsolstice.enchiridion.owner036")
+        if (getPackageName().equals("au.equinoxsolstice.enchiridion")
+                || getPackageName().equals("au.equinoxsolstice.enchiridion.owner036")
                 || getPackageName().equals("au.equinoxsolstice.enchiridion.backend.journalqa")) {
             drawerAction(panel, drawer, "Fern Practice", () -> {
                 // Do not pass journal fields, export text or a saved report into the trial.
@@ -2463,6 +2479,7 @@ public class JournalActivity extends Activity {
             if (period != Period.DAY) open(Period.DAY, date);
             if (period == Period.DAY) tour(0);
         });
+        drawerAction(panel, drawer, "Privacy and data", this::privacyGuide);
         drawerAction(panel, drawer, "Help and troubleshooting", this::journalHelp);
         drawerAction(panel, drawer, "Measurements", this::measurementSettings);
         drawerAction(panel, drawer, "Trackers and targets", this::trackerMenu);
@@ -2512,15 +2529,7 @@ public class JournalActivity extends Activity {
         LocalDate end = last.isAfter(LocalDate.now()) ? LocalDate.now() : last;
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout sheet = column();
-        sheet.setBackgroundColor(0xfff6f9f4);
-        sheet.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets p = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(p.left, p.top, p.right, p.bottom);
-            } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        prepareReadingSheet(sheet);
         LinearLayout top = row(sheet);
         top.setPadding(dp(18), dp(6), dp(14), dp(6));
         TextView title = label(top, "Insights", 25, true);
@@ -3206,7 +3215,7 @@ public class JournalActivity extends Activity {
                 if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
                 chat.foreground(resumed && !locked);
                 if (chat.store.activeId().isEmpty()) label(content, "Connect ChatGPT under Menu → AI summaries first.", 15, true);
-                else directControls(content, editor, dialog, preview, false);
+                else directControls(content, editor, dialog, preview, false, 0);
             } catch (Exception error) { label(content, "ChatGPT is unavailable. Nothing was sent.", 15, true); }
         }
         showDialog(dialog);
@@ -3234,7 +3243,7 @@ public class JournalActivity extends Activity {
                 if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
                 chat.foreground(resumed && !locked);
                 if (chat.store.activeId().isEmpty()) label(content, "Connect ChatGPT in Menu → AI summaries first.", 15, true);
-                else directControls(content, detail, dialog, preview, false);
+                else directControls(content, detail, dialog, preview, false, 0);
             } catch (Exception error) { label(content, "ChatGPT is unavailable. Nothing has been sent.", 15, true); }
         }
         showDialog(dialog);
@@ -3361,6 +3370,7 @@ public class JournalActivity extends Activity {
             try {
                 if (chat == null) chat = new JournalChatGpt(this, aiSettings(), chatFactory);
                 chat.foreground(resumed && !locked);
+                if (!chat.store.activeId().isEmpty()) summaryShortcuts(content, overview);
                 accountControls(content, overview);
             } catch (Exception error) {
                 label(content, "Couldn’t open the saved connection on this phone. Your journal is still available.", 15, false);
@@ -3407,6 +3417,29 @@ public class JournalActivity extends Activity {
         }
     }
 
+    private void summaryShortcuts(LinearLayout content, AlertDialog overview) {
+        label(content, "Recent habits", 19, true);
+        label(content, "Includes tracker values and custom habit names. Your writing and goals stay private. Preview first, then choose whether to send.", 15, false);
+        for (int days : new int[]{7, 30}) {
+            Button preview = button(content, "Preview last " + days + " days", () -> {
+                if (!aiSettings().getBoolean("enabled", false) || locked || !resumed || (dirty && !save())) return;
+                try {
+                    AiSummarySource.Preview recent = AiSummarySource.recentHabits(data, LocalDate.now(), days);
+                    showSummaryPreview(overview, recent, true, false, false, false, days);
+                } catch (IllegalArgumentException empty) {
+                    message("No enabled habit logs in the last " + days + " days. Try another range or select writing below.");
+                }
+            });
+            if (days == 7) accent(preview);
+        }
+        try {
+            JSONArray saved = savedAiSummaries();
+            int last = saved.length() - 1;
+            JSONObject latest = saved.optJSONObject(last);
+            if (latest != null) button(content, "View latest summary", () -> viewAiSummary(overview, latest, last));
+        } catch (IllegalArgumentException ignored) { /* Saved summaries explains unreadable data. */ }
+    }
+
     private String summaryDetails(JSONObject summary) {
         String date = summary.optString("date");
         if (summary.has("question")) return "Ask My Journal · " + date + " · " + summary.optString("model")
@@ -3414,6 +3447,8 @@ public class JournalActivity extends Activity {
         if (summary.optBoolean("fictional")) return "Fictional example · " + date + " · " + summary.optString("model");
         if (summary.has("discovery")) date = "Discovery · " + summary.optString("discovery")
             + " · " + summary.optInt("matches") + " pairs\n" + date;
+        if (summary.has("habitDays")) return "Habits · " + summary.optInt("habitDays") + " days · " + date
+            + "\n" + summary.optString("start") + " to " + summary.optString("end") + " · " + summary.optString("model");
         if (!summary.has("model")) return date;
         return date + " · " + summary.optString("model") + "\n" + summary.optString("start") + " to " + summary.optString("end");
     }
@@ -3505,7 +3540,7 @@ public class JournalActivity extends Activity {
 
     java.util.function.LongSupplier elapsed = SystemClock::elapsedRealtime;
 
-    private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview, boolean quick) {
+    private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview, boolean quick, int habitDays) {
         String id = chat.store.activeId();
         JSONObject registration;
         try { registration = chat.store.registration(id); }
@@ -3517,7 +3552,7 @@ public class JournalActivity extends Activity {
         TextView notice = label(content, "Choose a model from your ChatGPT account. Loading models sends no journal data.", 15, false);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         long deadline = elapsed.getAsLong() + 15 * 60_000L;
-        label(content, "Each Send authorises one analysis of this preview, including all listed parts. Reopen after 15 minutes. Cancel stops further requests. It cannot recall text already sent.", 14, false);
+        label(content, "Send approves all preview parts for one review. Preview expires in 15 minutes. Cancel stops future requests only.", 14, false);
         TextView retryNote = label(content, "Sending again restarts the review from the first part and may use more of your plan.", 14, false);
         retryNote.setVisibility(View.GONE);
         Button load = button(content, "Load ChatGPT models", () -> {});
@@ -3529,7 +3564,7 @@ public class JournalActivity extends Activity {
         content.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         Button send = button(content, quick ? "Send entire journal" : "Send to ChatGPT", () -> {});
         Button usage = button(content, "Manage usage", this::manageChatGptUsage);
-        label(content, "Usage settings may ask you to sign in separately. Check the same account, then return here. Opening settings never sends the preview.", 14, false);
+        label(content, "Check your balance with the same account. Opening usage settings sends no journal data.", 14, false);
         TextView support = label(content, "", 14, false);
         support.setVisibility(View.GONE);
         Button cancel = button(content, "Cancel request", () -> { chat.cancel(); dialog.dismiss(); });
@@ -3587,7 +3622,7 @@ public class JournalActivity extends Activity {
             usage.setEnabled(false);
             cancel.setVisibility(View.VISIBLE);
             support.setVisibility(View.GONE);
-            notice.setText("Loading models…");
+            notice.setText("Loading models… No journal data sent.");
             chat.models(id, choices -> {
                 if (!dialog.isShowing()) return;
                 load.setVisibility(View.GONE);
@@ -3599,8 +3634,8 @@ public class JournalActivity extends Activity {
                 picker.setSelection(Math.max(0, last));
                 picker.setEnabled(true); send.setEnabled(true);
                 picker.setVisibility(View.VISIBLE); send.setVisibility(View.VISIBLE);
-                notice.setText((selected != null && last < 0 ? "Your previous model is unavailable. Check the selected model. " : "")
-                    + "Your ChatGPT plan applies. This screen can’t check your balance. Review Manage usage before sending. A completed reply is saved here.");
+                notice.setText((last < 0 && (selected != null || !aiSettings().getString("model/" + id, "").isEmpty()) ? "Your previous model is unavailable. Check the selected model. " : "")
+                    + "Uses your ChatGPT plan. Balance unknown. Replies save on this phone.");
                 send.setOnClickListener(action -> {
                     int index = picker.getSelectedItemPosition();
                     if (!send.isEnabled() || !resumed || locked || index < 0 || index >= choices.slugs.size() || !aiSettings().getBoolean("enabled", false)) return;
@@ -3636,6 +3671,7 @@ public class JournalActivity extends Activity {
                                 put(entry, "days", preview.dayCount); put(entry, "reviews", preview.reviewCount);
                             }
                             put(entry, "whole", quick);
+                            if (habitDays > 0) put(entry, "habitDays", habitDays);
                             if (!writePreference(() -> aiSettings().edit().putString("model/" + id, choices.slugs.get(index))
                                     .putString("summaries", savedAiSummaries().put(entry).toString()).commit()))
                                 throw new IllegalStateException();
@@ -3652,7 +3688,7 @@ public class JournalActivity extends Activity {
         load.setOnClickListener(v -> loadModels.run());
         // Renew access in this preview. Only the Send button can submit it.
         reconnect.setOnClickListener(v -> promptChatConnection(registration, loadModels));
-        if (quick) dialog.setOnShowListener(ignored -> loadModels.run());
+        if (quick || habitDays > 0) dialog.setOnShowListener(ignored -> loadModels.run());
     }
 
     private void enableAiSummaries(AlertDialog overview) {
@@ -3677,6 +3713,11 @@ public class JournalActivity extends Activity {
         AiSummarySource.Preview preview;
         try { preview = AiSummarySource.create(data, LocalDate.now(), fullHistory, habits, writing); }
         catch (IllegalArgumentException error) { message(error.getMessage()); return; }
+        showSummaryPreview(overview, preview, habits, writing, quick, shortcut, 0);
+    }
+
+    private void showSummaryPreview(AlertDialog overview, AiSummarySource.Preview preview,
+            boolean habits, boolean writing, boolean quick, boolean shortcut, int habitDays) {
         LinearLayout content = form();
         LinearLayout coverage = column();
         coverage.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 18));
@@ -3690,10 +3731,10 @@ public class JournalActivity extends Activity {
             : habits && writing ? "Habits and journal writing" : habits ? "Habit logs only" : "Journal writing and goals", 14, false);
         if (preview.requests.count > 1) label(content, "Long journal · " + preview.requests.count
             + " ChatGPT requests. Each part is reviewed, then the results are combined. All requests use your plan.", 15, true);
-        label(content, quick ? "Sending shares these records with OpenAI. Check for sensitive details or choose a smaller selection."
-            : "Check the text below before sharing it with OpenAI.", 14, false).setPadding(0, dp(8), 0, dp(6));
+        label(content, quick ? "Send shares these records with OpenAI. Check for sensitive details or choose a smaller selection."
+            : "Check the preview before sharing with OpenAI.", 14, false).setPadding(0, dp(8), 0, dp(6));
         LinearLayout exact = column();
-        if (quick) {
+        if (quick || habitDays > 0) {
             exact.setVisibility(View.GONE);
             Button expand = button(content, "Preview exact text", () -> {});
             expand.setOnClickListener(v -> {
@@ -3722,10 +3763,10 @@ public class JournalActivity extends Activity {
         }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(quick ? "Entire journal" : "Review what you’ll share")
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(quick ? "Entire journal" : habitDays > 0 ? "Habits · Last " + habitDays + " days" : "Review what you’ll share")
             .setView(scroll).setNegativeButton("Close", null).create();
         if (chat != null && !chat.store.activeId().isEmpty()) {
-            directControls(content, overview, dialog, preview, quick);
+            directControls(content, overview, dialog, preview, quick, habitDays);
         } else label(content, "Connect ChatGPT in AI summaries to send directly.", 15, false);
         if (quick) {
             if (shortcut) {
@@ -4012,10 +4053,52 @@ public class JournalActivity extends Activity {
         });
     }
 
+    private void prepareReadingSheet(LinearLayout sheet) {
+        sheet.setBackgroundColor(0xfff6f9f4);
+        sheet.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets p = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(p.left, p.top, p.right, p.bottom);
+            } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+    }
+
+    // Keep the phone in the patient's hands. This is a view, not a device lock.
+    private void offerScreenReview(LinearLayout content, EditText copy, java.util.function.BooleanSupplier allowed) {
+        button(content, "Show on this phone", () -> {
+            if (locked || !resumed) return;
+            if (!allowed.getAsBoolean()) { message("Reopen the original to show it."); return; }
+            String edited = copy.getText().toString();
+            if (!SummaryShare.valid(edited)) { copy.setError("Enter 1 to 25,000 characters."); return; }
+
+            // A full opaque window hides the editor and journal behind the report.
+            Dialog reader = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+            LinearLayout sheet = column();
+            prepareReadingSheet(sheet);
+            LinearLayout header = form();
+            sheet.addView(header);
+            button(header, "End review", reader::dismiss);
+            label(header, "On this phone only", 16, true);
+            ScrollView scroll = new ScrollView(this);
+            LinearLayout body = form();
+            TextView report = label(body, edited, 18, false);
+            report.setSaveEnabled(false);
+            report.setLineSpacing(dp(4), 1);
+            report.setPadding(0, dp(12), 0, dp(24));
+            scroll.addView(body);
+            sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            reader.setContentView(sheet);
+            showDialog(reader);
+        });
+        label(content, "Keep hold of your phone. End review returns to your edits. Nothing is sent.", 14, false);
+    }
+
     private void reportEditor(String title, String initial, ReportDraft original, Runnable evidence, Runnable onChosen) {
         LinearLayout content = form();
-        label(content, "Share with your care team", 18, true);
-        label(content, "Review and remove anything private. Saving creates a local report snapshot. Sharing opens the phone's chooser; check the recipient. It is not secure delivery.", 15, false);
+        label(content, "Share with your practitioner", 18, true);
+        label(content, "Edit this copy first. Save a draft to keep it on this phone. To give your practitioner a copy, choose Share PDF and set a new password.", 15, false);
         if (evidence != null) button(content, "Preview dated evidence", evidence);
         EditText copy = input(content, "Summary to share", false);
         copy.setMinLines(5); copy.setMaxLines(10);
@@ -4024,16 +4107,17 @@ public class JournalActivity extends Activity {
             message("Report is too long. Reduce the selected fields."); return;
         }
         copy.setText(initial); copy.setSelection(0);
+        offerScreenReview(content, copy, () -> true);
         button(content, "Save password-protected PDF", () -> {
             if (!resumed || locked) return;
             String reviewed = copy.getText().toString();
             if (!SummaryShare.valid(reviewed)) { copy.setError("Enter 1 to 25,000 characters."); return; }
-            pdfPassword(reviewed);
+            pdfPassword(reviewed, false, () -> true);
         });
-        label(content, "Choose app shares plain text without a password.", 14, false);
+        label(content, "Only the edited report goes into the PDF. A received copy cannot be recalled.", 14, false);
         ScrollView scroll = new ScrollView(this); scroll.addView(content);
         AlertDialog editor = showDialog(new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
-            .setNegativeButton("Cancel", null).setNeutralButton("Save draft", null).setPositiveButton("Choose app", null).create());
+            .setNegativeButton("Cancel", null).setNeutralButton("Save draft", null).setPositiveButton("Share PDF", null).create());
         String expected = original == null ? null : data.notes.getString(original.key, null);
         editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             if (!resumed || locked) return;
@@ -4047,13 +4131,7 @@ public class JournalActivity extends Activity {
             if (!resumed || locked) return;
             String text = copy.getText().toString();
             if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
-            try {
-                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, text), "Share summary"));
-                editor.dismiss(); onChosen.run();
-            } catch (ActivityNotFoundException | SecurityException error) {
-                message("Couldn't open sharing. Try another app or cancel.");
-            }
+            pdfPassword(text, true, () -> true);
         });
     }
 
@@ -4072,17 +4150,19 @@ public class JournalActivity extends Activity {
         return field;
     }
 
-    private void pdfPassword(String reviewed) {
+    private void pdfPassword(String reviewed, boolean share, java.util.function.BooleanSupplier allowed) {
         LinearLayout content = form();
         label(content, "Only the edited text will be included. Choose a new password of 12–100 characters using English letters, numbers, spaces or keyboard symbols.", 15, false);
         label(content, "Keep the password separately. Enchiridion cannot recover it. Anyone who opens this file can copy it.", 15, false);
+        CheckBox approve = share ? checkbox(content, "I choose to give my practitioner a copy that they can keep.", false) : null;
+        if (share) label(content, "Check the practitioner’s name, practice and receiving device together. Ask who can access a saved copy. Choose Quick Share if available or an agreed secure app. Tell them the password separately in person. Never enter it on the website. The receiving app has five minutes to start reading. Received copies do not expire.", 15, false);
         EditText first = pdfSecret(content, "PDF password");
         EditText repeat = pdfSecret(content, "Repeat PDF password");
         TextView status = label(content, "", 14, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         AlertDialog dialog = showDialog(new AlertDialog.Builder(this).setTitle("Protect this PDF")
-            .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Choose location", null).create());
+            .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton(share ? "Choose recipient" : "Choose location", null).create());
         dialog.setOnDismissListener(ignored -> {
             dialogs.remove(dialog);
             first.setText("");
@@ -4091,6 +4171,11 @@ public class JournalActivity extends Activity {
         Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         submit.setOnClickListener(view -> {
             if (locked || !resumed || pendingPdf != null) return;
+            if (share && !approve.isChecked()) {
+                status.setText("Confirm you want to give your practitioner a copy.");
+                return;
+            }
+            if (!allowed.getAsBoolean()) { dialog.dismiss(); message("Reopen the original to share it."); return; }
             String password = first.getText().toString();
             if (!ReportPdf.validPassword(password) || !TextUtils.equals(password, repeat.getText())) {
                 status.setText("Check the password length, characters and both entries.");
@@ -4109,7 +4194,14 @@ public class JournalActivity extends Activity {
                     runOnUiThread(() -> {
                         if (!dialog.isShowing()) return;
                         dialog.dismiss();
-                        if (token == generation && resumed && !locked && !isFinishing()) choosePdfFile(encrypted);
+                        if (token != generation || !resumed || locked || isFinishing() || !allowed.getAsBoolean()) return;
+                        if (!share) { choosePdfFile(encrypted); return; }
+                        try {
+                            startActivity(PatientPdf.chooser(this, encrypted));
+                        } catch (ActivityNotFoundException | SecurityException error) {
+                            PatientPdf.discard(this);
+                            message("Couldn’t open sharing. Save a protected PDF or try again.");
+                        }
                     });
                 } catch (Exception | LinkageError failure) {
                     runOnUiThread(() -> {
@@ -4196,7 +4288,7 @@ public class JournalActivity extends Activity {
 
     private void reviewCopy(String draft, java.util.function.BooleanSupplier allowed, Runnable onChosen) {
         LinearLayout content = form();
-        label(content, "Share with your care team", 18, true);
+        label(content, "Share with your practitioner", 18, true);
         label(content, "Check for errors and remove anything private. Edits affect this copy only. Choose a channel agreed with your healthcare professional and check the recipient before sending.", 15, false);
         EditText copy = input(content, "Summary to share", false);
         copy.setMinLines(5);
@@ -4206,24 +4298,18 @@ public class JournalActivity extends Activity {
         copy.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         copy.setText(draft);
         copy.setSelection(0);
-        label(content, "Only the text above will be shared. Deleting the original cannot recall shared copies.", 14, false);
+        offerScreenReview(content, copy, allowed);
+        label(content, "Only the edited text goes into the password-protected PDF. A received copy cannot be recalled.", 14, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         AlertDialog editor = new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
-            .setNegativeButton("Cancel", null).setPositiveButton("Choose app", null).create();
+            .setNegativeButton("Cancel", null).setPositiveButton("Share PDF", null).create();
         showDialog(editor);
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (!allowed.getAsBoolean()) { editor.dismiss(); message("Reopen the original to share it."); return; }
             String text = copy.getText().toString();
             if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
-            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
-            try {
-                startActivity(Intent.createChooser(send, "Share summary"));
-                editor.dismiss();
-                onChosen.run();
-            } catch (ActivityNotFoundException | SecurityException error) {
-                message("Couldn’t open sharing. Try another app or cancel.");
-            }
+            pdfPassword(text, true, allowed);
         });
     }
 
@@ -4374,6 +4460,25 @@ public class JournalActivity extends Activity {
         });
     }
 
+    private void privacyGuide() {
+        LinearLayout body = form();
+        label(body, "Your journal on this phone", 19, true);
+        label(body, "Entries, habits, report drafts and saved replies stay in app storage until you remove them. Use App lock for extra privacy. Your keyboard and clipboard may retain text you type or copy.", 16, false);
+        if (!offlinePilot()) {
+            label(body, "Optional ChatGPT", 19, true);
+            label(body, "Connecting and loading models contacts OpenAI. Send shares the preview with OpenAI, which may include health information. Long reviews also send intermediate summaries. Check each part first. Withdrawing consent disconnects the account and removes local summaries. It cannot recall sent data.", 16, false);
+            label(body, "Practice sharing", 19, true);
+            label(body, "Sharing demos use fictional records. Fern Practice can send sample information to a paired computer. Never enter real patient details in a demo.", 16, false);
+        }
+        label(body, "Backups and exports", 19, true);
+        label(body, "Your chosen storage provider may sync files online. Your practitioner can keep a PDF you choose to share. Give them its password separately. Deleting your report cannot withdraw a copy. The app offers no practitioner forwarding control.", 16, false);
+        label(body, "Remove your data", 19, true);
+        label(body, "Clearing app storage in Android settings permanently removes this local journal. Check your backup first if you want to keep it. Delete exported files and provider copies separately.", 16, false);
+        label(body, "For personal reflection", 19, true);
+        label(body, "Enchiridion is not a medical device. It does not diagnose, treat, cure or prevent any condition. Patterns and AI replies can be wrong. Ask a qualified health professional for medical advice.", 16, false);
+        discoverySheet("Privacy and data", body, "Close");
+    }
+
     private void journalHelp() {
         LinearLayout body = form();
         try {
@@ -4387,11 +4492,11 @@ public class JournalActivity extends Activity {
         label(body, "Open Insights → Discoveries. Try logging exercise and next-day energy over several days. Choose All for a longer history. Missing days are skipped. A comparison needs at least three pairs in each group.", 16, false);
         if (!offlinePilot()) {
             label(body, "Test ChatGPT", 19, true);
-            label(body, "In Menu → AI summaries, enable and connect, then choose Try a fictional example. Preview the exact text and load models. Check the account and plan before sending. Reopen replies under View summary.", 16, false);
+            label(body, "In Menu → AI summaries, enable and connect. Preview 7 or 30 days of habits, or choose Try a fictional example. Preview the exact text and load models. Check the account and plan before sending. Reopen replies under View summary.", 16, false);
         }
         label(body, "If something goes wrong", 19, true);
         label(body, offlinePilot() ? "Use fictional entries. If a save fails, keep the page open and tap the warning to retry." : "If the browser closes, cancel and reconnect. If a request stops, check your connection and plan before sending again. Keep a failed journal save open and tap its warning to retry.", 16, false);
-        label(body, "For help, tell the beta organiser the phone model, app version and step that failed. Keep journal text, sign-in links, passwords and keys private.", 15, false);
+        label(body, "When reporting a problem, include the phone model, app version and step that failed. Keep journal text, sign-in links, passwords and keys private.", 15, false);
         discoverySheet("Help and troubleshooting", body, "Close");
     }
 
@@ -4420,10 +4525,15 @@ public class JournalActivity extends Activity {
         screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         if (dailyBar != null) { dailyBar.setVisibility(View.GONE); page.requestApplyInsets(); }
         page.addView(tourOverlay, new FrameLayout.LayoutParams(-1, -1));
+        if (Build.VERSION.SDK_INT >= 33) unregisterTourBack = ScreenBack.listen(this, this::closeTour);
     }
 
     private void dismissTour() {
         if (tourOverlay == null) return;
+        if (unregisterTourBack != null) {
+            unregisterTourBack.run();
+            unregisterTourBack = null;
+        }
         if (tourOverlay.getParent() instanceof ViewGroup) {
             ((ViewGroup) tourOverlay.getParent()).removeView(tourOverlay);
         }

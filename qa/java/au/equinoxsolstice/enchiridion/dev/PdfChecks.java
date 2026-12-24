@@ -7,6 +7,26 @@ import java.io.FileOutputStream;
 
 /** Public fictional fixture. Only the encrypted file is available for independent inspection. */
 final class PdfChecks {
+    static void checkAttachment(Context context, android.net.Uri uri) {
+        android.content.ContentResolver resolver = context.getContentResolver();
+        try {
+            byte[] pdf = JournalBackup.read(resolver.openInputStream(uri));
+            try (PDDocument ignored = PDDocument.load(pdf)) {
+                throw new AssertionError("PDF requires a password");
+            } catch (InvalidPasswordException expected) { /* Correct. */ }
+            try (PDDocument opened = PDDocument.load(pdf, "Fictional PDF check")) {
+                if (opened.getNumberOfPages() != 1) throw new AssertionError("edited report");
+            }
+            try (android.os.ParcelFileDescriptor ignored = resolver.openFileDescriptor(uri, "w")) {
+                throw new AssertionError("attachment must be read only");
+            } catch (java.io.FileNotFoundException expected) { /* Correct. */ }
+            PatientPdf.discard(context);
+            try (java.io.InputStream ignored = resolver.openInputStream(uri)) {
+                throw new AssertionError("discarded attachment reopened");
+            } catch (java.io.FileNotFoundException expected) { /* Correct. */ }
+        } catch (java.io.IOException error) { throw new AssertionError(error); }
+    }
+
     static void run(Context context) throws Exception {
         String password = "Fictional PDF check";
         if (ReportPdf.validPassword("short") || ReportPdf.validPassword("              "))

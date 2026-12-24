@@ -7,7 +7,10 @@ const content = read('portal.html')
   .replace('<!-- VALLEY -->', read('valley.svg'))
   .replace('<!-- QR -->', read('sample-qr.svg'));
 
-export const block = '<style>\n' + read('portal.css') + '\n</style>\n' + content;
+// Keep the trial behind an explicit disclosure. A loopback link only works on the host PC.
+export const block = read('hub-intro.html') +
+  '<details id="es-demo"><summary>Explore the fictional Fern Practice demo</summary>' +
+  '<style>\n' + read('portal.css') + '\n</style>\n' + content + '</details>';
 
 // Use the same artwork and masthead on the computer. The USB inbox must never
 // start with a pre-filled report, a simulated approval, or a fixed appointment.

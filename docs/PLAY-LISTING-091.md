@@ -1,0 +1,44 @@
+# Enchiridion · Google Play listing draft
+
+**Status — hold for review.** Confirm the developer name, a working support email and public privacy page before submission. The copy below is for the all-feature candidate. Recheck every statement against the signed build.
+
+## App name
+
+Enchiridion
+
+## Short description
+
+Keep a private journal, track habits and reflect on patterns over time.
+
+## Full description
+
+What helped you feel more rested this week? What got in the way of a goal? Enchiridion brings daily notes and habit logs together so you can look back in your own words.
+
+**Start with today.** Write freely or use a prompt. Record a meal, mood, sleep or exercise. Add your own habits and choose the measurements that suit you. You can keep your journal offline without creating an account.
+
+**Look back at your own pace.** Search for an entry, mark a milestone or move from daily notes to weekly, monthly, quarterly and yearly reviews. Insights compares recorded days and shows the evidence behind a pattern. Missing days can change what you see.
+
+**Prepare for a conversation.** Save a draft for your next appointment. Edit the text before sharing a copy or saving a password-protected PDF. The sharing demonstrations use fictional examples. They do not connect you to a care service.
+
+**Choose what leaves your phone.** Use App lock for extra privacy. Make encrypted backups in a location you choose and keep the recovery key somewhere safe. Your storage provider may sync those files online.
+
+Optional ChatGPT tools require a compatible account and internet connection for direct requests. Review the selected information before sending it to OpenAI. Your plan and usage limits apply. AI replies can contain mistakes. Daily journaling and local Insights work without ChatGPT.
+
+Enchiridion is not a medical device. It does not diagnose, treat, cure or prevent any medical condition. Seek advice from a qualified healthcare professional for medical questions.
+
+## Release notes for 0.91
+
+- Preview 7 or 30 days of habit logs without including journal writing.
+- Reopen your latest saved summary from AI summaries.
+- Find privacy, backup and deletion information in Menu → Privacy and data.
+- Improved Back navigation during the app tour and backup operations.
+
+## Reviewer instructions
+
+1. Start offline and skip the tour. Add fictional habit logs under Daily and reopen Today. Explore Menu → Calendar and Menu → Prepare for appointment.
+2. Use only fictional data. Menu → Sharing demo runs locally. Fern Practice requires a separately paired test computer. Do not present this as an available provider network.
+3. Direct ChatGPT requires consent, a supported account and plan access. Provide approved reviewer access instructions before submission. Never include an owner's credentials. Menu → AI summaries → Try a fictional example uses sample information once connected.
+
+## Submission assets still needed
+
+Use the approved publisher identity and support mailbox. Prepare the Play icon, feature graphic and phone screenshots with fictional records from this version. Do not weaken screen protection in the release app. Confirm pricing, territories, target audience, content rating, ads declaration, app access, Data safety and Health apps declarations in Play Console. Check production eligibility and any testing requirements that apply to the developer account.

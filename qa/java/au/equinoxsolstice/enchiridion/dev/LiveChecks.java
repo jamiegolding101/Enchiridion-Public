@@ -34,9 +34,10 @@ public final class LiveChecks extends Instrumentation {
     private static final String RECOVERY_QA="au.equinoxsolstice.enchiridion.restore.journalqa";
     private static final String START_QA="au.equinoxsolstice.enchiridion.start.journalqa";
     private static final String PILOT_QA="au.equinoxsolstice.enchiridion.offlinepilot.journalqa";
+    private static final String PLAY_QA = "au.equinoxsolstice.enchiridion.play.journalqa";
     private boolean offlineSandbox() {
         String name=getTargetContext().getPackageName();
-        return name.equals(PILOT_QA) || name.equals(START_QA) || name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
+        return name.equals(PLAY_QA) || name.equals(PILOT_QA) || name.equals(START_QA) || name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
     }
     private JournalActivity app;
     private JournalData data;
@@ -320,27 +321,57 @@ public final class LiveChecks extends Instrumentation {
     }
 
     private void checkEditedExport() {
+        Context context = getTargetContext();
+        android.net.Uri[] opened = new android.net.Uri[1];
         ActivityMonitor monitor = new ActivityMonitor() {
             @Override public ActivityResult onStartActivity(Intent intent) {
                 if (!Intent.ACTION_CHOOSER.equals(intent.getAction())) return null;
                 Intent payload = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                expect(payload != null && Intent.ACTION_SEND.equals(payload.getAction()) && "text/plain".equals(payload.getType()),
-                    "share as plain text using system chooser");
-                expect(payload.getExtras().size() == 1 && "Edited excerpt only".equals(payload.getStringExtra(Intent.EXTRA_TEXT))
+                expect(payload != null && Intent.ACTION_SEND.equals(payload.getAction())
+                    && "application/pdf".equals(payload.getType()), "only share PDF");
+                android.net.Uri uri = payload.getParcelableExtra(Intent.EXTRA_STREAM);
+                expect(uri != null && uri.getAuthority().equals(context.getPackageName()+".patientpdf")
+                    && payload.getExtras().size() == 1 && !payload.hasExtra(Intent.EXTRA_TEXT)
+                    && payload.getClipData().getItemCount() == 1 && uri.equals(payload.getClipData().getItemAt(0).getUri())
+                    && payload.getFlags() == Intent.FLAG_GRANT_READ_URI_PERMISSION
                     && payload.getData() == null && payload.getPackage() == null && payload.getComponent() == null,
-                    "only reviewed text leaves the editor and no recipient is preselected");
+                    "only an encrypted stream, no text, password or fixed recipient");
+                opened[0] = uri;
                 return new ActivityResult(Activity.RESULT_CANCELED, null);
             }
         };
         addMonitor(monitor);
         try {
             type("Summary to share", " \n");
-            tap("Choose app");
+            tap("Share PDF");
             ui(() -> expect(edit("Summary to share").getError() != null, "empty share rejected"));
             type("Summary to share", "Edited excerpt only");
-            tap("Choose app");
-            expect(monitor.getHits() == 1, "system chooser intercepted once without sharing externally");
-        } finally { removeMonitor(monitor); }
+            tap("Show on this phone"); awaitControl("End review");
+            expect(opened[0] == null, "screen review opens no chooser");
+            tap("End review");
+            ui(() -> expect("Edited excerpt only".contentEquals(edit("Summary to share").getText()), "review preserves edits"));
+            tap("Share PDF");
+            String consent = "I choose to give my practitioner a copy that they can keep.";
+            ui(() -> expect(!((CheckBox)named(consent)).isChecked(), "approval starts off"));
+            tap("Choose recipient");
+            awaitBackupView("Confirm you want to give your practitioner a copy.");
+            expect(opened[0] == null, "no approval, no attachment");
+            tap(consent);
+            tap("Cancel");
+            tap("Share PDF");
+            ui(() -> expect(!((CheckBox)named(consent)).isChecked(), "approval never carried forward"));
+            tap(consent);
+            type("PDF password", "Fictional PDF check");
+            type("Repeat PDF password", "Fictional PDF check");
+            tap("Choose recipient");
+            for (int i = 0; i < 300 && opened[0] == null; i++) { ui(() -> {}); SystemClock.sleep(100); }
+            expect(opened[0] != null && monitor.getHits() == 1, "intercept one chooser without external delivery");
+            PdfChecks.checkAttachment(context, opened[0]);
+            tap("Cancel");
+        } finally {
+            removeMonitor(monitor);
+            PatientPdf.discard(context);
+        }
     }
 
     private void checkAiSummariesFlow() throws JSONException {
@@ -560,7 +591,7 @@ public final class LiveChecks extends Instrumentation {
             // After the network failure, expire on the first or second part.
             plan.expireAt = multiple ? 3 : 2;
             launch();
-            if (!multiple && START_QA.equals(c.getPackageName())) {
+            if (!multiple && (START_QA.equals(c.getPackageName()) || PLAY_QA.equals(c.getPackageName()))) {
                 JournalData isolated=useTestJournal(c,c.getSharedPreferences("qa-single-recovery",Context.MODE_PRIVATE));
                 expect(isolated.save(Period.DAY,LocalDate.now(),new JSONObject().put("body","QA reflection kept")),"single review fixture");
             }
@@ -811,7 +842,17 @@ public final class LiveChecks extends Instrumentation {
             ui(()->expect(app.moveTaskToBack(true),"background during restore"));
             c.startActivity(new Intent(c,JournalActivity.class).setAction(JournalReminders.OPEN)
                 .putExtra("period","DAY").putExtra("date",day.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP));
-            awaitBackupView("Unlock Enchiridion");
+            // A background task may still have a lock view but cannot accept user input.
+            // Bring our own synthetic task forward as a person would via Recents.
+            for (android.app.ActivityManager.AppTask task : c.getSystemService(android.app.ActivityManager.class).getAppTasks()) {
+                if (task.getTaskInfo().taskId == app.getTaskId()) task.moveToFront();
+            }
+            boolean[] ready = {false};
+            for (int retry = 0; retry < 100 && !ready[0]; retry++) {
+                ui(() -> ready[0] = app.hasWindowFocus() && named("Unlock Enchiridion") != null);
+                if (!ready[0]) SystemClock.sleep(80);
+            }
+            expect(ready[0], "restore lock screen is foreground and ready for input");
             ui(()->{
                 fixtureUnlock(Activity.RESULT_CANCELED);
                 expect(named("Unlock Enchiridion")!=null && edit(body)==null,"cancel keeps journal locked");
@@ -819,7 +860,10 @@ public final class LiveChecks extends Instrumentation {
                 expect(edit(body)==null && named("Menu")==null && named("Restoring journal…")!=null,"no editor during unfinished restore");
             });
             expect(!target.save(Period.DAY,day,new JSONObject().put("body","Overlapping edit")) && notes.getAll().isEmpty(),"store rejects overlapping edit");
-            ui(()->callActivityOnStop(app));
+            ui(() -> {
+                callActivityOnPause(app);
+                callActivityOnStop(app);
+            });
             release.countDown();
             // Wait for the actual completion while the lock is still up, not just a
             // scheduling turn immediately after unblocking the worker.
@@ -831,6 +875,9 @@ public final class LiveChecks extends Instrumentation {
             expect(complete[0],"restore finished behind lock");
             String title=fail?"Restore incomplete":"Journal restored";
             ui(()->{
+                callActivityOnRestart(app);
+                callActivityOnStart(app);
+                callActivityOnResume(app);
                 expect(named("Unlock Enchiridion")!=null && named(title)==null,"outcome not exposed on lock screen");
                 fixtureUnlock(Activity.RESULT_OK);
             });
@@ -1419,7 +1466,7 @@ public final class LiveChecks extends Instrumentation {
                 expect(!field.isSaveEnabled() && text.contains("GP") && text.contains("Morning fatigue") && text.contains("Review rest"),"patient priorities");
                 expect(text.contains("8 hours") && text.contains("6 hours") && text.contains("2/3") && !text.contains("Exercise") && !text.contains("Private"),"equal windows, gaps and scope");
             });
-            renderFixture("report","Choose app"); type("Summary to share","Discard me"); tap("Cancel"); tap("Cancel");
+            renderFixture("report","Share PDF"); type("Summary to share","Discard me"); tap("Cancel"); tap("Cancel");
             tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","Physio"); type("Visit purpose","Walks"); type("My priorities","Pacing");
             tap("Include Exercise"); tap("Review report"); awaitControl("Summary to share");
             ui(()->{
@@ -1432,7 +1479,16 @@ public final class LiveChecks extends Instrumentation {
             tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","GP draft"); type("Visit purpose","Review rest"); type("My priorities","Fictional priority");
             tap("Include Sleep"); tap("Review report"); awaitControl("Summary to share");
             tap("Preview dated evidence"); awaitControl("Dated evidence"); tap("Close");
-            type("Summary to share","GP snapshot"); tap("Save draft");
+            type("Summary to share","GP snapshot");
+            tap("Show on this phone"); awaitControl("End review");
+            ui(() -> {
+                View window = named("End review").getRootView();
+                View report = find(window, v -> v instanceof TextView
+                    && "GP snapshot".contentEquals(((TextView)v).getText()));
+                expect(report != null, "review shows the edited report");
+                expect(find(window, v -> v instanceof EditText) == null, "no editor in reading window");
+            });
+            tap("End review"); tap("Save draft");
             tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","Psychologist draft"); type("Visit purpose","Review mood"); type("My priorities","Fictional priority");
             tap("Include Exercise"); tap("Review report"); type("Summary to share","Psychologist snapshot"); tap("Save draft");
             Map<String, String> reportKeys=new HashMap<>();
@@ -2026,6 +2082,56 @@ public final class LiveChecks extends Instrumentation {
             && instructions.contains("one open question") == finalReport, "only the final response asks a question");
     }
 
+    // This package has no Internet permission. Use dated fixtures on both sides of each boundary.
+    private void recentSummaries(Context c) throws Exception {
+        expect(PLAY_QA.equals(c.getPackageName()), "dedicated Play sandbox");
+        SharedPreferences ai = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        expect(ai.edit().clear().putBoolean("enabled", true).commit(), "fictional consent");
+        ChatGptAccountStore store = new ChatGptAccountStore(c);
+        String id = store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic", "synthetic-user", "fresh", "rotated",
+            System.currentTimeMillis()+3600000), "Synthetic account", store.revision());
+        TestPlan plan = new TestPlan();
+        plan.history = true;
+        try {
+            launch();
+            ui(() -> app.chatFactory = () -> plan);
+            SharedPreferences notes = c.getSharedPreferences("qa-recent-habits", Context.MODE_PRIVATE);
+            expect(notes.edit().clear().commit(), "blank synthetic journal");
+            JournalData fixture = useTestJournal(c, notes);
+            LocalDate today = LocalDate.now();
+            for (int offset : new int[]{-1, 0, 6, 7, 29, 30}) {
+                JSONObject day = new JSONObject().put("body", "Private fixture")
+                    .put("Mood", new JSONArray().put(new JSONObject().put("value", 4)));
+                expect(fixture.save(Period.DAY, today.minusDays(offset), day), "fixture day");
+            }
+            openAiSummaries();
+            for (int days : new int[]{30, 7}) {
+                tap("Preview last " + days + " days");
+                awaitControl("Send to ChatGPT");
+                expect(plan.sends == 0, "model lookup never submits a prompt");
+                tap("Preview exact text");
+                String[] visible = new String[1];
+                ui(() -> visible[0] = aiPrompt());
+                expect(!visible[0].contains("Private fixture"), "no writing in habit preview");
+                for (int offset : new int[]{-1, 0, 6, 7, 29, 30}) {
+                    expect(visible[0].contains(today.minusDays(offset).toString()) == (offset >= 0 && offset < days),
+                        "date boundary " + offset);
+                }
+                if (days == 30) { tap("Close"); continue; }
+                tap("Send to ChatGPT");
+                awaitControl("Saved summary");
+                expect(plan.sends == 1 && visible[0].equals(plan.prompt), "one send, exactly as previewed");
+                tap("Close");
+                tap("View latest summary");
+                awaitControl("Saved summary");
+                expect(plan.sends == 1, "reopening a summary makes no new submission");
+            }
+        } finally {
+            store.clear(id);
+            ai.edit().clear().commit();
+        }
+    }
+
     // Run after updating the offline sandbox over the completed suite.
     private void checkHistory(Context c) throws Exception {
         Map<String, ?> original = new HashMap<>(data.notes.getAll());
@@ -2363,7 +2469,8 @@ public final class LiveChecks extends Instrumentation {
 
     private void privacyPhase(Context c,Bundle result) throws Exception {
         SharedPreferences p=c.getSharedPreferences("privacy",0);
-        // All phases run only under the disposable restore.journalqa application ID.
+        // Never modify privacy settings in a real installation.
+        expect(RECOVERY_QA.equals(c.getPackageName()) || PLAY_QA.equals(c.getPackageName()), "dedicated privacy sandbox");
         if ("privacy-setup".equals(phase)) {
             expect(p.edit().clear().commit(),"fresh synthetic preferences");
             launch();tap("Menu");tap("App lock");
@@ -3005,6 +3112,49 @@ public final class LiveChecks extends Instrumentation {
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new AssertionError("sandbox must be offline");
             data=new JournalData(c);
+            if (PLAY_QA.equals(c.getPackageName())) {
+                expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "skip tour for synthetic tests");
+                if ("acknowledge-fixture".equals(phase)) {
+                    launch();
+                    awaitBackupView("Open journal");
+                    tap("Open journal");
+                    awaitBackupView("Menu");
+                    expect(RestoreSession.state(c) == null, "synthetic outcome acknowledged");
+                    result.putString("checks", "Passed recovery notice on relaunch");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if (phase != null && phase.matches("transfer-(export|password|key|verify|interrupt|resume|fail|retry)")) {
+                    ReplacementChecks.run(c, phase);
+                    result.putString("checks", "Passed " + phase);
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if (phase != null && phase.matches("privacy-(setup|verify|idle|biometric)")) {
+                    privacyPhase(c, result);
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                // Run existing isolated tests against the same compiled API 36 application.
+                if ("pdf".equals(phase) || "sharing".equals(phase) || "year-history".equals(phase)
+                        || "single-recovery".equals(phase) || "multipart-recovery".equals(phase)) {
+                    switch (phase) {
+                        case "pdf": PdfChecks.run(c); break;
+                        case "sharing": sharingDemo(); break;
+                        case "year-history": yearHistory(c); break;
+                        default: checkRecovery(c, "multipart-recovery".equals(phase));
+                    }
+                    result.putString("checks", "Passed " + phase + " in Play sandbox");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if ("recent-summaries".equals(phase)) {
+                    recentSummaries(c);
+                    result.putString("checks", "Passed " + steps + " recent summary checks and actions");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+            }
             if (START_QA.equals(c.getPackageName()) && "automatic-backup".equals(phase)) {
                 checkAutomaticBackup(c);
                 result.putString("checks", "Passed automatic-backup with " + steps + " checks");

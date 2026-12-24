@@ -14,7 +14,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/** Only the owner pilot and its separate test build register this private screen. */
+/** Fictional pilot only. Builds that register this screen need the paired public certificate. */
 public final class FernWifiActivity extends Activity {
     private ScrollView page;
     private LinearLayout content;

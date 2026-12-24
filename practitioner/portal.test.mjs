@@ -10,6 +10,15 @@ test('the USB inbox starts empty and contains no demonstration patients or remot
   assert.doesNotMatch(html, /Maya Chen|Noah Bell|Alex Rivera|fern-maya|localhost|127\.0\.0\.1|(?:href|src)="https?:/);
 });
 
+test('the hub precedes a closed demo and keeps credentials and PDFs off Squarespace', () => {
+  const intro = block.split('<details id="es-demo">')[0];
+  assert.match(intro, /Practitioner hub/);
+  assert.match(intro, /owner approval/);
+  assert.match(intro, /cannot be recalled/);
+  assert.doesNotMatch(intro, /<input|<form|<script|127\.0\.0\.1|href=/i);
+  assert.ok(intro.length < block.length);
+});
+
 test('the demo contains only local assets and preset choices', () => {
   assert.doesNotMatch(block, /<(?:script|iframe|form|textarea|object|embed)\b|\son\w+\s*=|@import|\bsrc\s*=/i);
   const jump = 'href="http://127.0.0.1:49770/" target="_blank" rel="noopener noreferrer"';

@@ -3,6 +3,7 @@ param(
     [string] $Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:USERPROFILE\AppData\Local\Android\Sdk" }),
     [string] $Jdk = 'C:\Program Files\Android\Android Studio\jbr',
     [string] $KeyStore = "$env:USERPROFILE\.android\debug.keystore",
+    [switch] $PlayQA,
     [switch] $UseExistingBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,13 @@ $aapt = Join-Path $Sdk 'build-tools\35.0.0\aapt2.exe'
 $package = 'au.equinoxsolstice.enchiridion.restore.journalqa'
 $runner = "$package/au.equinoxsolstice.enchiridion.dev.LiveChecks"
 $apk = Join-Path (Split-Path $PSScriptRoot -Parent) 'build\android-recoveryqa\enchiridion-recoveryqa.apk'
+
+if ($PlayQA) {
+    $package = 'au.equinoxsolstice.enchiridion.play.journalqa'
+    $runner = "$package/au.equinoxsolstice.enchiridion.dev.LiveChecks"
+    $apk = Join-Path (Split-Path $PSScriptRoot -Parent) 'build\android-playqa\enchiridion-playqa.apk'
+    $aapt = Join-Path $Sdk 'build-tools\36.0.0\aapt2.exe'
+}
 
 function Invoke-RecoveryPhase([string]$Device, [string]$Phase) {
     $output = & $adb -s $Device shell am instrument -w -e phase $Phase $runner
@@ -42,9 +50,11 @@ foreach ($id in $Serial) {
     & $adb -s $id shell getprop ro.product.model
 }
 if (!$UseExistingBuild) {
-    & (Join-Path $PSScriptRoot 'Build-Android.ps1') -RecoveryQA -Sdk $Sdk -Jdk $Jdk -KeyStore $KeyStore
+    $variant = if ($PlayQA) { @{ PlayQA = $true } } else { @{ RecoveryQA = $true } }
+    & (Join-Path $PSScriptRoot 'Build-Android.ps1') @variant -Sdk $Sdk -Jdk $Jdk -KeyStore $KeyStore
 }
 $badging = (& $aapt dump badging $apk) -join [Environment]::NewLine
+if ($PlayQA -and !$badging.Contains("targetSdkVersion:'36'")) { throw 'Expected the API 36 test build.' }
 if ($LASTEXITCODE -or !$badging.Contains("package: name='$package'") -or $badging.Contains('android.permission.INTERNET')) {
     throw 'Expected the dedicated offline recovery package.'
 }

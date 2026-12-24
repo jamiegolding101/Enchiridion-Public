@@ -1,3 +1,5 @@
+param([string] $ExtractTo)
+
 # The direct SDK build needs the same Android library as Gradle.
 # Verify the archive before extracting code or font resources.
 $ErrorActionPreference = 'Stop'
@@ -10,6 +12,9 @@ if (!(Test-Path -LiteralPath $archive)) {
 if ((Get-FileHash $archive).Hash -ne '30277F879CFD571DB2A137582C95516A0D4EA6778E945519BC58CA93D57D88C7') {
     throw 'Unexpected PDFBox archive. Check the download before building.'
 }
-tar.exe -xf $archive -C $folder classes.jar assets
+# Use a fresh folder for Play so unrelated cached assets cannot be bundled.
+if (!$ExtractTo) { $ExtractTo = $folder }
+else { New-Item -ItemType Directory -Path $ExtractTo | Out-Null }
+tar.exe -xf $archive -C $ExtractTo classes.jar assets
 if ($LASTEXITCODE) { throw 'Could not unpack PDFBox.' }
-Join-Path $folder 'classes.jar'
+Join-Path $ExtractTo 'classes.jar'

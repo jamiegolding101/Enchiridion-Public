@@ -1,4 +1,6 @@
 param(
+    [switch] $PlayCandidate,
+    [switch] $PlayQA,
     [switch] $QA,
     [switch] $OwnerPilot,
     [switch] $OfflinePilot,
@@ -19,6 +21,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Keep the Play bundle separate from every instrumented and development build.
+if ($PlayCandidate -and ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayCandidate','Sdk','Jdk' })) {
+    throw 'Build the Play candidate alone, without test flags or a signing key.'
+}
+if ($PlayQA) {
+    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayQA','Sdk','Jdk','KeyStore' }) { throw 'Build Play QA alone.' }
+    $JournalQA = $true
+}
 $isolatedTests = @($ScheduleQA, $PdfQA, $AccessQA, $BackendQA) | Where-Object { $_ }
 if (@($isolatedTests).Count -gt 1) { throw 'Build one isolated test package at a time.' }
 if ($ScheduleQA -or $PdfQA -or $AccessQA -or $BackendQA) {
@@ -53,6 +63,14 @@ if ($OfflinePilot) { $variant = 'offlinepilot' }
 if ($PilotQA) { $variant = 'pilotqa' }
 # Keep the existing owner app identity so the upgrade retains its local state.
 if ($OwnerPilot) { $variant = 'owner036' }
+$target = '35'
+if ($PlayCandidate -or $PlayQA) {
+    $target = '36'
+    $tools = Join-Path $Sdk 'build-tools\36.0.0'
+    $api = Join-Path $Sdk 'platforms\android-36\android.jar'
+}
+if ($PlayQA) { $variant = 'playqa' }
+if ($PlayCandidate) { $variant = 'play-' + [guid]::NewGuid().ToString('N') }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
 $sourceRoot = if ($Previous) { Join-Path $root 'build\upgrade-012' } else { $root }
@@ -61,6 +79,7 @@ $config = Get-Content (Join-Path $sourceRoot 'android\app\build.gradle') -Raw
 $versionCode = [regex]::Match($config, 'versionCode\s+(\d+)').Groups[1].Value
 $versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Value
 $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
+if ($PlayQA) { $package = 'au.equinoxsolstice.enchiridion.play.journalqa' }
 if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
 if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
@@ -81,16 +100,25 @@ if ($OwnerPilot) {
     $versionCode = '58'
 }
 
+if ($PlayCandidate) {
+    $package = 'au.equinoxsolstice.enchiridion'
+    $certificate = Join-Path $root 'build\android-owner036\fern-public\fern.cer'
+    if (!(Test-Path -LiteralPath $certificate)) { throw 'Missing public Fern pilot certificate. Build the owner pilot first.' }
+}
+
 function Invoke-Tool($exe, [string[]] $arguments) {
     & $exe @arguments
     if ($LASTEXITCODE) { throw "$exe failed with code $LASTEXITCODE" }
 }
-foreach ($required in @("$tools\aapt2.exe", $api, "$Jdk\bin\javac.exe", $KeyStore)) {
+$inputs = @("$tools\aapt2.exe", $api, "$Jdk\bin\javac.exe")
+if (!$PlayCandidate) { $inputs += $KeyStore }
+foreach ($required in $inputs) {
     if (!(Test-Path -LiteralPath $required)) { throw "Required build input missing: $required" }
 }
 New-Item -ItemType Directory -Force -Path $out,"$out\generated","$out\classes","$out\dex" | Out-Null
 $manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
 $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
+$manifest = $manifest.Replace('${applicationId}.patientpdf', $package + '.patientpdf')
 # The offline trial never offers a background export, even through a storage provider.
 if ($OfflinePilot -or $PilotQA) {
     $manifest = $manifest.Replace('<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>','')
@@ -108,8 +136,9 @@ if ($OfflinePilot) {
     $manifest = [regex]::Replace($manifest, '(?s)<intent-filter>\s*<action android:name="android.intent.action.VIEW".*?</intent-filter>', '')
     if ($manifest -match 'android.permission.INTERNET|BROWSABLE|instrumentation') { throw 'Unexpected offline pilot capability.' }
 }
+if ($PlayCandidate) { $label = 'Enchiridion' }
 $manifest = $manifest.Replace('@string/launcher_label', $label)
-if ($OwnerPilot -or $BackendQA) {
+if ($PlayCandidate -or $OwnerPilot -or $BackendQA) {
     # Only these builds have the public certificate for this computer.
     $manifest = $manifest.Replace('</application>', '<activity android:name=".FernWifiActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"/></application>')
 }
@@ -154,17 +183,34 @@ if ($QA) {
 [IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
 Invoke-Tool "$tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$out\resources.zip")
 $linkOptions = @('link','-I',$api,'--manifest',"$out\AndroidManifest.xml",'--rename-manifest-package',
-    $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26','--target-sdk-version','35')
-if (!$Tester -and !$OwnerPilot -and !$OfflinePilot) { $linkOptions += '--debug-mode' }
+    $package,'--version-code',$versionCode,'--version-name',$versionName,'--min-sdk-version','26','--target-sdk-version',$target)
+if (!$PlayCandidate -and !$Tester -and !$OwnerPilot -and !$OfflinePilot) { $linkOptions += '--debug-mode' }
 $compilePath = $api
 $libraries = @()
 if (!$Previous) {
-    $pdfJar = & "$PSScriptRoot\Get-PdfLibrary.ps1"
+    $pdfFolder = "$root\build\pdf-library"
+    if ($PlayCandidate -or $PlayQA) {
+        $pdfFolder = Join-Path $out ('pdf-' + [guid]::NewGuid().ToString('N'))
+        $pdfJar = & "$PSScriptRoot\Get-PdfLibrary.ps1" -ExtractTo $pdfFolder
+    } else { $pdfJar = & "$PSScriptRoot\Get-PdfLibrary.ps1" }
     $compilePath += ";$pdfJar"
     $libraries += $pdfJar
-    $linkOptions += @('-A', "$root\build\pdf-library\assets")
+    $linkOptions += @('-A', "$pdfFolder\assets")
 }
-if ($OwnerPilot -or $BackendQA) {
+if ($PlayCandidate) {
+    # Stage only the public certificate, never the directory containing it.
+    $publicAssets = Join-Path $out 'fern-public'
+    New-Item -ItemType Directory -Path $publicAssets | Out-Null
+    $publicCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate)
+    try {
+        if ($publicCert.HasPrivateKey -or $publicCert.Subject -ne 'CN=fern.test' -or
+            $publicCert.NotBefore -gt [DateTime]::Now -or $publicCert.NotAfter -le [DateTime]::Now) {
+            throw 'Expected a current, public-only Fern test certificate.'
+        }
+        [IO.File]::WriteAllBytes("$publicAssets\fern.cer", $publicCert.RawData)
+    } finally { $publicCert.Dispose() }
+    $linkOptions += @('-A', $publicAssets, '--proto-format')
+} elseif ($OwnerPilot -or $BackendQA) {
     $publicAssets = Join-Path $out 'fern-public'
     New-Item -ItemType Directory -Force -Path $publicAssets | Out-Null
     & "$root\practitioner\Fern-Certificate.ps1" -PublicFile "$publicAssets\fern.cer"
@@ -180,6 +226,10 @@ Invoke-Tool "$Jdk\bin\javac.exe" (@('--release','17','-encoding','UTF-8','-class
 Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.')
 Invoke-Tool "$Jdk\bin\java.exe" (@('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
     '--output',"$out\dex","$out\classes.jar") + $libraries)
+if ($PlayCandidate) {
+    & "$PSScriptRoot\Package-PlayCandidate.ps1" -Folder $out -Jdk $Jdk -VersionCode $versionCode -VersionName $versionName
+    return
+}
 Copy-Item -LiteralPath "$out\resources.apk" -Destination "$out\combined.apk" -Force
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

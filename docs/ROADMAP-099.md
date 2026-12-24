@@ -1,0 +1,31 @@
+# Enchiridion · Readiness for 0.99
+
+**Decision — remain at 0.92 (60).** See the [current release record](PLAY-RELEASE-092.md). This is a local Android candidate. The roadmap defines the intended milestones. Each row distinguishes working code or rehearsal evidence from acceptance for real users. The [build record](PLAY-RELEASE-092.md) identifies the exact artifact and limitations.
+
+| Version | Evidence available | Required before marking complete |
+| --- | --- | --- |
+| 0.32 | Appointment preparation complete on the supplied roadmap. Fictional Android preparation checks passed. | Retain regression coverage. |
+| 0.33 | [Report editing and drafts](QA-2026-12-22-android-033.md) are implemented. | Verify the final export, exclusions, edits and restored drafts in the signed build. |
+| 0.34 | [Backup and recovery](QA-ANDROID-034.md) include conflict and interrupted-write handling. | Restore a verified copy to a clean replacement phone with both recovery methods. Compare entries, reports and saved replies. |
+| 0.35 | [PIN, biometrics and privacy](QA-ANDROID-035.md) and manual lock are implemented. | Check real biometric cancellation, fallback, idle lock, account switching, blocked previews and device credential changes. |
+| 0.36 | [ChatGPT and onboarding](QA-ANDROID-036.md) have owner rehearsal evidence and synthetic recovery tests. | Confirm external access and live performance with fictional accounts and data on the approved client. |
+| 0.37 | [Owner rehearsal](QA-ANDROID-037.md) did not include invited testers. | Approve a testing plan, then collect independent tester evidence through an authorised channel. |
+| 0.38 | [History and comparisons](QA-ANDROID-038.md) support selected evidence. | Check long, sparse and contradictory journals for accurate source coverage. Keep claims descriptive. |
+| 0.39 | [Reminder and consent controls](QA-ANDROID-039.md) exist. | Verify opt-in, expiry, withdrawal, permission denial, reboot and time-zone changes. |
+| 0.40 | [iPhone parity](QA-IPHONE-040.md) remains open. | Separate iPhone build, physical device and beta evidence. Android results cannot establish iPhone behaviour. |
+| 0.41 | [Scheduled encrypted copies](QA-ANDROID-041.md) use selected storage providers. | Verify two natural scheduled rotations, offline retry, loss of access and independent restoration. |
+| 0.50 | [Password-protected PDFs](QA-ANDROID-050.md) are implemented. | Confirm readability, password handoff, provider failure and long reports with independent readers. |
+| 0.60 | [Sharing controls](ANDROID-060.md) include a disconnected demo. | Test production link access, recipient verification, revocation and audit history on a reviewed service. |
+| 0.70 | [Fern Practice](PRACTITIONER-070.md) is a paired demonstration. | Establish hosting, key custody, practice verification and incident response. Keep real records out of the demo. |
+| 0.80 | [A$15/month practice plan](PRACTITIONER-080.md) is simulated. Collaborative goals use fictional examples. | Confirm the sales channel and payment obligations, implement real entitlements and test renewal, cancellation, refund and failure. Preserve independent consent for progress sharing. No charges authorised. |
+| 0.85 | [Practitioner AI preparation](PRACTITIONER-085.md) uses separately approved fictional material. | Validate minimum necessary disclosure, provider eligibility, withdrawal during processing, audit and independent review. |
+| 0.90 | [Combined rehearsal](PRACTITIONER-090.md) uses fictional patients. | Complete [independent patient and practitioner trials](PRACTITIONER-PILOT.md). Two Android versions represent platform coverage, not participant evidence. |
+| 0.99 | Build validation and targeted regression checks are underway. | Resolve the release blockers below and retain evidence for the final signed artifact. |
+| 1.0 | Commercial launch is on hold. | Owner approval after all applicable checks and Play review. No automatic promotion. |
+
+## Release blockers to close in order
+
+1. **Services and product scope.** Confirm the public ChatGPT client, practitioner identity system, secure deployment, support arrangements and commercial billing. If a feature cannot ship, obtain a scope decision before changing the all-feature plan.
+2. **Privacy and safety.** Complete the [privacy review](PLAY-PRIVACY-092.md), independent security review and Australian legal and compliance review. Resolve critical and high-risk findings. Verify consent and deletion across device, backups, provider and recipient copies.
+3. **Final artefact.** Establish upload-key custody, verify signing and conduct release testing using only fictional records. Confirm upgrade paths and data recovery before any migration. Record the tested hash, versions, results and unresolved limitations.
+4. **Store and distribution.** Complete the [Play listing](PLAY-LISTING-092.md), support and policy pages, declarations, visual assets and testing requirements. Obtain explicit authorisation for each external step. Public release remains a separate decision.

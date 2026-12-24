@@ -33,11 +33,15 @@ public final class BackupActivity extends Activity {
     private char[] pendingPassword;
     private final BackupVerification verification=new BackupVerification();
     private boolean busy;
+    private Runnable unregisterBack;
     private volatile boolean closed;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // Back must not interrupt a restore or an encrypted file write.
+        if (Build.VERSION.SDK_INT >= 33) unregisterBack = ScreenBack.listen(this, this::leaveWhenIdle);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        JournalActivity.excludeFromCapture(getWindow());
         JournalData data=new JournalData(this);
         journal=data.notes; settings=data.settings;
         summaries=getSharedPreferences("ai-summaries",MODE_PRIVATE);
@@ -50,9 +54,11 @@ public final class BackupActivity extends Activity {
     @Override protected void onDestroy() {
         closed=true; sealed=null; source=null;
         clearPendingPassword(); verification.clear();
+        if (unregisterBack != null) unregisterBack.run();
         super.onDestroy();
     }
-    @Override public void onBackPressed() { if (!busy) finish(); }
+    private void leaveWhenIdle() { if (!busy) finish(); }
+    @Override public void onBackPressed() { leaveWhenIdle(); }
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void page(String title) {

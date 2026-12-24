@@ -25,6 +25,8 @@
             android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name=".BackupActivity" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize"/>
+        <provider android:name=".PatientPdf" android:authorities="${applicationId}.patientpdf"
+            android:exported="false" android:grantUriPermissions="true"/>
         <service android:name=".AutomaticBackup" android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="true"/>
         <receiver android:name=".JournalReminders" android:exported="false">

@@ -126,7 +126,9 @@ final class ReplacementChecks {
     }
 
     static void run(Context c,String phase) throws Exception {
-        check(c.getPackageName().equals("au.equinoxsolstice.enchiridion.restore.journalqa")
+        check((c.getPackageName().equals("au.equinoxsolstice.enchiridion.restore.journalqa")
+            || c.getPackageName().equals("au.equinoxsolstice.enchiridion.play.journalqa"))
+            && c.checkSelfPermission(android.Manifest.permission.INTERNET) != android.content.pm.PackageManager.PERMISSION_GRANTED
             && Build.VERSION.SDK_INT>=29,"dedicated Android 10+ sandbox required");
         if (phase.equals("transfer-interrupt") || phase.equals("transfer-resume")) {
             interruptWrite(c,phase.equals("transfer-resume"));

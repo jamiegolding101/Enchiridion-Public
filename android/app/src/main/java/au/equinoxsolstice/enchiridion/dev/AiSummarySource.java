@@ -67,6 +67,12 @@ final class AiSummarySource {
         return selected(data, end, fullHistory ? 0 : 30, includeHabits, includeWriting, null, "");
     }
 
+    // A quick summary never widens the date range or adds writing when logs are sparse.
+    static Preview recentHabits(JournalData data, LocalDate end, int days) {
+        if (days != 7 && days != 30) throw new IllegalArgumentException("Choose 7 or 30 days.");
+        return selected(data, end, days, true, false, null, "");
+    }
+
     static Preview question(JournalData data, LocalDate end, int days, boolean trackers, boolean writing,
                             String question, String context) {
         if (!trackers && !writing && !context.isEmpty()) {

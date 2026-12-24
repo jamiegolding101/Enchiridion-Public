@@ -21,6 +21,7 @@ $out = Join-Path $root 'build\android-host'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $manifest = [IO.File]::ReadAllText("$main\AndroidManifest.xml")
 $manifest = $manifest.Replace('<manifest xmlns:', '<manifest package="au.equinoxsolstice.enchiridion.dev" xmlns:')
+$manifest = $manifest.Replace('${applicationId}.patientpdf', 'au.equinoxsolstice.enchiridion.host.patientpdf')
 $manifest = $manifest.Replace('@string/launcher_label', 'Enchiridion (Host checks)')
 [IO.File]::WriteAllText("$out\AndroidManifest.xml", $manifest)
 & $aapt compile --dir "$main\res" -o "$out\resources.zip"
