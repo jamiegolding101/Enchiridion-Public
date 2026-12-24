@@ -96,8 +96,6 @@ if ($OfflinePilot) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot' }
 if ($PilotQA) { $package = 'au.equinoxsolstice.enchiridion.offlinepilot.journalqa' }
 if ($OwnerPilot) {
     $package = 'au.equinoxsolstice.enchiridion.owner036'
-    $versionName = '0.90'
-    $versionCode = '58'
 }
 
 if ($PlayCandidate) {
