@@ -24,8 +24,8 @@
 
 | File | SHA-256 |
 | --- | --- |
-| [Commercial preview](../build/CommercialPreview-Enchiridion-0.99-67-UNSIGNED.aab) | 9E7095F86C937B5D4CE9AE033DE789A0B689FDD92A0F7FA60B1A6A4CCCF1CFB9 |
-| [Fictional practice rehearsal](../build/Enchiridion-0.99-67-UNSIGNED.aab) | 481443ED91C2DBEC5A45E63278D7D363690EF9CB190672B55EE32496BA664ED5 |
+| Commercial preview · `CommercialPreview-Enchiridion-0.99-67-UNSIGNED.aab` | 9E7095F86C937B5D4CE9AE033DE789A0B689FDD92A0F7FA60B1A6A4CCCF1CFB9 |
+| Fictional practice rehearsal · `Enchiridion-0.99-67-UNSIGNED.aab` | 481443ED91C2DBEC5A45E63278D7D363690EF9CB190672B55EE32496BA664ED5 |
 
 Run Build-Android.ps1 with -CommercialPreview for the patient build, -PlayCandidate for the practice rehearsal or -PlayQA for the separate offline companion. The local files are excluded from Git. Keep practice trials out of store submissions.
 

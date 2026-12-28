@@ -1,0 +1,51 @@
+name: Testing feedback
+description: Report a bug, a confusing step or a successful check with fictional data.
+title: "[Testing] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Enchiridion. Please treat this report as public.
+        Use a short, anonymous example. Keep private incidents and security details out of issues.
+        Do not attach screenshots, logs, backups or reports.
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did the test go?
+      options:
+        - Something did not work
+        - A step was confusing
+        - The check passed
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and test device
+      description: Include the app version or commit if known, the operating system and whether you were offline. Omit serial numbers and account names.
+      placeholder: "0.99 (67), Android 15 emulator, offline"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: List the screens or buttons in order. Use fictional data only.
+      placeholder: "I logged a mood, waited for the save message and reopened the app."
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened?
+      description: Mention the first confusing step, any help you needed and whether it happened again.
+      placeholder: "I expected the mood to appear on today's page. It appeared only after reopening Calendar."
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I left out personal and health details, journal text, passwords, PINs, recovery keys and attachments.
+          required: true
