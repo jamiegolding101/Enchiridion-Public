@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="docs/TESTING.md"><strong>Start testing</strong></a> ·
-  <a href="https://github.com/jamiegolding101/Enchiridion/issues/new?template=testing.yml">Give feedback</a> ·
+  <a href="https://github.com/jamiegolding101/Enchiridion-Public/issues/new?template=testing.yml">Give feedback</a> ·
   <a href="docs/ROADMAP-099.md">Roadmap</a> ·
   <a href="LICENSE">MIT licence</a>
 </p>
@@ -28,7 +28,7 @@ Enchiridion opens to today’s page. Set a small goal, log a meal or a mood, and
 2. In **Daily reflection → Free writing**, type “I spotted a blue kite.” Wait for **Saved on this phone**.
 3. Close and reopen the app. Look for all three items on the same day, then try **Menu → Search** and find `kite`.
 
-If something was confusing, [tell us where you got stuck](https://github.com/jamiegolding101/Enchiridion/issues/new?template=testing.yml). Treat GitHub issues as public. Leave out journal text, names, health information, screenshots, logs, backups and credentials.
+If something was confusing, [tell us where you got stuck](https://github.com/jamiegolding101/Enchiridion-Public/issues/new?template=testing.yml). Treat GitHub issues as public. Leave out journal text, names, health information, screenshots, logs, backups and credentials.
 
 ## What else can I test?
 

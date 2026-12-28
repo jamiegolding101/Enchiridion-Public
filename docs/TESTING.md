@@ -1,6 +1,6 @@
 # Test Enchiridion on Android
 
-[Project overview](../README.md) · [Give feedback](https://github.com/jamiegolding101/Enchiridion/issues/new?template=testing.yml)
+[Project overview](../README.md) · [Give feedback](https://github.com/jamiegolding101/Enchiridion-Public/issues/new?template=testing.yml)
 
 **Android 0.99 · Build 67 · Android 8.0 or later**
 
@@ -38,7 +38,7 @@ If a save warning appears, keep the screen open and tap the warning to retry. If
 
 ## Give useful feedback
 
-[Check existing issues](https://github.com/jamiegolding101/Enchiridion/issues) first, then [open the testing form](https://github.com/jamiegolding101/Enchiridion/issues/new?template=testing.yml). A short description of the first confusing step is useful even if the rest worked.
+[Check existing issues](https://github.com/jamiegolding101/Enchiridion-Public/issues) first, then [open the testing form](https://github.com/jamiegolding101/Enchiridion-Public/issues/new?template=testing.yml). A short description of the first confusing step is useful even if the rest worked.
 
 > **Example**
 >

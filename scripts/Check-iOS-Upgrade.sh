@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS ]]
 base="$PWD/build/baseline-ios"
-[[ "$(git -C "$base" rev-parse HEAD)" == bb18ff8ec97f6c6b91f858aa53addc81ce2b502170d6c5e59b2927b9be5a0fc5 ]]
+[[ "$(git -C "$base" rev-parse HEAD)" == 5db9d36fe8e56a4cc99509d22abfce43bb79168e5022e45a73487b86c1793b35 ]]
 # Replace only the UI driver in the disposable copy, keeping all 0.14 app sources intact.
 cp tests/ios-ui/JournalFlowTests.swift "$base/tests/ios-ui/JournalFlowTests.swift"
 (cd "$base" && bash scripts/Generate-iOS.sh)

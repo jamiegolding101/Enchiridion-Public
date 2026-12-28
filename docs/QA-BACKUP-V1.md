@@ -11,7 +11,7 @@
 
 ### Results on the spare
 
-Tested source: [4108653](https://github.com/jamiegolding101/Enchiridion/commit/41086535c00850aa3d57f7a9299c093aa76460517c483027abcc5dbc3f6e9759). **19 of 19 named phases passed**, plus the separate check that the real-prompt verifier rejects a rehearsal. Counts below include checks and screen actions, not separate test cases.
+Tested source: [5ccfc94](https://github.com/jamiegolding101/Enchiridion-Public/commit/5ccfc943bc0d817a48bf86c72d93f8a63216663efcb4817c945dbdaa0f32c505). **19 of 19 named phases passed**, plus the separate check that the real-prompt verifier rejects a rehearsal. Counts below include checks and screen actions, not separate test cases.
 
 Installed APK SHA-256: `4f9119c910c3492fb259d9980956d4e86f2de7a0b3ff45feb5a70c2adf4570ca`. This is a development-signed APK, not a release bundle. The final build used the SDK tools directly with the generated PlayQA manifest, freshly compiled resources, Java 17 target, D8 and SDK 36 build tools. Signing (v2/v3) and alignment passed. The tests ran by serial-bound instrumentation, not the unfiltered default test suite.
 

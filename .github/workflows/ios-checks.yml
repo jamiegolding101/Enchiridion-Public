@@ -35,7 +35,7 @@ jobs:
       - name: Check out the previous iPhone app for the upgrade test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: bb18ff8ec97f6c6b91f858aa53addc81ce2b502170d6c5e59b2927b9be5a0fc5
+          ref: 5db9d36fe8e56a4cc99509d22abfce43bb79168e5022e45a73487b86c1793b35
           path: build/baseline-ios
           persist-credentials: false
       - name: Verify the previous journal, AI consent, saved reply and account survive an update
