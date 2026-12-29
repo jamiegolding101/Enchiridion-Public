@@ -46,4 +46,6 @@ Daily writing and reviews work offline. ChatGPT is optional. Sending a request s
 - **[iPhone](ios/)** · Swift source and [simulator checks](scripts/Check-iOS.sh). Physical-device testing and distribution are still pending.
 - **[Practitioner tools](practitioner/)** · [Local demonstrations](docs/PRACTITIONER-HUB-092.md) use fictional records only.
 
+The [public repository](https://github.com/jamiegolding101/Enchiridion-Public) updates automatically after privacy checks pass on `main`. Each public update can include several development commits.
+
 [Product vision](docs/PRODUCT-VISION.md) · [Testing guide](docs/TESTING.md) · [Earlier development notes](docs/DEVELOPMENT-NOTES.md)
