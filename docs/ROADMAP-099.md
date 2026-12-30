@@ -1,8 +1,8 @@
 # Enchiridion · Readiness for 0.99
 
-**Android 0.99 · Build 108 is available for testing. Commercial launch remains on hold.**
+**Build 108 was a testing prerelease.** Check the current project status for production availability.
 
-[Current project status](PROJECT-STATUS.md) · [Install the phone APK](TESTING.md#install-on-a-phone) · [Automated checks](TESTING.md#run-the-offline-test-apk)
+[Current project status](PROJECT-STATUS.md) · [Volunteer testing only](TESTING.md#install-on-a-phone) · [Automated checks](TESTING.md#run-the-offline-test-apk)
 
 Build 108 adds date shortcuts and navigation at both ends of long search results. Remaining Android checks include screen reader feedback, screen lock during PDF preparation, external PDF handoff and independent beta testing.
 
