@@ -84,6 +84,7 @@ public class JournalActivity extends Activity {
             || (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER))) return;
         if (dirty && !save()) return;
         if (chat != null) chat.cancel();
+        clearDictation();
         dismissDialogs();
         destination(intent);
         if (locked || extraLock()) { page = null; screen = null; gate(); }
@@ -122,6 +123,8 @@ public class JournalActivity extends Activity {
     }
 
     private void gate() {
+        if (resetPdfForm != null) resetPdfForm.run();
+        clearDictation();
         generation++; cancelBiometric(); returnDeadline=0;
         cancelIdleLock();
         if (chat != null) chat.foreground(false);
@@ -158,6 +161,7 @@ public class JournalActivity extends Activity {
     private boolean showRestoreState() {
         RestoreSession.State state = RestoreSession.state(this);
         if (state == null) return false;
+        clearDictation();
         // Never reattach an editor from before a restore, including after authentication.
         cancelIdleLock();
         if (chat != null) chat.cancel();
@@ -211,11 +215,14 @@ public class JournalActivity extends Activity {
         } else refreshIdleLock();
         RestoreSession.onFinished = restoreFinished;
         if (!locked && showRestoreState()) return;
+        if (!locked) AutomaticBackup.prepareNext(this);
         if (chat != null) chat.foreground(!locked);
     }
 
     @Override protected void onPause() {
         resumed = false;
+        if (resetPdfForm != null) resetPdfForm.run();
+        clearDictation();
         generation++;
         cancelBiometric();
         long deadline=idleDeadline;
@@ -260,6 +267,7 @@ public class JournalActivity extends Activity {
             return;
         }
         locked = false;
+        AutomaticBackup.prepareNext(this);
         refreshIdleLock();
         if (showRestoreState()) return;
         if (chat != null) chat.foreground(resumed);
@@ -363,6 +371,7 @@ public class JournalActivity extends Activity {
         cancelIdleLock();
         if (chat != null) chat.cancel();
         dismissDialogs();
+        clearDictation();
         super.onDestroy();
     }
 
@@ -431,11 +440,28 @@ public class JournalActivity extends Activity {
         box.addView(field);return field;
     }
 
+    private void showPinWait(TextView status, String readyMessage) {
+        long seconds = new JournalPinStore(privacy()).remainingSeconds(System.currentTimeMillis());
+        if (seconds == 0) {
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            status.setText(readyMessage);
+            return;
+        }
+        // Avoid announcing every tick to screen readers. The prompt announces readiness once.
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
+        status.setText("Wait " + seconds + (seconds == 1 ? " second" : " seconds") + " before trying again.");
+        status.postDelayed(() -> {
+            if (locked && status.isAttachedToWindow() && !pinBusy)
+                showPinWait(status, "Enter your 6–12 digit PIN.");
+        }, 1000);
+    }
+
     private void pinUnlock(LinearLayout box) {
         EditText field=pinField(box,"Journal PIN");
         TextView status=label(box,"Enter your 6–12 digit PIN.",15,false);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        showPinWait(status, "Enter your 6–12 digit PIN.");
         button(box,"Unlock Enchiridion",()->{
+            if (new JournalPinStore(privacy()).remainingSeconds(System.currentTimeMillis()) > 0) return;
             if(pinBusy || !locked || !resumed || biometric!=null) return;
             if(field.length()<6 || field.length()>12){status.setText("Use 6–12 digits.");return;}
             runPin(field,false,status,null);
@@ -475,8 +501,7 @@ public class JournalActivity extends Activity {
                 } else if(locked && pinsEnabled()) {
                     if(success) unlockJournal();
                     else {
-                        long delay=privacy().getLong("pinRetryAt",0)-System.currentTimeMillis();
-                        status.setText(delay>0?"Wait "+(1+(delay-1)/1000)+" seconds before trying again.":"Could not verify PIN. Try again.");
+                        showPinWait(status, "Could not verify PIN. Try again.");
                     }
                 }
             });
@@ -597,9 +622,19 @@ public class JournalActivity extends Activity {
     private boolean save() {
         if (note == null) return false;
         dirty = !data.save(period, date, note);
-        status.setText(dirty ? SAVE_PENDING : "Saved on this phone");
+        updateSaveStatus("Saved on this phone");
         if (dailyBar != null) dailyBar.saved(dirty, true);
         return !dirty;
+    }
+
+    // A read-only status must not offer a screen reader an action that does nothing.
+    private void updateSaveStatus(String message) {
+        status.setOnClickListener(dirty ? view -> save() : null);
+        status.setClickable(dirty);
+        status.setFocusable(dirty);
+        status.setTextColor(dirty ? 0xff873522 : MUTED);
+        String label = dirty ? SAVE_PENDING : message;
+        if (!label.contentEquals(status.getText())) status.setText(label);
     }
 
     private void refresh() {
@@ -745,11 +780,159 @@ public class JournalActivity extends Activity {
         layout.addView(field, new LinearLayout.LayoutParams(-1, -2));
         return field;
     }
+    // Accessibility is local to this installation. Showing a microphone does not
+    // start listening, change keyboards or grant Enchiridion microphone access.
+    private static final int DICTATE = 62;
+    private static final int REMINDER_PERMISSION = 3;
+    private final List<ImageButton> microphones = new ArrayList<>();
+    private EditText dictationField;
+    private JournalDictation dictation;
+    private String dictatedWords;
+    private OfflineSpeech speech;
+    private AlertDialog speechPanel;
+
+    private SharedPreferences accessibilityOptions() {
+        return getSharedPreferences("journal-accessibility", MODE_PRIVATE);
+    }
+
+    private boolean microphoneEnabled() {
+        return accessibilityOptions().getBoolean("microphone", false);
+    }
+
+    private void accessibilitySettings() {
+        LinearLayout content = form();
+        CheckBox option = checkbox(content, "Show microphone button", microphoneEnabled());
+        option.setMinHeight(dp(48));
+        label(content, "Tap the microphone beside a writing field to dictate. Words go at the cursor or at the end if you haven’t selected a spot.", 16, false);
+        TextView notice = label(content, "This button uses Android’s on-device speech only. It needs microphone access and a supported offline language. If unavailable, you can still type. Your keyboard has its own voice settings.", 15, false);
+        notice.setPadding(0, dp(12), 0, dp(8));
+        option.setOnCheckedChangeListener((button, enabled) -> {
+            accessibilityOptions().edit().putBoolean("microphone", enabled).apply();
+            for (ImageButton microphone : microphones) microphone.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            if (!enabled) clearDictation();
+        });
+        discoverySheet("Accessibility", content, "Close");
+    }
+
+    private void addMicrophone(LinearLayout header, EditText field, String title) {
+        ImageButton microphone = new ImageButton(this);
+        microphone.setImageResource(android.R.drawable.ic_btn_speak_now);
+        microphone.setColorFilter(GREEN);
+        microphone.setBackground(focusSurface(WASH, EDGE, 14));
+        microphone.setPadding(dp(10), dp(10), dp(10), dp(10));
+        microphone.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        microphone.setContentDescription("Dictate into " + title);
+        microphone.setVisibility(microphoneEnabled() ? View.VISIBLE : View.GONE);
+        microphone.setOnClickListener(view -> startDictation(field));
+        microphones.add(microphone);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(48), dp(48));
+        size.setMargins(dp(8), dp(4), 0, dp(4));
+        header.addView(microphone, size);
+    }
+
+    private void startDictation(EditText field) {
+        if (locked || !resumed || !microphoneEnabled() || !field.isShown() || dictation != null) return;
+        if (dirty && !save()) return;
+        if (!OfflineSpeech.available(this)) {
+            message(OfflineSpeech.UNAVAILABLE);
+            return;
+        }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, DICTATE);
+            return;
+        }
+        dictationField = field;
+        dictation = new JournalDictation(field.getText().toString(), field.isFocused(),
+            field.getSelectionStart(), field.getSelectionEnd());
+        showDictation();
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == REMINDER_PERMISSION) {
+            reportReminderStatus();
+            return;
+        }
+        if (request != DICTATE) return;
+        // Never start listening automatically after leaving the journal for a permission screen.
+        message(grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ? "Microphone ready. Tap it again to dictate on this phone."
+            : "Microphone access is off. You can still type or enable it in Android settings.");
+    }
+
+    private void showDictation() {
+        LinearLayout content = form();
+        TextView state = label(content, "Starting on this phone…", 17, true);
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        label(content, "Pause to finish. Cancel discards this phrase.", 15, false);
+        OfflineSpeech session = new OfflineSpeech(new OfflineSpeech.Listener() {
+            public void status(String text) {
+                if (!text.contentEquals(state.getText())) state.setText(text);
+            }
+            public void complete(String words, String problem) {
+                if (problem != null) {
+                    clearDictation();
+                    message(problem);
+                    return;
+                }
+                dictatedWords = words;
+                applyDictation();
+            }
+        });
+        speech = session;
+        AlertDialog panel = new AlertDialog.Builder(this).setTitle("Offline dictation").setView(content)
+            .setNegativeButton("Cancel", (dialog, which) -> clearDictation())
+            .setPositiveButton("Finish", null).create();
+        speechPanel = panel;
+        panel.setOnCancelListener(dialog -> { if (speech == session) clearDictation(); });
+        showDialog(panel);
+        panel.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(button -> {
+            button.setEnabled(false);
+            session.stop();
+        });
+        session.start(this);
+    }
+
+    private void applyDictation() {
+        if (locked || !resumed || isFinishing() || dictatedWords == null) return;
+        EditText field = dictationField;
+        int position = dictation.position;
+        String addition = dictation.insertion(field.getText(), dictatedWords);
+        clearDictation();
+        if (!microphoneEnabled() || page == null || !field.isShown()
+                || field.getRootView() != page.getRootView() || addition.isEmpty()) {
+            message("The entry changed. Please dictate again.");
+            return;
+        }
+        // Use the normal text watcher so saving and Retry work just like typing.
+        field.requestFocus();
+        field.getText().insert(position, addition);
+        field.setSelection(position + addition.length());
+        field.bringPointIntoView(field.getSelectionStart());
+    }
+
+    private void clearDictation() {
+        if (speech != null) speech.cancel();
+        speech = null;
+        if (speechPanel != null) speechPanel.dismiss();
+        speechPanel = null;
+        dictationField = null;
+        dictation = null;
+        dictatedWords = null;
+    }
+
     private EditText writing(LinearLayout card, String key, String title, int lines) {
+        LinearLayout header = row(card);
         if (period == Period.DAY || !key.equals("body")) {
-            label(card, title, 16, true).setPadding(0, dp(9), 0, dp(5));
-        } else card.setPadding(0, dp(12), 0, 0);
+            TextView caption = label(header, title, 16, true);
+            caption.setPadding(0, dp(9), 0, dp(5));
+            caption.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        } else {
+            card.setPadding(0, dp(12), 0, 0);
+            header.setGravity(Gravity.END);
+        }
         EditText input = input(card, "Write here", false);
+        addMicrophone(header, input, title);
         input.setTag("writing/" + key);
         input.setContentDescription(title);
         input.setMinLines(lines);
@@ -774,14 +957,17 @@ public class JournalActivity extends Activity {
         return input;
     }
     private void finishWriting() {
+        // Keep the editor and its retry action in place until the write succeeds.
+        if (dirty && !save()) return;
         getSystemService(android.view.inputmethod.InputMethodManager.class)
             .hideSoftInputFromWindow(screen.getWindowToken(), 0);
         fields.requestFocus();
         if (dailyBar != null) dailyBar.editing(false);
-        if (dirty && !save()) message("Save failed. Keep the journal open and retry.");
     }
 
     private void draw() {
+        clearDictation();
+        microphones.clear();
         dismissTour();
         dailyBar = null;
         Arrays.fill(tourAnchors, null);
@@ -803,6 +989,7 @@ public class JournalActivity extends Activity {
         if (note != null) {
             dailyBar = new DailyBar(this, screen, tourAnchors, period, this::finishWriting, () -> { if (dirty) save(); });
             stack.addView(dailyBar, new LinearLayout.LayoutParams(-1, -2));
+            if (dirty) dailyBar.saved(true, true);
         }
     }
 
@@ -836,14 +1023,28 @@ public class JournalActivity extends Activity {
         });
     }
 
+    // Give long labels their own line when several equal-width buttons would split words.
+    private boolean stackJournalActions() {
+        android.content.res.Configuration config = getResources().getConfiguration();
+        return config.fontScale >= 1.4f || config.screenWidthDp < 340;
+    }
+
+    private LinearLayout journalActions(LinearLayout parent) {
+        LinearLayout actions = row(parent);
+        if (stackJournalActions()) actions.setOrientation(LinearLayout.VERTICAL);
+        return actions;
+    }
+
     private void drawContent() {
-        LinearLayout header = row(fields);
+        LinearLayout header = journalActions(fields);
+        boolean stacked = header.getOrientation() == LinearLayout.VERTICAL;
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.enchiridion_mark);
-        header.addView(logo, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        if (!stacked) header.addView(logo, new LinearLayout.LayoutParams(dp(36), dp(36)));
         TextView title = label(header, "Enchiridion", 22, true);
-        title.setPadding(dp(8), 0, 0, 0);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        title.setPadding(stacked ? 0 : dp(8), 0, 0, 0);
+        title.setLayoutParams(stacked ? new LinearLayout.LayoutParams(-1, -2)
+            : new LinearLayout.LayoutParams(0, -2, 1));
         Button menu = actionButton("Menu");
         menu.setContentDescription("Open navigation and settings");
         menu.setOnClickListener(view -> menu());
@@ -878,22 +1079,29 @@ public class JournalActivity extends Activity {
             LocalDate start = period.start(date);
             label(fields, start.format(SHORT_DATE) + " – " + start.plusDays(6).format(SHORT_DATE), 15, false);
         }
-        LinearLayout statusRow = row(fields);
-        status = label(statusRow, note == null ? "Editing paused" : dirty ? SAVE_PENDING :
-            data.notes.contains(period.key(date)) ? "Saved on this phone" : "Empty entry", 13, false);
-        status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout statusRow = journalActions(fields);
+        status = label(statusRow, "", 13, false);
+        status.setMinHeight(dp(48));
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        updateSaveStatus(note == null ? "Editing paused" :
+            data.notes.contains(period.key(date)) ? "Saved on this phone" : "Empty entry");
+        status.setLayoutParams(stacked ? new LinearLayout.LayoutParams(-1, -2)
+            : new LinearLayout.LayoutParams(0, -2, 1));
         Button insights = actionButton("✦  Insights");
         insights.setContentDescription("Insights");
         tourAnchors[3] = insights;
         accent(insights);
         insights.setOnClickListener(v -> { if (!dirty || save()) offlineInsights(); });
         statusRow.addView(insights);
-        status.setTextColor(MUTED);
-        status.setOnClickListener(view -> { if (dirty) save(); });
-        LinearLayout nav = row(fields);
-        button(nav, "Previous", () -> open(period, period.shift(date, -1)));
-        button(nav, period == Period.DAY ? "Today" : "Current", () -> open(period, LocalDate.now()));
-        button(nav, "Next", () -> open(period, period.shift(date, 1)));
+        LinearLayout nav = journalActions(fields);
+        String unit = period.name().toLowerCase(java.util.Locale.ROOT);
+        button(nav, "Previous", () -> open(period, period.shift(date, -1)))
+            .setContentDescription("Previous " + unit);
+        Button current = button(nav, period == Period.DAY ? "Today" : "Current", () -> open(period, LocalDate.now()));
+        if (!daily) current.setContentDescription("Current " + unit);
+        button(nav, "Next", () -> open(period, period.shift(date, 1)))
+            .setContentDescription("Next " + unit);
+        periodShortcuts("top");
         if (note == null) {
             LinearLayout warning = section("This entry could not be read");
             label(warning, "The saved entry and any draft have been left untouched. You can still open another date.", 16, false);
@@ -907,6 +1115,28 @@ public class JournalActivity extends Activity {
             case QUARTER: quarterly(); break;
             case YEAR: yearly(); break;
         }
+        periodShortcuts("bottom");
+    }
+
+    // Keep the selected day, even if its week began in a different month.
+    // open() saves pending writing first and stays here if saving fails.
+    private void periodShortcuts(String position) {
+        LinearLayout shortcuts = row(fields);
+        // Period is ordered from Daily to Yearly, like the main menu.
+        Period[] levels = Period.values();
+        int current = period.ordinal();
+        if (current > 0) periodButton(shortcuts, levels[current - 1], "smaller", position);
+        if (current + 1 < levels.length) periodButton(shortcuts, levels[current + 1], "larger", position);
+    }
+
+    private void periodButton(LinearLayout shortcuts, Period destination, String direction, String position) {
+        LocalDate selectedDay = date;
+        String label = "Go to " + destination.label;
+        Button shortcut = button(shortcuts, label, () -> open(destination, selectedDay));
+        shortcut.setTag(direction + "-period-" + position);
+        String title = destination.title(selectedDay);
+        if (destination == Period.DAY) title += " " + selectedDay.getYear();
+        shortcut.setContentDescription(label + ", " + title);
     }
 
     private void calendar() {
@@ -995,8 +1225,10 @@ public class JournalActivity extends Activity {
             () -> calendarMonth(content, month.plusMonths(1), dialog));
         LinearLayout weekdays = row(content);
         for (DayOfWeek weekday : DayOfWeek.values()) {
-            String name = weekday.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault());
+            String name = weekday.getDisplayName(stackJournalActions() ? java.time.format.TextStyle.NARROW
+                : java.time.format.TextStyle.SHORT, Locale.getDefault());
             TextView day = label(weekdays, name, 12, true);
+            day.setContentDescription(weekday.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault()));
             day.setPadding(0, dp(7), 0, dp(4));
             day.setTextColor(MUTED);
             day.setGravity(Gravity.CENTER);
@@ -1043,7 +1275,7 @@ public class JournalActivity extends Activity {
         calendarReview(longer, Period.MONTH, month, month.format(DateTimeFormatter.ofPattern("MMM")), dialog);
         calendarReview(longer, Period.QUARTER, month, Period.QUARTER.title(month).split(" · ")[0], dialog);
         calendarReview(longer, Period.YEAR, month, Period.YEAR.title(month), dialog);
-        LinearLayout actions = row(content);
+        LinearLayout actions = journalActions(content);
         button(actions, "Jump to date", () -> {
             LocalDate initial = month.equals(date.withDayOfMonth(1)) ? date : month;
             DatePickerDialog picker = new DatePickerDialog(this, (view, year, monthIndex, day) -> {
@@ -1056,6 +1288,39 @@ public class JournalActivity extends Activity {
         });
         button(actions, "Go to today", () -> { dialog.dismiss(); open(Period.DAY, LocalDate.now()); });
         button(actions, "Close", dialog::dismiss);
+        if (month.equals(date.withDayOfMonth(1))) calendarNeighbours(content, dialog);
+    }
+
+    // Offer recorded days around the selected date, even across gaps of several years.
+    private void calendarNeighbours(LinearLayout content, Dialog dialog) {
+        LinearLayout links = journalActions(content);
+        LocalDate selected = date;
+        INSIGHT_WORK.execute(() -> {
+            EntryNeighbours entries;
+            try {
+                entries = new EntryNeighbours(data.dates(Period.DAY), selected,
+                    day -> data.hasEntry(Period.DAY, day));
+            } catch (RuntimeException unreadable) {
+                // Keep the calendar usable even if a stored date cannot be indexed.
+                return;
+            }
+            runOnUiThread(() -> {
+                // Changing months removes the old row. Never populate a closed or locked view.
+                if (locked || !resumed || !dialog.isShowing() || links.getParent() != content) return;
+                calendarEntryLink(links, dialog, "Earlier entry", entries.earlier);
+                calendarEntryLink(links, dialog, "Later entry", entries.later);
+            });
+        });
+    }
+
+    private void calendarEntryLink(LinearLayout links, Dialog dialog, String caption, LocalDate target) {
+        if (target == null) return;
+        button(links, caption + "\n" + target.format(EVENT_DATE), () -> {
+            if (locked || !resumed) return;
+            // open() blocks a failed save. Close the calendar so Retry is accessible.
+            dialog.dismiss();
+            open(Period.DAY, target);
+        });
     }
 
     private void calendarYear(LinearLayout content, LocalDate selected, Dialog dialog) {
@@ -1181,8 +1446,10 @@ public class JournalActivity extends Activity {
         background.addState(states[0], surface(GREEN, GREEN, 1, 13));
         background.addState(states[1], focusSurface(WASH, EDGE, 13));
         choice.setBackground(background);
-        RadioGroup.LayoutParams sizing = new RadioGroup.LayoutParams(0, -2, 1);
-        sizing.setMargins(dp(2), 0, dp(2), 0);
+        boolean stacked = group.getOrientation() == LinearLayout.VERTICAL;
+        RadioGroup.LayoutParams sizing = stacked ? new RadioGroup.LayoutParams(-1, -2)
+            : new RadioGroup.LayoutParams(0, -2, 1);
+        sizing.setMargins(dp(2), 0, dp(2), stacked ? dp(4) : 0);
         group.addView(choice, sizing);
         return choice;
     }
@@ -1209,9 +1476,10 @@ public class JournalActivity extends Activity {
     private void reflection(String title, String bodyLabel, String hint, String[][] questions) {
         LinearLayout card = tourSection(2, title);
         RadioGroup modes = new RadioGroup(this);
-        modes.setOrientation(LinearLayout.HORIZONTAL);
+        modes.setOrientation(stackJournalActions() ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         card.addView(modes, new LinearLayout.LayoutParams(-1, -2));
         RadioButton free = writingChoice(modes, "Free writing");
+        free.setTag("reflection/free");
         RadioButton prompts = writingChoice(modes, "Prompts");
         LinearLayout journal = column(), reminders = column();
         card.addView(journal);
@@ -1587,7 +1855,7 @@ public class JournalActivity extends Activity {
                 JSONObject social = note.optJSONObject("social");
                 String who = social == null ? "" : social.optString("who");
                 String detail = socialResult(note) == 1 ? "Yes" : "No";
-                logEntry(list, "Socialising · " + detail + (who.isEmpty() ? "" : " · " + who), this::socialEditor);
+                logEntry(list, "Socialising", detail + (who.isEmpty() ? "" : " · " + who), "", this::socialEditor);
                 continue;
             }
             JSONArray entries = array(note, key);
@@ -1600,21 +1868,108 @@ public class JournalActivity extends Activity {
                 String name = food ? kind : trackerName(key);
                 String detail = entry.optString("value") + (food ? "" : " " + entry.optString("unit", unit(key)));
                 String time = entry.optString("time");
-                logEntry(list, name + " · " + detail + (time.isEmpty() ? "" : "   " + time),
+                logEntry(list, name, detail, time,
                     () -> record(key, position, kind));
             }
         }
-        if (list.getChildCount() > 0) {
-            label(card, "Logged entries", 15, true).setPadding(0, dp(12), 0, dp(4));
-            card.addView(list);
-        }
+        if (list.getChildCount() == 0) return;
+
+        LinearLayout group = column();
+        card.addView(group);
+        LinearLayout heading = row(group);
+        heading.setPadding(dp(2), dp(18), dp(2), dp(9));
+        TextView title = label(heading, "Logged entries", 17, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        TextView count = label(heading, String.valueOf(list.getChildCount()), 13, true);
+        count.setTextColor(GREEN);
+        count.setBackground(surface(WASH, WASH, 0, 20));
+        count.setPadding(dp(10), dp(2), dp(10), dp(2));
+        count.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        title.setContentDescription("Logged entries, " + list.getChildCount());
+        addLoggedShortcut(card, title, list.getChildCount());
+
+        // Use one continuous surface. Dividers do not create extra focus stops.
+        list.setBackground(surface(0xfff3f8f3, 0xffb0c8b8, 1, 15));
+        list.setClipToOutline(true);
+        GradientDrawable divider = new GradientDrawable();
+        divider.setColor(0xffc8dbce);
+        divider.setSize(1, dp(1));
+        list.setDividerDrawable(divider);
+        list.setDividerPadding(dp(14));
+        list.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        group.addView(list);
     }
 
-    private void logEntry(LinearLayout list, String text, Runnable edit) {
-        Button entry = button(list, text, edit);
-        entry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        entry.setTextSize(14);
-        entry.setContentDescription("Edit " + text);
+    // Skip the tracker grid when the user just wants to review an earlier log.
+    private void addLoggedShortcut(LinearLayout card, TextView destination, int count) {
+        TextView heading = (TextView)tourAnchors[1];
+        String summary = count + (count == 1 ? " entry" : " entries");
+        Button shortcut = actionButton(summary + " ↓");
+        shortcut.setTextSize(14);
+        shortcut.setContentDescription("Jump to logged entries, " + count);
+        shortcut.setOnClickListener(view -> {
+            if (dailyBar != null && destination.isAttachedToWindow()) dailyBar.showLoggedEntries(destination);
+        });
+
+        // Measure the labels with the current font, including Android's large-text scaling.
+        int width = getResources().getConfiguration().screenWidthDp;
+        float required = heading.getPaint().measureText(heading.getText().toString())
+            + shortcut.getPaint().measureText(shortcut.getText().toString()) + dp(36);
+        if (required > dp(width) - dp(64)) {
+            card.addView(shortcut, 1, new LinearLayout.LayoutParams(-1, -2));
+            return;
+        }
+        card.removeView(heading);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dp(6));
+        heading.setPadding(0, 0, dp(8), 0);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(shortcut, new LinearLayout.LayoutParams(-2, -2));
+        card.addView(header, 0);
+    }
+
+    private void logEntry(LinearLayout list, String name, String detail, String time, Runnable edit) {
+        // The whole row is one button. TalkBack should never have to navigate
+        // through the icon, time and value separately to reach the editor.
+        LinearLayout entry = new LinearLayout(this) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        entry.setGravity(Gravity.CENTER_VERTICAL);
+        entry.setMinimumHeight(dp(56));
+        entry.setPadding(dp(14), dp(10), dp(14), dp(10));
+        entry.setBackground(new android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(0x2419634f), focusSurface(0, 0, 12), null));
+        entry.setContentDescription("Edit " + name + " · " + detail + (time.isEmpty() ? "" : " · " + time));
+        entry.setFocusable(true);
+        entry.setOnClickListener(v -> edit.run());
+        list.addView(entry);
+
+        LinearLayout text = column();
+        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        entry.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout caption = row(text);
+        TextView tracker = label(caption, name, 15, true);
+        tracker.setTextColor(GREEN);
+        tracker.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        if (!time.isEmpty()) {
+            // Allow room for the full tracker name on narrow displays and at large text sizes.
+            boolean stack = getResources().getConfiguration().fontScale > 1.6f
+                || getResources().getConfiguration().screenWidthDp < 340 || time.length() > 8;
+            TextView clock = label(stack ? text : caption, time, 13, false);
+            clock.setTextColor(MUTED);
+            clock.setFontFeatureSettings("tnum");
+            if (!stack) clock.setPaddingRelative(dp(8), 0, 0, 0);
+        }
+        TextView value = label(text, detail, 15, false);
+        value.setPadding(0, dp(2), 0, 0);
+        ImageView pencil = new ImageView(this);
+        pencil.setImageResource(R.drawable.logged_edit);
+        pencil.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(dp(18), dp(18));
+        icon.setMarginStart(dp(12));
+        entry.addView(pencil, icon);
     }
 
     private void socialEditor() {
@@ -2200,7 +2555,9 @@ public class JournalActivity extends Activity {
         java.util.concurrent.FutureTask<Void> pending;
         int generation;
         Spinner type;
-        Button dateToggle, fromButton, toButton;
+        Button dateToggle, fromButton, toButton, clearDates, clearFilters;
+        TextView rangeSummary;
+        final DateTimeFormatter dateFormat = DateTimeFormatter.ofPattern("d MMM uuuu");
         LinearLayout dates;
         LocalDate from, to;
         boolean submitted;
@@ -2213,32 +2570,84 @@ public class JournalActivity extends Activity {
             names[0] = "All entries";
             for (Period p : Period.values()) names[p.ordinal() + 1] = p.label;
             type = picker(row, "Entry type", names);
-            type.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
+            boolean stacked = getResources().getConfiguration().fontScale >= 1.4f;
+            if (stacked) row.setOrientation(LinearLayout.VERTICAL);
+            type.setMinimumHeight(dp(48));
+            type.setLayoutParams(stacked ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1));
             type.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 public void onNothingSelected(AdapterView<?> parent) {}
                 public void onItemSelected(AdapterView<?> parent, View v, int index, long id) {
                     if (chosen == index) return;
                     chosen = index;
+                    showFilters();
                     if (submitted) submit();
                 }
             });
             dateToggle = actionButton("Dates");
-            row.addView(dateToggle);
+            row.addView(dateToggle, new LinearLayout.LayoutParams(stacked ? -1 : -2, -2));
+            rangeSummary = label(content, "", 15, true);
+            rangeSummary.setTextColor(GREEN);
+            clearFilters = button(content, "Clear filters", this::clearFilters);
             dates = column();
             content.addView(dates);
             dates.setVisibility(View.GONE);
             dateToggle.setOnClickListener(v -> {
                 boolean expand = dates.getVisibility() != View.VISIBLE;
                 dates.setVisibility(expand ? View.VISIBLE : View.GONE);
-                dateToggle.setText(expand ? "Hide dates" : from != null || to != null ? "Dates •" : "Dates");
+                showFilters();
             });
+            LinearLayout presets = row(dates);
+            if (stacked) presets.setOrientation(LinearLayout.VERTICAL);
+            button(presets, "Last 7 days", () -> recentDays(7));
+            button(presets, "Last 30 days", () -> recentDays(30));
             LinearLayout range = row(dates);
+            if (stacked) range.setOrientation(LinearLayout.VERTICAL);
             fromButton = button(range, "From", () -> chooseDate(true));
             toButton = button(range, "To", () -> chooseDate(false));
             fromButton.setContentDescription("From date");
             toButton.setContentDescription("To date");
-            button(dates, "Clear dates", () -> { from = null; to = null; refreshRange(); });
+            clearDates = button(dates, "Clear dates", () -> { from = null; to = null; refreshRange(); });
+            showFilters();
             label(dates, "Includes reviews that overlap these dates.", 13, false).setTextColor(MUTED);
+        }
+
+        // The dates are inclusive. Keep the range visible even after the
+        // date controls are closed, so a narrow search is easy to spot.
+        void showFilters() {
+            boolean open = dates.getVisibility() == View.VISIBLE;
+            boolean limited = from != null || to != null;
+            dateToggle.setText(open ? "Hide dates" : "Dates");
+            clearDates.setVisibility(limited ? View.VISIBLE : View.GONE);
+            clearFilters.setVisibility((limited || chosen != 0) && !open ? View.VISIBLE : View.GONE);
+            rangeSummary.setVisibility(limited && !open ? View.VISIBLE : View.GONE);
+            if (!limited) {
+                rangeSummary.setText("");
+            } else if (from == null) {
+                rangeSummary.setText("Through " + to.format(dateFormat));
+            } else if (to == null) {
+                rangeSummary.setText("From " + from.format(dateFormat));
+            } else if (from.equals(to)) {
+                rangeSummary.setText("On " + from.format(dateFormat));
+            } else {
+                rangeSummary.setText(from.format(dateFormat) + " to " + to.format(dateFormat));
+            }
+        }
+
+        void recentDays(int count) {
+            to = LocalDate.now();
+            from = to.minusDays(count - 1L);
+            dates.setVisibility(View.GONE);
+            refreshRange();
+        }
+
+        void clearFilters() {
+            // Keep the words and rerun only a search the user already submitted.
+            chosen = 0;
+            type.setSelection(0);
+            from = null;
+            to = null;
+            refreshRange();
         }
 
         void chooseDate(boolean start) {
@@ -2256,9 +2665,11 @@ public class JournalActivity extends Activity {
         }
 
         void refreshRange() {
-            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("d MMM uuuu");
-            fromButton.setText(from == null ? "From" : "From\n" + from.format(fmt));
-            toButton.setText(to == null ? "To" : "To\n" + to.format(fmt));
+            fromButton.setText(from == null ? "From" : "From\n" + from.format(dateFormat));
+            toButton.setText(to == null ? "To" : "To\n" + to.format(dateFormat));
+            fromButton.setContentDescription(from == null ? "From date" : "From date, " + from.format(dateFormat));
+            toButton.setContentDescription(to == null ? "To date" : "To date, " + to.format(dateFormat));
+            showFilters();
             if (submitted) submit();
         }
 
@@ -2358,7 +2769,7 @@ public class JournalActivity extends Activity {
                     JournalSearch search = new JournalSearch(phrase);
                     search.scan(source, filter, first, last);
                     if (!Thread.currentThread().isInterrupted()) runOnUiThread(() -> {
-                        if (active(run)) display(search, 0);
+                        if (active(run)) display(search, 0, false);
                     });
                 } catch (RuntimeException failure) {
                     runOnUiThread(() -> {
@@ -2372,22 +2783,56 @@ public class JournalActivity extends Activity {
 
         boolean active(int run) { return run == generation && !locked && dialog.isShowing() && !isDestroyed(); }
 
-        void display(JournalSearch search, int start) {
+        static final int PAGE_SIZE = 20;
+
+        void display(JournalSearch search, int start, boolean turningPage) {
             results.removeAllViews();
-            int count = search.hits.size(), end = Math.min(start + 20, count);
+            int count = search.hits.size(), end = Math.min(start + PAGE_SIZE, count);
             statusLine.setText(count == 0 ? "No matching entries" : count == 1 ? "1 entry" : count + " entries");
             if (search.unreadable > 0) {
                 String warning = search.unreadable == 1 ? "1 entry couldn’t be read." : search.unreadable + " entries couldn’t be read.";
                 label(results, warning, 14, true).setTextColor(0xff873522);
             }
-            if (count > 20) {
-                LinearLayout pages = row(results);
-                button(pages, "Previous", () -> display(search, start - 20)).setEnabled(start > 0);
-                label(pages, (start + 1) + "–" + end, 14, true);
-                button(pages, "Next", () -> display(search, end)).setEnabled(end < count);
+            TextView heading = null;
+            if (count > PAGE_SIZE) {
+                heading = label(results, "Results " + (start + 1) + "–" + end + " of " + count, 16, true);
+                heading.setFocusableInTouchMode(true);
+                if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+                pageButtons(search, start, end, false);
             }
             for (int i = start; i < end; i++) result(search, search.hits.get(i));
-            scroll.scrollTo(0, 0);
+            if (heading != null) pageButtons(search, start, end, true);
+            if (turningPage && heading != null) focusPage(heading);
+            else scroll.scrollTo(0, 0);
+        }
+
+        // Reuse the same matches at both ends of the list. No second scan is needed.
+        void pageButtons(JournalSearch search, int start, int end, boolean bottom) {
+            LinearLayout pages = row(results);
+            if (getResources().getConfiguration().fontScale >= 1.4f) pages.setOrientation(LinearLayout.VERTICAL);
+            Button previous = button(pages, "Previous", () -> display(search, start - PAGE_SIZE, true));
+            Button next = button(pages, "Next", () -> display(search, end, true));
+            String position = bottom ? ", end of page" : ", start of page";
+            previous.setContentDescription("Previous results" + position);
+            next.setContentDescription("Next results" + position);
+            previous.setEnabled(start > 0);
+            next.setEnabled(end < search.hits.size());
+        }
+
+        // After layout, return keyboard and screen reader users to the new range.
+        void focusPage(TextView heading) {
+            int run = generation;
+            heading.post(() -> {
+                if (!active(run) || heading.getParent() != results) return;
+                heading.requestFocus();
+                scroll.scrollTo(0, results.getTop() + heading.getTop());
+                android.view.accessibility.AccessibilityManager manager =
+                    getSystemService(android.view.accessibility.AccessibilityManager.class);
+                if (manager != null && manager.isTouchExplorationEnabled()) {
+                    heading.performAccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+                }
+            });
         }
 
         void result(JournalSearch search, JournalSearch.Hit hit) {
@@ -2452,14 +2897,14 @@ public class JournalActivity extends Activity {
         drawerAction(panel, drawer, "Report drafts", this::savedReports);
         if (PatientPdf.remainingMillis() > 0)
             drawerAction(panel, drawer, "PDF access", this::pdfAccess);
-        if (!offlinePilot()) {
+        if (!localJournalOnly()) {
             PracticeTrials.menu(getPackageName(), (title, activity) ->
                 drawerAction(panel, drawer, title, () -> {
                     if (resumed && !locked && (!dirty || save()))
                         startActivity(new Intent(this, activity));
                 }));
         }
-        if (!offlinePilot()) {
+        if (!localJournalOnly()) {
             drawerAction(panel, drawer, "Ask My Journal", () -> askJournal(null, null));
             drawerAction(panel, drawer, "AI summaries", this::aiSummaries);
         }
@@ -2473,6 +2918,7 @@ public class JournalActivity extends Activity {
             if (period != Period.DAY) open(Period.DAY, date);
             if (period == Period.DAY) tour(0);
         });
+        drawerAction(panel, drawer, "Accessibility", this::accessibilitySettings);
         drawerAction(panel, drawer, "Privacy and data", this::privacyGuide);
         drawerAction(panel, drawer, "Help and troubleshooting", this::journalHelp);
         drawerAction(panel, drawer, "Measurements", this::measurementSettings);
@@ -2495,6 +2941,18 @@ public class JournalActivity extends Activity {
 
     private void drawerAction(LinearLayout panel, Dialog drawer, String label, Runnable action) {
         button(panel, label, () -> { drawer.dismiss(); action.run(); });
+    }
+
+    // The Personal and connected previews share the release package name.
+    // Check the installed permission so Personal never offers online actions.
+    private boolean localJournalOnly() {
+        return offlinePilot() || ((getPackageName().equals("au.equinoxsolstice.enchiridion")
+            || getPackageName().equals("au.equinoxsolstice.enchiridion.personal.journalqa")
+            || getPackageName().equals("au.equinoxsolstice.enchiridion.migration.password")
+            || getPackageName().equals("au.equinoxsolstice.enchiridion.migration.key")
+            || getPackageName().equals("au.equinoxsolstice.enchiridion.migration.drive"))
+            && checkSelfPermission(android.Manifest.permission.INTERNET)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
 
     private boolean offlinePilot() {
@@ -2545,7 +3003,7 @@ public class JournalActivity extends Activity {
         local.setTextColor(GREEN);
         local.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button ai = button(footer, "AI summaries", () -> { dialog.dismiss(); aiSummaries(null, true); });
-        if (offlinePilot()) ai.setVisibility(View.GONE);
+        if (localJournalOnly()) ai.setVisibility(View.GONE);
         ai.setTextSize(14);
         ai.setPadding(dp(4), dp(5), dp(4), dp(5));
         dialog.setContentView(sheet);
@@ -2708,7 +3166,7 @@ public class JournalActivity extends Activity {
                     label(card,yearFigures(history,year,name),16,true).setTextColor(GREEN);
                     label(card,year.events.size()+" milestone days · "+year.writing.size()+" days with free writing",14,false);
                     for (Discovery d : year.comparisons.values()) {
-                        if (d.direction == 0) continue;
+                        if (!DiscoveryGuide.hasFinding(d)) continue;
                         label(card,d.headline()+" · "+d.pairs.size()+" pairs"+(d.exception ? " · Exceptions" : ""),14,false);
                     }
                     button(card,"Explore "+y,() -> exploreYear(history,index,name,overview));
@@ -2733,6 +3191,8 @@ public class JournalActivity extends Activity {
             if (d.pairs.isEmpty()) continue;
             button(body,d.kind.title+" · "+d.pairs.size()+(d.pairs.size()==1 ? " pair" : " pairs"),() -> discoveryEvidence(d));
             label(body,d.headline(),14,false);
+            if (!d.coverageNote().isEmpty()) label(body, d.coverageNote(), 14, false);
+            if (d.reversesOverTime()) label(body, DiscoveryGuide.summary(d), 14, true);
             if (d.exception) label(body,"Exception or tie\n"+pairText(d,d.lowExample)+"\n"+pairText(d,d.highExample),14,false);
         }
         if (year.span.logged > 0) {
@@ -2755,7 +3215,9 @@ public class JournalActivity extends Activity {
         Set<LocalDate> selected = new TreeSet<>();
         if (!year.writing.isEmpty()) {
             LinearLayout writing = disclosure(body,"Choose free writing","Hide writing dates");
-            label(writing,"Select dates to read here. Only checked dates can be added to a question.",14,false);
+            label(writing, localJournalOnly()
+                ? "Select dates to read your writing on this phone."
+                : "Select dates to read here. Only checked dates can be added to a question.", 14, false);
             for (LocalDate date : year.writing) {
                 CheckBox choice = checkbox(writing,date.format(EVENT_DATE),false);
                 choice.setMinHeight(dp(48));
@@ -2773,7 +3235,7 @@ public class JournalActivity extends Activity {
                 } catch (RuntimeException error) { message("Couldn’t read selected dates."); }
             });
         }
-        if (!offlinePilot() && (year.span.logged > 0 || !year.writing.isEmpty()))
+        if (!localJournalOnly() && (year.span.logged > 0 || !year.writing.isEmpty()))
             button(body,"Ask about this year",() -> yearQuestion(history,index,name,new TreeSet<>(selected)));
         discoverySheet("Explore "+year.span.start.getYear(),body,"Back");
     }
@@ -2959,20 +3421,20 @@ public class JournalActivity extends Activity {
             }
             runOnUiThread(() -> {
                 if (!dialogs.contains(panel) || isDestroyed() || isFinishing()) return;
-                boolean found = checks.stream().anyMatch(check -> check.direction != 0);
+                boolean found = checks.stream().anyMatch(DiscoveryGuide::hasFinding);
                 state.setText(found ? "Possible patterns · Tap to inspect" : "No clear pattern yet");
                 for (Discovery check : checks) {
-                    if (check.direction == 0) continue;
+                    if (!DiscoveryGuide.hasFinding(check)) continue;
                     Button result = button(list, check.headline(), () -> discoveryEvidence(check));
                     result.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                    label(list, pairCount(check), 14, false).setTextColor(MUTED);
+                    label(list, pairCount(check) + "\n" + DiscoveryGuide.summary(check), 14, false).setTextColor(MUTED);
                 }
                 if (checks.isEmpty()) label(list, "Enable a pair of trackers in Trackers and targets to look for patterns.", 15, false);
-                if (!found && !checks.isEmpty()) label(list, "Try a longer period. Missing logs aren’t treated as zero.", 15, false);
+                if (!found && !checks.isEmpty()) label(list, "Only matched logs count. Tap a comparison to inspect its dates.", 15, false);
                 for (Discovery check : checks) {
-                    if (check.direction != 0) continue;
+                    if (DiscoveryGuide.hasFinding(check)) continue;
                     button(list, check.kind.title, () -> discoveryEvidence(check));
-                    label(list, check.headline() + " · " + check.pairs.size() + " matched", 13, false).setTextColor(MUTED);
+                    label(list, pairCount(check) + "\n" + DiscoveryGuide.summary(check), 14, false).setTextColor(MUTED);
                 }
                 NavigableSet<LocalDate> datesWithEvents = overview.events.tailSet(start, true);
                 if (!datesWithEvents.isEmpty()) {
@@ -3031,13 +3493,19 @@ public class JournalActivity extends Activity {
         label(content, check.start.format(EVENT_DATE) + " – " + check.end.format(EVENT_DATE), 14, true).setTextColor(GREEN);
         label(content, check.headline(), 18, true);
         label(content, pairCount(check), 15, false).setTextColor(MUTED);
+        if (!check.coverageNote().isEmpty()) label(content, check.coverageNote(), 14, false);
+        if (check.reversesOverTime()) {
+            label(content, DiscoveryGuide.summary(check), 15, true);
+            label(content, DiscoveryGuide.halfEvidence(check, true), 15, false);
+            label(content, DiscoveryGuide.halfEvidence(check, false), 15, false);
+        }
         AlertDialog detail = discoverySheet(check.kind.title, content, "Back");
         if (check.enough) {
             LinearLayout chart = column();
             chart.setBackground(surface(0xffe3f0e8, 0xffc6ded0, 1, 15));
             chart.setPadding(dp(12), dp(8), dp(12), dp(8));
             content.addView(chart);
-            label(chart, "Median " + check.kind.outcome.toLowerCase(Locale.ROOT), 15, true);
+            label(chart, (check.reversesOverTime() ? "Overall median " : "Median ") + check.kind.outcome.toLowerCase(Locale.ROOT), 15, true);
             for (boolean upper : new boolean[]{false, true}) {
                 List<Discovery.Pair> group = upper ? check.high : check.low;
                 double value = upper ? check.highMedian : check.lowMedian;
@@ -3055,9 +3523,7 @@ public class JournalActivity extends Activity {
                 label(content, pairText(check, check.highExample), 14, false).setPadding(0, dp(5), 0, dp(4));
             }
         } else {
-            label(content, "At least three matches in each group are needed. " + (check.kind.lag == 0
-                ? "Log sleep and mood on the same date." : "Log " + check.kind.input.toLowerCase(Locale.ROOT)
-                    + " and then " + check.kind.outcome.toLowerCase(Locale.ROOT) + " the very next day."), 15, false);
+            label(content, DiscoveryGuide.summary(check), 15, false);
         }
         label(content, "Each match counts once. Gaps are unknown. A pattern doesn’t explain its cause.", 14, false);
         if (!check.pairs.isEmpty()) {
@@ -3070,8 +3536,8 @@ public class JournalActivity extends Activity {
                 + format(check.kind.inputGap) + (check.kind == Discovery.Kind.SLEEP ? " hours. " : " minutes. "))
             + "The daily rating is the average of that day’s logs. Its group median (middle value) must differ by at least "
             + format(check.kind.ratingGap) + " points. These are rough guides, not a statistical test.", 14, false);
-        if (!offlinePilot() && check.direction != 0) button(content, "Preview AI interpretation", () -> discoveryPreview(detail, check));
-        if (!offlinePilot() && check.direction != 0) button(content, "Ask about this discovery", () -> askJournal(check, null));
+        if (!localJournalOnly() && check.direction != 0) button(content, "Preview AI interpretation", () -> discoveryPreview(detail, check));
+        if (!localJournalOnly() && check.direction != 0) button(content, "Ask about this discovery", () -> askJournal(check, null));
     }
 
     private void discoveryRows(LinearLayout rows, Discovery check, int end) {
@@ -3085,7 +3551,7 @@ public class JournalActivity extends Activity {
     }
 
     private void askJournal(Discovery finding, JSONObject previous) {
-        if (offlinePilot()) return;
+        if (localJournalOnly()) return;
         if (locked || (dirty && !save())) return;
         LinearLayout content = form();
         boolean follow = previous != null;
@@ -3351,7 +3817,7 @@ public class JournalActivity extends Activity {
     }
 
     private void aiSummaries(JSONObject newest, boolean quick) {
-        if (offlinePilot()) return;
+        if (localJournalOnly()) return;
         LinearLayout content = form();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -3534,6 +4000,13 @@ public class JournalActivity extends Activity {
 
     java.util.function.LongSupplier elapsed = SystemClock::elapsedRealtime;
 
+    // Keep Cancel request and Close in the fixed dialog footer. Scrolling the preview,
+    // enlarging text or receiving a progress message cannot move Cancel out of reach.
+    private void requestPending(AlertDialog dialog, boolean busy) {
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(busy ? View.VISIBLE : View.GONE);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setVisibility(busy ? View.GONE : View.VISIBLE);
+    }
+
     private void directControls(LinearLayout content, AlertDialog overview, AlertDialog dialog, AiSummarySource.Preview preview, boolean quick, int habitDays) {
         String id = chat.store.activeId();
         JSONObject registration;
@@ -3557,14 +4030,18 @@ public class JournalActivity extends Activity {
         picker.setMinimumHeight(dp(52));
         content.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         Button send = button(content, quick ? "Send entire journal" : "Send to ChatGPT", () -> {});
+        dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "Cancel request", (ignored, which) -> {
+            chat.cancel();
+            if (send.getVisibility() == View.VISIBLE)
+                message("Cancelled. Anything already sent cannot be recalled.");
+        });
         Button usage = button(content, "Manage usage", this::manageChatGptUsage);
         label(content, "Check your balance with the same account. Opening usage settings sends no journal data.", 14, false);
         TextView support = label(content, "", 14, false);
         support.setVisibility(View.GONE);
-        Button cancel = button(content, "Cancel request", () -> { chat.cancel(); dialog.dismiss(); });
         android.graphics.drawable.Drawable defaultSend = send.getBackground();
         Consumer<String> showFailure = code -> {
-            cancel.setVisibility(View.GONE);
+            requestPending(dialog, false);
             usage.setEnabled(true);
             boolean expired = "sign_in_required".equals(code) || "plan_permission_required".equals(code);
             boolean sending = send.getVisibility() == View.VISIBLE;
@@ -3601,7 +4078,7 @@ public class JournalActivity extends Activity {
             }
         };
         accent(send);
-        picker.setVisibility(View.GONE); send.setVisibility(View.GONE); cancel.setVisibility(View.GONE);
+        picker.setVisibility(View.GONE); send.setVisibility(View.GONE);
         Runnable loadModels = () -> {
             if (!dialog.isShowing() || !id.equals(chat.store.activeId()) || !aiSettings().getBoolean("enabled", false)) return;
             reconnect.setVisibility(View.GONE);
@@ -3614,14 +4091,14 @@ public class JournalActivity extends Activity {
             }
             load.setEnabled(false);
             usage.setEnabled(false);
-            cancel.setVisibility(View.VISIBLE);
+            requestPending(dialog, true);
             support.setVisibility(View.GONE);
             notice.setText("Loading models… No journal data sent.");
             chat.models(id, choices -> {
                 if (!dialog.isShowing()) return;
                 load.setVisibility(View.GONE);
                 usage.setEnabled(true);
-                cancel.setVisibility(View.GONE);
+                requestPending(dialog, false);
                 picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices.names));
                 String selected = (String) picker.getTag();
                 int last = choices.slugs.indexOf(selected == null ? aiSettings().getString("model/" + id, "") : selected);
@@ -3639,7 +4116,7 @@ public class JournalActivity extends Activity {
                     }
                     picker.setTag(choices.slugs.get(index));
                     retryNote.setVisibility(View.GONE);
-                    send.setEnabled(false); picker.setEnabled(false); cancel.setVisibility(View.VISIBLE);
+                    send.setEnabled(false); picker.setEnabled(false); requestPending(dialog, true);
                     usage.setEnabled(false);
                     support.setVisibility(View.GONE);
                     notice.setText("Waiting for ChatGPT…");
@@ -3647,7 +4124,11 @@ public class JournalActivity extends Activity {
                         if (preview.requests.count > 1) notice.setText("Reviewing journal · Request " + number + " of " + preview.requests.count);
                     }, reply -> {
                         if (!dialog.isShowing() || !aiSettings().getBoolean("enabled", false)) return;
-                        cancel.setVisibility(View.GONE);
+                        if (!id.equals(chat.store.activeId()) || elapsed.getAsLong() >= deadline) {
+                            showFailure.accept("preview_expired");
+                            return;
+                        }
+                        requestPending(dialog, false);
                         try {
                             JSONObject entry = new JSONObject();
                             put(entry, "date", LocalDate.now().toString());
@@ -3682,7 +4163,10 @@ public class JournalActivity extends Activity {
         load.setOnClickListener(v -> loadModels.run());
         // Renew access in this preview. Only the Send button can submit it.
         reconnect.setOnClickListener(v -> promptChatConnection(registration, loadModels));
-        if (quick || habitDays > 0) dialog.setOnShowListener(ignored -> loadModels.run());
+        dialog.setOnShowListener(ignored -> {
+            requestPending(dialog, false);
+            if (quick || habitDays > 0) loadModels.run();
+        });
     }
 
     private void enableAiSummaries(AlertDialog overview) {
@@ -3862,7 +4346,9 @@ public class JournalActivity extends Activity {
                     label(section, ReplyText.render(part.getValue()), 15, false);
                 }
             }
-            accent(button(content, "Ask a follow-up", () -> askJournal(null, summary)));
+            if (!localJournalOnly()) accent(button(content, "Ask a follow-up", () -> askJournal(null, summary)));
+        } else if (localJournalOnly() && !summary.optBoolean("fictional")) {
+            label(content, ReplyText.render(summary.optString("text")), 16, false);
         } else if (summary.optBoolean("fictional")) {
             label(content, "Fictional data only. This is not a finding about you.", 15, true);
             label(content, ReplyText.render(summary.optString("text")), 16, false);
@@ -3879,7 +4365,7 @@ public class JournalActivity extends Activity {
             .setNegativeButton("Close", null).setNeutralButton("Delete summary", (ignored, action) ->
                 showDialog(new AlertDialog.Builder(this).setTitle("Delete this summary?")
                     .setNegativeButton("Cancel", null).setPositiveButton("Delete", (dialog, which) -> {
-                        if (!aiSettings().getBoolean("enabled", false)) return;
+                        if (!localJournalOnly() && !aiSettings().getBoolean("enabled", false)) return;
                         try {
                             if (writePreference(() -> {
                                 JSONArray summaries = savedAiSummaries();
@@ -3904,7 +4390,14 @@ public class JournalActivity extends Activity {
         field.setSaveEnabled(false);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(length)});
+        // Reject an overlong paste as a single edit. A partial question or
+        // password could otherwise look complete after Android clips the text.
+        field.setFilters(new InputFilter[]{(source, start, end, previous, from, to) -> {
+            int available = length - (previous.length() - (to - from));
+            if (end - start <= available) return null;
+            field.post(() -> field.setError("Too long. The edit was left out. Limit " + length + " characters."));
+            return previous.subSequence(from, to);
+        }});
     }
 
     private void appointment() {
@@ -3916,7 +4409,9 @@ public class JournalActivity extends Activity {
         EditText concerns = input(content, "My priorities", false);
         EditText questions = input(content, "Questions to ask (optional)", false);
         for (EditText field : new EditText[]{who, purpose, concerns, questions}) reportPrivateField(field, 1500);
-        label(content, "Choose dates and optionally compare the preceding equal period.", 14, false);
+        label(content, "Quick ranges end today and reset the visit and comparison.", 14, false);
+        LinearLayout presets = row(content);
+        if (getResources().getConfiguration().fontScale >= 1.4f) presets.setOrientation(LinearLayout.VERTICAL);
         LocalDate today = LocalDate.now();
         LocalDate[] range = {today.minusDays(29), today};
         LocalDate[] previous = {null};
@@ -3945,10 +4440,15 @@ public class JournalActivity extends Activity {
             compare.setChecked(true); refreshDates.run();
         }));
         content.addView(compare);
-        button(content, "Reset to last 30 days", () -> {
-            previous[0] = null; range[0] = today.minusDays(29); range[1] = today;
-            compare.setChecked(false); refreshDates.run();
-        });
+        for (int days : new int[]{7, 30, 90}) {
+            button(presets, days + " days", () -> {
+                previous[0] = null;
+                range[0] = ReportPreview.firstDay(today, days);
+                range[1] = today;
+                compare.setChecked(false);
+                refreshDates.run();
+            });
+        }
         label(content, "Optional trackers · no journal text or notes", 15, true);
         label(content, "Select only measurements relevant to your practitioner. Food includes counts, and socialising includes the percentage of logged days with contact. Custom tracker names may be personal.", 14, false);
         Map<String, CheckBox> options = new LinkedHashMap<>();
@@ -3959,8 +4459,18 @@ public class JournalActivity extends Activity {
                 names.put("Food/Snack", "Snacks");
             } else names.put(key, trackerName(key));
         }
+        Button clear = button(content, "Clear selected trackers", () -> {
+            for (CheckBox option : options.values()) option.setChecked(false);
+        });
+        clear.setVisibility(View.GONE);
         for (Map.Entry<String, String> item : names.entrySet()) {
             CheckBox box = new CheckBox(this);
+            box.setOnCheckedChangeListener((changed, selected) -> {
+                int count = 0;
+                for (CheckBox option : options.values()) if (option.isChecked()) count++;
+                clear.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+                clear.setText("Clear selected trackers (" + count + ")");
+            });
             box.setText(item.getValue());
             box.setTextColor(INK);
             box.setMinHeight(dp(48));
@@ -4003,7 +4513,13 @@ public class JournalActivity extends Activity {
                 String detail = PractitionerReport.evidence(selectedWindow, selected, this::reportValue);
                 if (earlierWindow != null) detail += "\nEarlier period\n" + PractitionerReport.evidence(earlierWindow, selected, this::reportValue);
                 LinearLayout records = form();
-                label(records, "Selected dated measurements only. These are not added to your shared copy.", 15, false);
+                label(records, "Days logged", 18, true);
+                label(records, "This chart and the dated logs stay in this preview. Only the edited text goes into your PDF.", 15, false);
+                for (String key : selected.keySet()) {
+                    label(records, selected.get(key), 16, true).setPadding(0, dp(10), 0, 0);
+                    reportCoverage(records, selectedWindow, key, "Selected");
+                    if (earlierWindow != null) reportCoverage(records, earlierWindow, key, "Earlier");
+                }
                 label(records, detail, 15, false);
                 ScrollView view = new ScrollView(this); view.addView(records);
                 showDialog(new AlertDialog.Builder(this).setTitle("Dated evidence").setView(view)
@@ -4011,6 +4527,19 @@ public class JournalActivity extends Activity {
             };
             reportEditor(who.getText().toString().trim(), report.toString(), null, evidence, form::dismiss);
         });
+    }
+
+    private void reportCoverage(LinearLayout records, PractitionerReport.Window window,
+                                String key, String periodLabel) {
+        ReportPreview coverage = new ReportPreview(window, key);
+        label(records, periodLabel + " · " + coverage.caption(), 14, false);
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(coverage.days);
+        bar.setProgress(coverage.logged);
+        bar.setProgressTintList(ColorStateList.valueOf(GREEN));
+        // The caption already provides the exact values to screen readers.
+        bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        records.addView(bar, new LinearLayout.LayoutParams(-1, dp(12)));
     }
 
     private void reportDate(LocalDate initial, LocalDate max, Consumer<LocalDate> chosen) {
@@ -4077,6 +4606,8 @@ public class JournalActivity extends Activity {
                 long seconds = (PatientPdf.remainingMillis() + 999) / 1000;
                 stop.setEnabled(seconds > 0);
                 if (seconds == 0) {
+                    // Announce expiry once instead of reading every tick aloud.
+                    time.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                     time.setText("No PDF is available for new reads.");
                     return;
                 }
@@ -4084,6 +4615,12 @@ public class JournalActivity extends Activity {
                 time.postDelayed(this, 1000);
             }
         };
+        // Locking can hide the dialog for longer than a tick. Always read
+        // the original deadline on return, without starting a second timer.
+        time.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+            time.removeCallbacks(countdown);
+            if (focused) countdown.run();
+        });
         stop.setOnClickListener(view -> {
             time.removeCallbacks(countdown);
             PatientPdf.discard(this);
@@ -4122,7 +4659,60 @@ public class JournalActivity extends Activity {
         button(content, "PDF access", this::pdfAccess);
     }
 
+    // Cancel, Android Back and a tap outside the editor all use cancel().
+    // Saving and privacy cleanup use dismiss() directly and never reopen private text.
+    private AlertDialog showCopyEditor(ScrollView scroll, EditText copy, EditText draftName) {
+        String openingText = copy.getText().toString();
+        String openingName = draftName == null ? "" : draftName.getText().toString();
+        AlertDialog editor = new AlertDialog(this) {
+            private AlertDialog question;
+
+            @Override public void cancel() {
+                if (!isShowing() || (question != null && question.isShowing())) return;
+                boolean changed = !openingText.contentEquals(copy.getText())
+                    || (draftName != null && !openingName.contentEquals(draftName.getText()));
+                if (!changed || locked || !resumed) {
+                    super.cancel();
+                    return;
+                }
+                // No private title or report text in the confirmation.
+                question = JournalActivity.this.showDialog(new AlertDialog.Builder(JournalActivity.this)
+                    .setTitle("Discard changes?")
+                    .setMessage("Your edits to this copy will be lost. The original will stay unchanged.")
+                    .setNegativeButton("Keep editing", null)
+                    .setPositiveButton("Discard", (dialog, which) -> dismiss())
+                    .create());
+            }
+        };
+        editor.setTitle("Review shared copy");
+        editor.setView(scroll);
+        editor.setButton(AlertDialog.BUTTON_NEGATIVE, "Cancel", (DialogInterface.OnClickListener) null);
+        if (draftName != null) {
+            editor.setButton(AlertDialog.BUTTON_NEUTRAL, "Save draft", (DialogInterface.OnClickListener) null);
+        }
+        editor.setButton(AlertDialog.BUTTON_POSITIVE, "Share PDF", (DialogInterface.OnClickListener) null);
+        showDialog(editor);
+        editor.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(view -> editor.cancel());
+        return editor;
+    }
+
+    // Check before asking for a password or replacing the saved copy.
+    // The later checks still matter if the draft changes while a dialog is open.
+    private boolean canUseDraft(EditText copy, java.util.function.BooleanSupplier currentDraft) {
+        if (currentDraft.getAsBoolean()) return true;
+        copy.setError("The saved draft changed or was removed. Your edits are still here. Check the draft list before continuing.");
+        copy.requestFocus();
+        return false;
+    }
+
     private void reportEditor(String title, String initial, ReportDraft original, Runnable evidence, Runnable onChosen) {
+        // Reject a stale list selection before offering an old copy for editing or export.
+        // saveReport checks these same stored bytes again when the user taps Save.
+        String expected = original == null ? null : data.notes.getString(original.key, null);
+        if (original != null && !original.matchesStored(expected)) {
+            message("This draft changed or is no longer available. Reopen the draft list to check it.");
+            return;
+        }
         LinearLayout content = form();
         label(content, "Share with your practitioner", 18, true);
         label(content, "Edit this copy first. Save a draft to keep it on this phone. To give your practitioner a copy, choose Share PDF and set a new password.", 15, false);
@@ -4134,78 +4724,155 @@ public class JournalActivity extends Activity {
             message("Report is too long. Reduce the selected fields."); return;
         }
         copy.setText(initial); copy.setSelection(0);
-        offerScreenReview(content, copy, () -> true);
+        TextView length = label(content, ReportPreview.lengthLabel(copy.length()), 14, false);
+        copy.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable text) {
+                length.setText(ReportPreview.lengthLabel(text.length()));
+            }
+        });
+        // Another operation may replace the draft while this editor is open.
+        // Keep the user's unsaved edits visible, but never export a stale snapshot.
+        java.util.function.BooleanSupplier currentDraft = () -> original == null
+            || Objects.equals(expected, data.notes.getAll().get(original.key));
+        offerScreenReview(content, copy, currentDraft);
         button(content, "Save password-protected PDF", () -> {
-            if (!resumed || locked) return;
+            if (!resumed || locked || !canUseDraft(copy, currentDraft)) return;
             String reviewed = copy.getText().toString();
             if (!SummaryShare.valid(reviewed)) { copy.setError("Enter 1 to 25,000 characters."); return; }
-            pdfPassword(reviewed, false, () -> true);
+            pdfPassword(reviewed, false, currentDraft);
         });
+        EditText draftName = input(content, "Private draft name", true);
+        reportPrivateField(draftName, 1500);
+        draftName.setText(title);
+        label(content, "This name helps you find the saved draft. Changing it does not change the report text.", 14, false);
         label(content, "Only the edited report goes into the PDF. A received copy cannot be recalled.", 14, false);
         ScrollView scroll = new ScrollView(this); scroll.addView(content);
-        AlertDialog editor = showDialog(new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
-            .setNegativeButton("Cancel", null).setNeutralButton("Save draft", null).setPositiveButton("Share PDF", null).create());
-        String expected = original == null ? null : data.notes.getString(original.key, null);
+        AlertDialog editor = showCopyEditor(scroll, copy, draftName);
+
         editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-            if (!resumed || locked) return;
+            if (!resumed || locked || !canUseDraft(copy, currentDraft)) return;
             String text = copy.getText().toString();
             if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
-            ReportDraft draft = original == null ? ReportDraft.create(title, text) : original.edit(text);
+            String name = draftName.getText().toString().trim();
+            if (name.isEmpty() || name.length() > 1500) {
+                draftName.setError("Enter a draft name of 1 to 1,500 characters.");
+                draftName.requestFocus();
+                return;
+            }
+            ReportDraft draft = original == null ? ReportDraft.create(name, text) : original.edit(name, text);
             if (!saveReport(draft, expected)) { message("Draft save not confirmed. Keep this copy open and retry."); return; }
             editor.dismiss(); onChosen.run(); message("Report draft saved on this phone.");
         });
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (!resumed || locked) return;
+            if (!resumed || locked || !canUseDraft(copy, currentDraft)) return;
             String text = copy.getText().toString();
             if (!SummaryShare.valid(text)) { copy.setError("Enter 1 to 25,000 characters."); return; }
-            pdfPassword(text, true, () -> true);
+            pdfPassword(text, true, currentDraft);
         });
     }
 
     // PDF export has its own destination and never uses the plain-text share button.
     private static final int SAVE_PDF = 51;
+    private java.util.function.BooleanSupplier pendingPdfSource;
     private byte[] pendingPdf;
+    private Runnable resetPdfForm;
     private static final java.util.concurrent.ExecutorService PDF_WORK =
         java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    // Bring the problem into view, even when larger text pushes it off screen.
+    // The error belongs to the field so editing it clears the old message.
+    private void pdfInputError(EditText field, TextView status, String message) {
+        status.setText("");
+        field.requestFocus();
+        field.setError(message);
+        field.post(() -> {
+            if (!field.isAttachedToWindow() || !field.hasFocus()) return;
+            field.requestRectangleOnScreen(new android.graphics.Rect(0, 0, field.getWidth(), field.getHeight()), true);
+        });
+    }
 
     private EditText pdfSecret(LinearLayout content, String name) {
         EditText field = input(content, name, true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD |
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        // Allow one extra character so overly long input is rejected instead of accepted after truncation.
-        reportPrivateField(field, 101);
+        reportPrivateField(field, 100);
         return field;
     }
 
     private void pdfPassword(String reviewed, boolean share, java.util.function.BooleanSupplier allowed) {
         LinearLayout content = form();
-        label(content, "Only the edited text will be included. Choose a new password of 12–100 characters using English letters, numbers, spaces or keyboard symbols.", 15, false);
-        label(content, "Keep the password separately. Enchiridion cannot recover it. Anyone who opens this file can copy it.", 15, false);
-        CheckBox approve = share ? checkbox(content, "I choose to give my practitioner a copy that they can keep.", false) : null;
-        if (share) label(content, "Check the practitioner’s name, practice and receiving device together. Ask who can access a saved copy. Choose Quick Share if available or an agreed secure app. Tell them the password separately in person. Never enter it on the website. The receiving app has five minutes to start reading. Return to PDF access to stop new reads early. Received copies do not expire.", 15, false);
+        label(content, "Only your edited report text goes into the PDF. Anyone who opens it can keep a copy.", 15, false);
+        if (share) {
+            label(content, "Check who will receive it. Give them the password separately in person.", 15, true);
+            LinearLayout details = disclosure(content, "Sharing and access details", "Hide sharing details");
+            label(details, "Confirm the practitioner’s name, practice and receiving device together. Ask who can access saved copies. Use Quick Share or an agreed secure app. Never enter the password on the website.", 15, false);
+            label(details, "The receiving app has five minutes to start reading. Stop new reads early in PDF access. Copies already received do not expire.", 15, false);
+        }
+        label(content, "Use 12–100 English letters, numbers, spaces or keyboard symbols. Keep the password separately. Enchiridion cannot recover it.", 15, false);
         EditText first = pdfSecret(content, "PDF password");
         EditText repeat = pdfSecret(content, "Repeat PDF password");
+        CheckBox approve = share ? checkbox(content, "I choose to give my practitioner a copy that they can keep.", false) : null;
         TextView status = label(content, "", 14, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         AlertDialog dialog = showDialog(new AlertDialog.Builder(this).setTitle("Protect this PDF")
             .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton(share ? "Choose recipient" : "Choose location", null).create());
+        // Keep the report editor, but never carry a password or sharing
+        // decision through an interruption. A lock may also follow a pause.
+        Runnable reset = () -> {
+            if (!dialog.isShowing()) return;
+            boolean creating = !first.isEnabled();
+            boolean approved = approve != null && approve.isChecked();
+            if (!creating && !approved && first.length() == 0 && repeat.length() == 0) return;
+            first.setText("");
+            repeat.setText("");
+            if (creating) {
+                // A hidden dialog could otherwise reappear disabled after unlock.
+                // Detach it before the lock takes its snapshot of open dialogs.
+                dialogs.remove(dialog);
+                dialog.dismiss();
+                return;
+            }
+            if (approved) approve.setChecked(false);
+            status.setText(share ? "Sharing reset. Enter a password and confirm sharing again."
+                : "Password cleared. Enter it again to save the PDF.");
+        };
+        resetPdfForm = reset;
         dialog.setOnDismissListener(ignored -> {
+            if (resetPdfForm == reset) resetPdfForm = null;
             dialogs.remove(dialog);
             first.setText("");
             repeat.setText("");
+        });
+        // Revoking approval during PDF creation cancels this attempt permanently.
+        // Even checking it again must require a fresh password and submission.
+        if (approve != null) approve.setOnCheckedChangeListener((button, checked) -> {
+            if (!checked && !first.isEnabled()) {
+                dialog.dismiss();
+                message("Sharing cancelled. No recipient was selected.");
+            }
         });
         Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         submit.setOnClickListener(view -> {
             if (locked || !resumed || pendingPdf != null) return;
             if (share && !approve.isChecked()) {
                 status.setText("Confirm you want to give your practitioner a copy.");
+                scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
                 return;
             }
             if (!allowed.getAsBoolean()) { dialog.dismiss(); message("Reopen the original to share it."); return; }
             String password = first.getText().toString();
-            if (!ReportPdf.validPassword(password) || !TextUtils.equals(password, repeat.getText())) {
-                status.setText("Check the password length, characters and both entries.");
+            String problem = ReportPdf.passwordProblem(password);
+            if (problem != null) {
+                pdfInputError(first, status, problem);
+                return;
+            }
+            if (!TextUtils.equals(password, repeat.getText())) {
+                pdfInputError(repeat, status, repeat.length() == 0
+                    ? "Repeat the PDF password." : "Passwords do not match. Check the second entry.");
                 return;
             }
             first.setText("");
@@ -4221,8 +4888,10 @@ public class JournalActivity extends Activity {
                     runOnUiThread(() -> {
                         if (!dialog.isShowing()) return;
                         dialog.dismiss();
-                        if (token != generation || !resumed || locked || isFinishing() || !allowed.getAsBoolean()) return;
-                        if (!share) { choosePdfFile(encrypted); return; }
+                        if (token != generation || !resumed || locked || isFinishing()) return;
+                        if (!allowed.getAsBoolean()) { message("The source changed. Reopen it to continue."); return; }
+                        if (!share) { choosePdfFile(encrypted, allowed); return; }
+                        if (!approve.isChecked()) return;
                         try {
                             startActivity(PatientPdf.chooser(this, encrypted));
                         } catch (ActivityNotFoundException | SecurityException error) {
@@ -4241,7 +4910,8 @@ public class JournalActivity extends Activity {
         });
     }
 
-    private void choosePdfFile(byte[] encrypted) {
+    private void choosePdfFile(byte[] encrypted, java.util.function.BooleanSupplier allowed) {
+        pendingPdfSource = allowed;
         pendingPdf = encrypted;
         try {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -4249,6 +4919,7 @@ public class JournalActivity extends Activity {
                 .putExtra(Intent.EXTRA_TITLE, "Report.pdf"), SAVE_PDF);
         } catch (ActivityNotFoundException | SecurityException error) {
             pendingPdf = null;
+            pendingPdfSource = null;
             message("Could not open the file picker.");
         }
     }
@@ -4256,8 +4927,14 @@ public class JournalActivity extends Activity {
     // The picker can outlive the activity. Never recreate a lost export from journal data.
     private void finishPdfSave(int result, Intent intent) {
         byte[] encrypted = pendingPdf;
+        java.util.function.BooleanSupplier source = pendingPdfSource;
         pendingPdf = null;
+        pendingPdfSource = null;
         if (result != RESULT_OK) return;
+        if (source == null || !source.getAsBoolean()) {
+            message("The report is no longer available. Check for an empty file before retrying.");
+            return;
+        }
         Uri file = intent == null ? null : intent.getData();
         if (encrypted == null || file == null || !"content".equals(file.getScheme())) {
             message("Export interrupted. Check for an empty file and try again.");
@@ -4274,9 +4951,13 @@ public class JournalActivity extends Activity {
     }
 
     private void savedReports() {
+        savedReports("");
+    }
+
+    private void savedReports(String previousSearch) {
         if (dirty && !save()) return;
         LinearLayout content = form();
-        label(content, "Saved report copies are private to this phone until you explicitly export them. They do not refresh from your journal automatically.", 15, false);
+        label(content, "Drafts are saved copies. Later journal edits do not change them. Private names stay out of shared reports.", 15, false);
         ScrollView scroll = new ScrollView(this); scroll.addView(content);
         AlertDialog list = new AlertDialog.Builder(this).setTitle("Report drafts").setView(scroll).setNegativeButton("Close", null).create();
         List<ReportDraft> drafts = new ArrayList<>();
@@ -4285,26 +4966,106 @@ public class JournalActivity extends Activity {
             try { drafts.add(ReportDraft.read(item.getKey(), (String)item.getValue())); }
             catch (RuntimeException error) { label(content, "An unreadable draft was left untouched.", 14, false); }
         }
-        drafts.sort(Comparator.comparing((ReportDraft draft) -> draft.updated).reversed());
-        if (drafts.isEmpty()) label(content, "No saved reports.", 15, false);
+        drafts.sort(DraftListItem.NEWEST_FIRST);
+        if (drafts.isEmpty()) {
+            label(content, "No saved reports. Choose Prepare for appointment to create one.", 15, false);
+        }
+        LinearLayout rows = column();
+        List<DraftListItem> items = new ArrayList<>();
+        EditText filter = drafts.size() > 1 ? addDraftFilter(content, rows, items) : null;
+        Set<String> repeated = DraftListItem.repeatedNames(drafts);
+        content.addView(rows);
+        ZoneId zone = ZoneId.systemDefault();
         for (ReportDraft draft : drafts) {
-            label(content, draft.title + " · " + draft.updated.substring(0, 10), 16, true);
-            button(content, "Open " + draft.title, () -> reportEditor(draft.title, draft.text, draft, null, list::dismiss));
-            button(content, "Delete " + draft.title, () -> showDialog(new AlertDialog.Builder(this)
-                .setTitle("Delete report draft?").setMessage("This removes the local copy only. Previously shared copies cannot be recalled.")
+            DraftListItem item = new DraftListItem(draft, items.size() + 1, zone);
+            items.add(item);
+            LinearLayout entry = column();
+            rows.addView(entry);
+            label(entry, item.saved, 15, true).setPadding(0, dp(10), 0, dp(2));
+            boolean sameName = item.hasDuplicate(repeated);
+            String actionDescription = item.actionDescription(sameName);
+            Button open = button(entry, "Open " + item.actionName(sameName), () ->
+                reportEditor(draft.title, draft.text, draft, null, list::dismiss));
+            open.setContentDescription("Open " + actionDescription);
+            String removeLabel = sameName ? "Delete draft " + item.number : "Delete " + draft.title;
+            String warning = sameName ? "\n\nAnother draft has this name. Check the number and saved time." : "";
+            Button remove = button(entry, removeLabel, () -> showDialog(new AlertDialog.Builder(this)
+                .setTitle("Delete report draft?")
+                .setMessage((sameName ? item.saved + "\n" + draft.title : item.description) + warning + "\n\nThis removes the local copy only. Previously shared copies cannot be recalled.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Delete", (dialog, which) -> {
                     if (!resumed || locked) return;
                     boolean deleted = writePreference(() -> {
-                        String before = data.notes.getString(draft.key, null);
-                        if (before == null || !ReportDraft.read(draft.key, before).json().equals(draft.json())) return false;
+                        String before;
+                        try {
+                            before = data.notes.getString(draft.key, null);
+                            if (before == null || !ReportDraft.read(draft.key, before).json().equals(draft.json())) return false;
+                        } catch (RuntimeException changed) {
+                            // A damaged or replaced draft must never be deleted from a stale list.
+                            return false;
+                        }
                         if (data.notes.edit().remove(draft.key).commit()) return true;
                         data.notes.edit().putString(draft.key, before).commit(); return false;
                     });
-                    if (deleted) { list.dismiss(); savedReports(); }
+                    if (deleted) {
+                        String search = filter == null ? "" : filter.getText().toString();
+                        list.dismiss();
+                        savedReports(search);
+                    }
                     else message("Draft deletion not confirmed.");
                 }).create()));
+            remove.setContentDescription("Delete " + actionDescription);
         }
+        // Apply the query only after every row and action is bound to the new list.
+        if (filter != null && !previousSearch.isEmpty()) filter.setText(previousSearch);
         showDialog(list);
+    }
+
+    private EditText addDraftFilter(LinearLayout content, LinearLayout rows, List<DraftListItem> items) {
+        // Opening the list should not pop up the keyboard or hide the first report.
+        content.setFocusableInTouchMode(true);
+        content.requestFocus();
+        EditText query = input(content, "Find by private name", true);
+        reportPrivateField(query, 1500);
+        // Filtering is live. Search and Clear should both give the list its space back.
+        query.setImeOptions(query.getImeOptions() | EditorInfo.IME_ACTION_SEARCH);
+        Runnable finishSearch = () -> {
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(query.getWindowToken(), 0);
+            content.requestFocus();
+        };
+        query.setOnEditorActionListener((field, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            finishSearch.run();
+            return true;
+        });
+        Button clear = button(content, "Clear search", () -> {
+            query.setText("");
+            finishSearch.run();
+        });
+        clear.setVisibility(View.GONE);
+        TextView result = label(content, "", 15, false);
+        result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        result.setVisibility(View.GONE);
+
+        // Only change visibility. Each action stays bound to the original draft, even after a search.
+        query.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable value) {
+                String name = value.toString().trim();
+                int found = 0;
+                for (int index = 0; index < items.size(); index++) {
+                    boolean matches = items.get(index).matches(name);
+                    rows.getChildAt(index).setVisibility(matches ? View.VISIBLE : View.GONE);
+                    if (matches) found++;
+                }
+                clear.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+                result.setVisibility(name.isEmpty() ? View.GONE : View.VISIBLE);
+                result.setText(found == 0 ? "No matching names. Try another name or clear the search."
+                    : "Showing " + found + " of " + items.size() + " drafts");
+            }
+        });
+        return query;
     }
 
     private void reviewSummaryCopy(JSONObject summary, int position) {
@@ -4329,9 +5090,7 @@ public class JournalActivity extends Activity {
         label(content, "Only the edited text goes into the password-protected PDF. A received copy cannot be recalled.", 14, false);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        AlertDialog editor = new AlertDialog.Builder(this).setTitle("Review shared copy").setView(scroll)
-            .setNegativeButton("Cancel", null).setPositiveButton("Share PDF", null).create();
-        showDialog(editor);
+        AlertDialog editor = showCopyEditor(scroll, copy, null);
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (!allowed.getAsBoolean()) { editor.dismiss(); message("Reopen the original to share it."); return; }
             String text = copy.getText().toString();
@@ -4362,7 +5121,8 @@ public class JournalActivity extends Activity {
 
     private void reopenAiSummaries(AlertDialog overview) {
         overview.dismiss();
-        aiSummaries();
+        if (localJournalOnly()) localReplies();
+        else aiSummaries();
     }
 
     private void trackerMenu() {
@@ -4487,15 +5247,36 @@ public class JournalActivity extends Activity {
         });
     }
 
+    // Personal can restore replies without importing a sign-in or enabling online features.
+    private void localReplies() {
+        LinearLayout list = form();
+        label(list, "These replies are on this phone. Deleting one leaves your journal unchanged. Older backups may still contain it.", 16, false);
+        AlertDialog overview = discoverySheet("Saved replies", list, "Close");
+        try {
+            JSONArray replies = savedAiSummaries();
+            if (replies.length() == 0) label(list, "No saved replies on this phone.", 16, false);
+            for (int index = replies.length() - 1; index >= 0; index--) {
+                JSONObject entry = replies.getJSONObject(index);
+                int position = index;
+                label(list, summaryDetails(entry), 14, false);
+                button(list, "View reply", () -> viewAiSummary(overview, entry, position));
+            }
+        } catch (JSONException | IllegalArgumentException unreadable) {
+            label(list, "Could not read saved replies. Keep your backup.", 16, false);
+        }
+    }
+
     private void privacyGuide() {
         LinearLayout body = form();
         label(body, "Your journal on this phone", 19, true);
         label(body, "Entries, habits, report drafts and saved replies stay in app storage until you remove them. Use App lock for extra privacy. Your keyboard and clipboard may retain text you type or copy.", 16, false);
-        if (!offlinePilot()) {
+        if (!localJournalOnly()) {
             label(body, "Optional ChatGPT", 19, true);
             label(body, "Connecting and loading models contacts OpenAI. Send shares the preview with OpenAI, which may include health information. Long reviews also send intermediate summaries. Check each part first. Withdrawing consent disconnects the account and removes local summaries. It cannot recall sent data.", 16, false);
             label(body, "Practice sharing", 19, true);
             label(body, PracticeTrials.guidance(), 16, false);
+        } else if (!offlinePilot()) {
+            button(body, "Review saved replies", this::localReplies);
         }
         label(body, "Backups and exports", 19, true);
         label(body, "Your chosen storage provider may sync files online. Your practitioner can keep a PDF you choose to share. Give them its password separately. Deleting your report cannot withdraw a copy. The app offers no practitioner forwarding control.", 16, false);
@@ -4510,19 +5291,21 @@ public class JournalActivity extends Activity {
         LinearLayout body = form();
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            label(body, "Enchiridion " + version + (offlinePilot() ? " · Offline pilot" : ""), 15, false);
+            label(body, "Enchiridion " + version + (offlinePilot() ? " · Offline pilot" : localJournalOnly() ? " · Personal" : ""), 15, false);
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         label(body, "Your first entry", 19, true);
         label(body, "On Daily, tap Meal and save a description. Tap Mood to choose a rating. Write a sentence under Free writing, then return to Today to check it. All three work offline.", 16, false);
         label(body, "Find a pattern", 19, true);
         label(body, "In Insights, choose All and a tracker, then Year by year. Explore a year to see monthly averages, exceptions, milestone weeks and writing you select.", 16, false);
         label(body, "Open Insights → Discoveries. Try logging exercise and next-day energy over several days. Choose All for a longer history. Missing days are skipped. A comparison needs at least three pairs in each group.", 16, false);
-        if (!offlinePilot()) {
+        if (!localJournalOnly()) {
             label(body, "Test ChatGPT", 19, true);
             label(body, "In Menu → AI summaries, enable and connect. Preview 7 or 30 days of habits, or choose Try a fictional example. Preview the exact text and load models. Check the account and plan before sending. Reopen replies under View summary.", 16, false);
         }
         label(body, "If something goes wrong", 19, true);
-        label(body, offlinePilot() ? "Use fictional entries. If a save fails, keep the page open and tap the warning to retry." : "If the browser closes, cancel and reconnect. If a request stops, check your connection and plan before sending again. Keep a failed journal save open and tap its warning to retry.", 16, false);
+        label(body, localJournalOnly() && !offlinePilot()
+            ? "If a save fails, keep the page open and tap the warning to retry."
+            : offlinePilot() ? "Use fictional entries. If a save fails, keep the page open and tap the warning to retry." : "If the browser closes, cancel and reconnect. If a request stops, check your connection and plan before sending again. Keep a failed journal save open and tap its warning to retry.", 16, false);
         label(body, "When reporting a problem, include the phone model, app version and step that failed. Keep journal text, sign-in links, passwords and keys private.", 15, false);
         discoverySheet("Help and troubleshooting", body, "Close");
     }
@@ -4536,11 +5319,11 @@ public class JournalActivity extends Activity {
         }
         String[] headings = {"Start your journal", "Log a meal and mood", "Write a sentence", "Look for patterns", "Choose your settings"};
         String[] instructions = {
-            offlinePilot() ? "Use made-up entries for this trial. Your journal works offline. No sign-in is needed." : "Your journal works offline. No sign-in is needed. Add an intention or a goal, or skip straight to your first entry.",
+            offlinePilot() ? "Use made-up entries for this trial. Start with one sentence offline or take the tour. No sign-in is needed." : "Write one sentence about your day or take the tour. Your journal works offline without signing in. Find the tour again in Menu.",
             "Tap Meal, enter what you ate and save. Then tap Mood and choose a rating. Tap a saved log to edit it.",
             "Use Free writing or answer a prompt. Return to Today to check your entry. If a save fails, keep the page open and retry.",
             "Open Insights → Discoveries to compare days. Try logging exercise and next-day energy. One day alone won’t show a pattern.",
-            offlinePilot() ? "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu." : "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu. ChatGPT is optional and starts off."
+            localJournalOnly() ? "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu." : "Set up water units or a habit now. Find App lock, Backup & recovery and Help in Menu. ChatGPT is optional and starts off."
         };
         View anchor = tourAnchors[step] == null ? tourAnchors[0] : tourAnchors[step];
         if (anchor == null) return;
@@ -4548,11 +5331,31 @@ public class JournalActivity extends Activity {
         tourOverlay = new JournalTour(this, screen, anchor, headings[step], (step + 1) + " of " + headings.length + "  ·  " + instructions[step],
             step > 0 ? () -> tour(step - 1) : null, () -> closeTour(),
             last ? "Set up" : "Next", last ? () -> { closeTour(); tourSetup(); } : () -> tour(step + 1),
-            last ? "Keep settings" : "Skip");
+            last ? "Keep settings" : "Skip", step == 0 || step == 2 ? this::writeFromTour : null);
         screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         if (dailyBar != null) { dailyBar.setVisibility(View.GONE); page.requestApplyInsets(); }
         page.addView(tourOverlay, new FrameLayout.LayoutParams(-1, -1));
         if (Build.VERSION.SDK_INT >= 33) unregisterTourBack = ScreenBack.listen(this, this::closeTour);
+    }
+
+    private void writeFromTour() {
+        if (!resumed || locked || period != Period.DAY || screen == null || tourOverlay == null) return;
+        RadioButton free = fields.findViewWithTag("reflection/free");
+        EditText body = fields.findViewWithTag("writing/body");
+        if (free == null || body == null) return;
+
+        // Use the existing editor. Opening it must never create an entry or replace a draft.
+        data.settings.edit().putBoolean("tourSeen", true).apply();
+        dismissTour();
+        free.setChecked(true);
+        body.post(() -> {
+            if (!resumed || locked || !body.isAttachedToWindow() || !body.isShown()
+                    || tourOverlay != null || !body.requestFocus()) return;
+            body.setSelection(body.length());
+            body.bringPointIntoView(body.length());
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .showSoftInput(body, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
     }
 
     private void dismissTour() {
@@ -4600,8 +5403,20 @@ public class JournalActivity extends Activity {
             }).setNegativeButton("Cancel", null).create());
     }
 
+    private void reportReminderStatus() {
+        message(JournalReminders.saveMessage(JournalReminders.delivery(this)));
+    }
+
     private void reminderSettings() {
         LinearLayout form = form();
+        TextView warning = label(form, "", 15, true);
+        Button notificationSettings = button(form, "Open Android notification settings", () -> {
+            try {
+                startActivity(JournalReminders.notificationSettings(this));
+            } catch (android.content.ActivityNotFoundException unavailable) {
+                message("Open Settings, then Apps, Enchiridion and Notifications.");
+            }
+        });
         label(form, "Review reminders repeat at the same local time. Android may deliver them late.", 15, false);
         String[] schedule = {"Every day", "Every Sunday", "Last day of the month",
             "31 Mar, 30 Jun, 30 Sep and 31 Dec", "31 December"};
@@ -4619,25 +5434,31 @@ public class JournalActivity extends Activity {
         LocalDateTime[] due = new LocalDateTime[once.length];
         Button[] choose = new Button[once.length];
         Runnable preview = () -> {
+            JournalReminders.Delivery delivery = JournalReminders.delivery(this);
+            boolean available = delivery == JournalReminders.Delivery.AVAILABLE;
+            warning.setVisibility(available ? View.GONE : View.VISIBLE);
+            notificationSettings.setVisibility(available ? View.GONE : View.VISIBLE);
+            if (!available) warning.setText(delivery == JournalReminders.Delivery.APP_OFF
+                ? "Android notifications are off for this app."
+                : "Android has turned off the Journal reminders category.");
             java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
-            java.time.ZonedDateTime soonest = null;
+            JournalReminders.Preview schedulePreview = new JournalReminders.Preview(now);
             for (Period period : Period.values()) {
                 if (!checks[period.ordinal()].isChecked()) continue;
                 java.time.ZonedDateTime candidate = JournalReminders.next(period, now, time[0]);
-                if (soonest == null || candidate.isBefore(soonest)) soonest = candidate;
+                schedulePreview.include(period.label, candidate);
             }
-            changeTime.setEnabled(soonest != null);
+            changeTime.setEnabled(schedulePreview.hasUpcoming());
             for (int i = 0; i < once.length; i++) {
                 choose[i].setVisibility(once[i].isChecked() ? View.VISIBLE : View.GONE);
                 if (!once[i].isChecked()) continue;
                 ZonedDateTime candidate = due[i].atZone(now.getZone());
-                choose[i].setText(candidate.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")) +
+                choose[i].setText(Once.values()[i].label + "\n" +
+                    candidate.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy")) +
                     " · " + reminderTime(candidate.toLocalTime()));
-                if (soonest == null || candidate.isBefore(soonest)) soonest = candidate;
+                schedulePreview.include(Once.values()[i].label, candidate);
             }
-            next.setText(soonest == null ? "Reminders are off."
-                : "Next reminder · " + soonest.format(DateTimeFormatter.ofPattern("EEE, d MMM")) +
-                    " at " + reminderTime(soonest.toLocalTime()));
+            next.setText(schedulePreview.text(delivery, reminderClock()));
         };
         for (Once item : Once.values()) {
             int i = item.ordinal();
@@ -4666,12 +5487,10 @@ public class JournalActivity extends Activity {
         for (CheckBox check : checks) check.setOnCheckedChangeListener((view, checked) -> preview.run());
         preview.run();
 
-        if (!getSystemService(NotificationManager.class).areNotificationsEnabled()) {
-            label(form, "Android notifications are off for this app.", 14, false);
-            button(form, "Open Android notification settings", () -> startActivity(
-                new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())));
-        }
+        // Recheck Android settings on return without losing changes made in this form.
+        form.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+            if (focused) preview.run();
+        });
         ScrollView container = new ScrollView(this);
         container.addView(form);
         AlertDialog settings = showDialog(new AlertDialog.Builder(this).setTitle("Journal reminders").setView(container)
@@ -4698,16 +5517,21 @@ public class JournalActivity extends Activity {
                 }
                 if (!edit.commit()) { message("Reminders could not be saved."); return; }
                 settings.dismiss();
-                JournalReminders.reschedule(this);
+                JournalReminders.settingsChanged(this);
                 if (any && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3);
-                }
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REMINDER_PERMISSION);
+                } else if (any) reportReminderStatus();
+                else message("Reminders are off.");
             });
     }
 
     private String reminderTime(LocalTime time) {
-        return time.format(DateTimeFormatter.ofPattern(
-            android.text.format.DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm a"));
+        return time.format(reminderClock());
+    }
+
+    private DateTimeFormatter reminderClock() {
+        return DateTimeFormatter.ofPattern(
+            android.text.format.DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm a");
     }
 }

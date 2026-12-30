@@ -260,7 +260,12 @@ final class JournalData {
                 continue;
             }
             double amount = number(item.optString("value"));
+            // Validate individual readings before averaging. For example,
+            // an impossible 7 and a valid 1 would otherwise look like mood 4.
             if (!Double.isFinite(amount)) continue;
+            if (key.equals("Mood") && (amount < 1 || amount > 5)) continue;
+            if (key.equals("Energy") && (amount < 1 || amount > 10)) continue;
+            if ((key.equals("Sleep") || key.equals("Exercise")) && amount < 0) continue;
             total += key.equals("Water") ? litres(amount, item.optString("unit")) : amount;
             count++;
         }
@@ -297,7 +302,11 @@ final class JournalData {
 
     static double socialResult(JSONObject entry) {
         JSONObject log = entry.optJSONObject("social");
-        if (log != null) return log.optBoolean("yes") ? 1 : 0;
+        if (log != null) {
+            // A missing answer must stay unknown instead of counting as no contact.
+            Object answer = log.opt("yes");
+            return answer instanceof Boolean ? ((Boolean) answer ? 1 : 0) : Double.NaN;
+        }
         double result = Double.NaN;
         for (JSONObject old : objects(array(entry, "Socialising"))) {
             double minutes = number(old.optString("value"));

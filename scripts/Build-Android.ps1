@@ -1,7 +1,11 @@
 param(
     [switch] $PlayCandidate,
     [switch] $CommercialPreview,
+    [switch] $PersonalPreview,
     [switch] $PlayQA,
+    [switch] $PersonalQA,
+    [ValidateSet('connected','password','key','drive')][string] $MigrationQA,
+    [ValidateSet('journal','storage')][string] $FieldQA,
     [switch] $QA,
     [switch] $OwnerPilot,
     [switch] $OfflinePilot,
@@ -9,6 +13,7 @@ param(
     [switch] $OnboardingQA,
     [switch] $JournalQA,
     [switch] $RecoveryQA,
+    [switch] $ReminderQA,
     [switch] $ScheduleQA,
     [switch] $PdfQA,
     [switch] $AccessQA,
@@ -23,12 +28,36 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Keep the Play bundle separate from every instrumented and development build.
+# Personal inherits the commercial exclusions and also removes direct internet access.
+if ($PersonalPreview) { $CommercialPreview = $true }
 if ($CommercialPreview) { $PlayCandidate = $true }
-if ($PlayCandidate -and ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayCandidate','CommercialPreview','Sdk','Jdk' })) {
+if ($PlayCandidate -and ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayCandidate','CommercialPreview','PersonalPreview','Sdk','Jdk' })) {
     throw 'Build the Play candidate alone, without test flags or a signing key.'
 }
+# Each migration credential gets its own empty app storage. Never reuse a personal journal.
+if ($MigrationQA) {
+    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'MigrationQA','Sdk','Jdk','KeyStore' }) { throw 'Build migration QA alone.' }
+    $MigrationQA = $MigrationQA.ToLowerInvariant()
+    $PlayQA = $true
+}
+if ($PersonalQA) {
+    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PersonalQA','Sdk','Jdk','KeyStore' }) { throw 'Build Personal QA alone.' }
+    $PlayQA = $true
+}
+if ($FieldQA) {
+    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'FieldQA','Sdk','Jdk','KeyStore' }) { throw 'Build field QA alone.' }
+    $PlayQA = $true
+}
 if ($PlayQA) {
-    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayQA','Sdk','Jdk','KeyStore' }) { throw 'Build Play QA alone.' }
+    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'PlayQA','PersonalQA','MigrationQA','FieldQA','Sdk','Jdk','KeyStore' }) { throw 'Build Play QA alone.' }
+    $JournalQA = $true
+}
+# Channel importance can persist after a test. Keep this off the ordinary
+# offline companion, and never combine the fixture with another app variant.
+if ($ReminderQA) {
+    if ($PSBoundParameters.Keys | Where-Object { $_ -notin 'ReminderQA','Sdk','Jdk','KeyStore' }) {
+        throw 'Build reminder channel QA alone.'
+    }
     $JournalQA = $true
 }
 $isolatedTests = @($ScheduleQA, $PdfQA, $AccessQA, $BackendQA) | Where-Object { $_ }
@@ -56,6 +85,7 @@ if ($Tester -and ($QA -or $JournalQA -or $UpgradeQA)) { throw 'Tester builds can
 $variant = if ($Previous) { 'upgrade012' } elseif ($UpgradeQA) { 'upgrade-current' } elseif ($JournalQA) { 'journalqa' } elseif ($QA) { 'qa' } else { 'debug' }
 if ($Tester) { $variant = 'tester' }
 if ($RecoveryQA) { $variant = 'recoveryqa' }
+if ($ReminderQA) { $variant = 'reminderqa' }
 if ($ScheduleQA) { $variant = 'scheduleqa' }
 if ($PdfQA) { $variant = 'pdfqa' }
 if ($AccessQA) { $variant = 'accessqa' }
@@ -72,6 +102,9 @@ if ($PlayCandidate -or $PlayQA) {
     $api = Join-Path $Sdk 'platforms\android-36\android.jar'
 }
 if ($PlayQA) { $variant = 'playqa' }
+if ($PersonalQA) { $variant = 'personalqa' }
+if ($MigrationQA) { $variant = "migration-$MigrationQA" }
+if ($FieldQA) { $variant = 'field-' + $FieldQA }
 if ($PlayCandidate) { $variant = 'play-' + [guid]::NewGuid().ToString('N') }
 $out = Join-Path $root "build\android-$variant"
 $apk = Join-Path $out "enchiridion-$variant.apk"
@@ -82,8 +115,12 @@ $versionCode = [regex]::Match($config, 'versionCode\s+(\d+)').Groups[1].Value
 $versionName = [regex]::Match($config, "versionName\s+'([^']+)'").Groups[1].Value
 $package = if ($JournalQA) { 'au.equinoxsolstice.enchiridion.journalqa' } elseif ($QA) { 'au.equinoxsolstice.enchiridion.qacheck' } else { 'au.equinoxsolstice.enchiridion.privatebeta' }
 if ($PlayQA) { $package = 'au.equinoxsolstice.enchiridion.play.journalqa' }
+if ($PersonalQA) { $package = 'au.equinoxsolstice.enchiridion.personal.journalqa' }
+if ($MigrationQA) { $package = "au.equinoxsolstice.enchiridion.migration.$MigrationQA" }
+if ($FieldQA) { $package = "au.equinoxsolstice.enchiridion.field.$FieldQA" }
 if ($UpgradeQA) { $package = 'au.equinoxsolstice.enchiridion.upgradeqa' }
 if ($RecoveryQA) { $package = 'au.equinoxsolstice.enchiridion.restore.journalqa' }
+if ($ReminderQA) { $package = 'au.equinoxsolstice.enchiridion.reminder.journalqa' }
 if ($ScheduleQA) { $package = 'au.equinoxsolstice.enchiridion.schedule.journalqa' }
 if ($PdfQA) { $package = 'au.equinoxsolstice.enchiridion.pdf.journalqa' }
 if ($AccessQA) { $package = 'au.equinoxsolstice.enchiridion.access.journalqa' }
@@ -132,7 +169,7 @@ if ($OwnerPilot) {
     $label = "Enchiridion (Owner $versionName)"
     $manifest = $manifest.Replace('</manifest>', ('<instrumentation android:name="au.equinoxsolstice.enchiridion.dev.OwnerPilot" android:targetPackage="' + $package + '"/></manifest>'))
 }
-if ($OfflinePilot) {
+if ($OfflinePilot -or $PersonalPreview) {
     $label = "Enchiridion (Offline $versionName)"
     $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
     $manifest = [regex]::Replace($manifest, '(?s)<intent-filter>\s*<action android:name="android.intent.action.VIEW".*?</intent-filter>', '')
@@ -147,10 +184,11 @@ if ($CommercialPreview) {
     $manifest = $manifest.Replace('</application>', '<activity android:name=".FernWifiActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|uiMode"/></application>')
 }
 if ($JournalQA -or $UpgradeQA) {
-    # Only the backend test needs network access. Keep every offline check offline.
-    if (!$BackendQA) {
+    # Only the connected source and backend QA builds retain network permission.
+    $connectedSource = $MigrationQA -eq 'connected' -and $package -eq 'au.equinoxsolstice.enchiridion.migration.connected'
+    if (!$BackendQA -and !$connectedSource) {
         $manifest = $manifest.Replace('<uses-permission android:name="android.permission.INTERNET"/>','')
-    } elseif ($package -ne 'au.equinoxsolstice.enchiridion.backend.journalqa') {
+    } elseif (!$connectedSource -and $package -ne 'au.equinoxsolstice.enchiridion.backend.journalqa') {
         throw 'Unexpected package for backend test.'
     }
     $manifest = $manifest.Replace('android:scheme="enchiridion-journal"', 'android:scheme="enchiridion-sandbox"')
@@ -158,7 +196,7 @@ if ($JournalQA -or $UpgradeQA) {
     # normal launcher free of look-alike test journals.
     $manifest = $manifest.Replace('<category android:name="android.intent.category.LAUNCHER"/>','')
     $manifest = $manifest.Replace('android:exported="true"', 'android:exported="false"')
-    if (!$BackendQA -and $manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
+    if (!$BackendQA -and !$connectedSource -and $manifest.Contains('android.permission.INTERNET')) { throw 'The journal sandbox must remain offline.' }
     if ($JournalQA) {
         $manifest = $manifest.Replace('</application>', ('<provider android:name=".BackupTestDocument" android:authorities="' + $package + '.backup" android:exported="false"/></application>'))
     }
@@ -170,8 +208,18 @@ if ($JournalQA -or $UpgradeQA) {
     if ($PdfQA) {
         $manifest = $manifest.Replace('</application>', '<activity android:name=".PdfPickerChecks" android:exported="false"/></application>')
     }
-    # This private picker test belongs only to the synthetic replacement-phone app.
-    if ($RecoveryQA) {
+    if ($FieldQA) {
+        $manifest = $manifest.Replace('</manifest>', '<queries><package android:name="au.equinoxsolstice.enchiridion.field.journal"/><package android:name="au.equinoxsolstice.enchiridion.field.storage"/></queries></manifest>')
+        if ($FieldQA -eq 'storage') {
+            $manifest = $manifest.Replace('</application>', '<provider android:name=".FieldFiles" android:authorities="au.equinoxsolstice.enchiridion.field.storage" android:grantUriPermissions="true" android:exported="false"/></application>')
+        }
+    }
+    # Only this QA variant checks that the URI owner is the installed OneDrive app.
+    if ($PlayQA -and !$FieldQA -and !$PersonalQA -and !$MigrationQA) {
+        $manifest = $manifest.Replace('</manifest>', '<queries><package android:name="com.microsoft.skydrive"/></queries></manifest>')
+    }
+    # PlayQA only receives named, hash-checked fictional copies.
+    if ($RecoveryQA -or $PlayQA) {
         $manifest = $manifest.Replace('</application>', '<activity android:name=".DriveCheckActivity" android:exported="false"/></application>')
     }
     $runner = if ($UpgradeQA) { 'UpgradeChecks' } else { 'LiveChecks' }
@@ -238,14 +286,40 @@ Invoke-Tool "$Jdk\bin\jar.exe" @('cf',"$out\classes.jar",'-C',"$out\classes",'.'
 Invoke-Tool "$Jdk\bin\java.exe" (@('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--lib',$api,'--min-api','26',
     '--output',"$out\dex","$out\classes.jar") + $libraries)
 if ($PlayCandidate) {
-    & "$PSScriptRoot\Package-PlayCandidate.ps1" -Folder $out -Jdk $Jdk -VersionCode $versionCode -VersionName $versionName -CommercialPreview:$CommercialPreview
+    & "$PSScriptRoot\Package-PlayCandidate.ps1" -Folder $out -Jdk $Jdk -VersionCode $versionCode -VersionName $versionName -CommercialPreview:$CommercialPreview -PersonalPreview:$PersonalPreview
     return
 }
 Copy-Item -LiteralPath "$out\resources.apk" -Destination "$out\combined.apk" -Force
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [IO.Compression.ZipFile]::Open("$out\combined.apk", [IO.Compression.ZipArchiveMode]::Update)
+# Windows can briefly hold a newly copied APK open. Retry only the open operation,
+# before adding any files, so the same dex entry is never added twice.
+for ($attempt=1; $attempt -le 10; $attempt++) {
+    try {
+        $archive = [IO.Compression.ZipFile]::Open("$out\combined.apk", [IO.Compression.ZipArchiveMode]::Update)
+        break
+    } catch [IO.IOException] {
+        if ($attempt -eq 10 -or ($_.Exception.HResult -band 0xffff) -notin 32,33) { throw }
+        Start-Sleep -Milliseconds 350
+    }
+}
 try {
+    # On Windows aapt2 can put backslashes in PDFBox asset names. Android looks
+    # them up with forward slashes. Fix the unsigned APK before alignment and signing.
+    foreach ($entry in @($archive.Entries | Where-Object { $_.FullName.StartsWith('assets/com\tom_roush\') })) {
+        $name = $entry.FullName.Replace('\','/')
+        if ($archive.GetEntry($name)) { throw 'Duplicate Android PDF resource.' }
+        $copy = $archive.CreateEntry($name)
+        $inputStream = $entry.Open()
+        try {
+            $outputStream = $copy.Open()
+            try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+        } finally { $inputStream.Dispose() }
+        $entry.Delete()
+    }
+    if (!$Previous -and !$archive.GetEntry('assets/com/tom_roush/pdfbox/resources/glyphlist/additional.txt')) {
+        throw 'Missing Android PDF text resources.'
+    }
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, "$out\dex\classes.dex", 'classes.dex',
         [IO.Compression.CompressionLevel]::Optimal) | Out-Null
 } finally { $archive.Dispose() }

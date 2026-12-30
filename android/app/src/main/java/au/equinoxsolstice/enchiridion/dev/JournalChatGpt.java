@@ -199,7 +199,10 @@ final class JournalChatGpt {
                 Credentials account = active(choices.id, version);
                 deliver(version, () -> progress.accept(number));
                 client.requirePermission();
-                return client.generate(account, choices.slugs.get(index), part);
+                String answer = client.generate(account, choices.slugs.get(index), part);
+                // A response can arrive after the approval window has closed.
+                client.requirePermission();
+                return answer;
             });
             requireCurrent(version);
             if (!choices.id.equals(store.activeId())) throw new Failure("cancelled");

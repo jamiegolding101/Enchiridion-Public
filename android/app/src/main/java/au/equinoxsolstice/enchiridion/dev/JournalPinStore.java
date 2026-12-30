@@ -8,6 +8,14 @@ final class JournalPinStore {
     private final SharedPreferences prefs;
     JournalPinStore(SharedPreferences prefs) { this.prefs = prefs; }
     boolean enabled() { return prefs.contains("pinVerifier"); }
+    // Display the same deadline that verify() enforces, even after restarting the app.
+    // This is a read only. Only verify() can count an attempt or unlock the journal.
+    long remainingSeconds(long now) {
+        long deadline = Math.max(prefs.getLong("pinRetryAt", 0), prefs.getLong("pinLastAttempt", 0));
+        if (deadline <= now) return 0;
+        return 1 + (deadline - now - 1) / 1000;
+    }
+
     synchronized boolean set(char[] pin) throws GeneralSecurityException {
         String verifier = JournalPin.create(pin);
         return prefs.edit().putString("pinVerifier", verifier).putInt("pinFailures", 0)

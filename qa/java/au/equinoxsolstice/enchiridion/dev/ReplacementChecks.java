@@ -125,11 +125,52 @@ final class ReplacementChecks {
         check(started.await(10,java.util.concurrent.TimeUnit.SECONDS) && marker.exists(),"provider write in flight");
     }
 
+    // The schedule sandbox uses a different fictional password from the manual transfer.
+    // Its random recovery key remains with that app. Never copy its settings or device key.
+    private static void scheduledDriveRestore(Context c, boolean afterRestart) throws Exception {
+        check(c.getPackageName().equals("au.equinoxsolstice.enchiridion.play.journalqa"), "PlayQA only");
+        File input = new File(c.getCacheDir(), "qa-scheduled-in.enc");
+        SharedPreferences receipt = c.getSharedPreferences("qa-scheduled-check", Context.MODE_PRIVATE);
+        byte[] bytes = JournalBackup.read(new FileInputStream(input));
+        String fingerprint = BackupRotation.hash(bytes);
+        int process = android.os.Process.myPid();
+        JournalBackup expected = fixture(c);
+        if (afterRestart) {
+            check(receipt.contains("process") && receipt.getInt("process", process) != process, "new process");
+            check(fingerprint.equals(receipt.getString("digest", "")), "same Drive copy");
+            SharedPreferences[] restored = stores(c, "scheduled", false);
+            verify(expected, restored);
+            check(restored[0].edit().putString(DAY, "{}").commit(), "later fictional edit");
+            try {
+                expected.restore(restored[0], restored[1], restored[2]);
+                throw new AssertionError("conflicting write accepted");
+            } catch (JournalBackup.Conflict conflict) {
+                check("{}".equals(restored[0].getString(DAY, null)), "preserve later edit");
+            }
+            check(input.delete(), "remove verified local test input");
+            stores(c, "scheduled", true);
+            stores(c, "source", true);
+            check(receipt.edit().clear().commit(), "clear completed test");
+            return;
+        }
+        check(receipt.getAll().isEmpty(), "finish earlier scheduled check first");
+        JournalBackup copy = JournalBackup.decode(BackupCrypto.open(bytes, "Fictional schedule check".toCharArray(), false));
+        SharedPreferences[] target = stores(c, "scheduled", true);
+        check(copy.review(target[0],target[1],target[2]).result() == JournalBackup.Comparison.MISSING, "clean destination");
+        copy.restore(target[0],target[1],target[2]);
+        verify(expected, target);
+        check(receipt.edit().putInt("process", process).putString("digest", fingerprint).commit(), "record test receipt");
+    }
+
     static void run(Context c,String phase) throws Exception {
         check((c.getPackageName().equals("au.equinoxsolstice.enchiridion.restore.journalqa")
             || c.getPackageName().equals("au.equinoxsolstice.enchiridion.play.journalqa"))
             && c.checkSelfPermission(android.Manifest.permission.INTERNET) != android.content.pm.PackageManager.PERMISSION_GRANTED
             && Build.VERSION.SDK_INT>=29,"dedicated Android 10+ sandbox required");
+        if (phase.equals("transfer-scheduled") || phase.equals("transfer-scheduled-verify")) {
+            scheduledDriveRestore(c, phase.equals("transfer-scheduled-verify"));
+            return;
+        }
         if (phase.equals("transfer-interrupt") || phase.equals("transfer-resume")) {
             interruptWrite(c,phase.equals("transfer-resume"));
             return;

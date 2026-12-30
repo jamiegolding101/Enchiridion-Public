@@ -70,20 +70,20 @@ public final class RestoreSessionChecks {
         Store notes=new Store(), settings=new Store(), ai=new Store(), marker=new Store();
         JournalBackup copy=fixture();
         marker.fail=true;
-        check(RestoreSession.restore(marker.prefs,copy,notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.INCOMPLETE,
+        check(RestoreSession.restore(marker.prefs,copy,copy.review(notes.prefs,settings.prefs,ai.prefs),notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.INCOMPLETE,
             "cannot mark interruption");
         check(settings.commits+notes.commits+ai.commits==0,"no data writes without durable recovery marker");
         marker.fail=false;
         settings.after=ai.after=notes.after=()->check(reopened(marker)==RestoreSession.State.INCOMPLETE,"incomplete until final acknowledgement");
         notes.fail=true;
-        check(RestoreSession.restore(marker.prefs,copy,notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.INCOMPLETE
+        check(RestoreSession.restore(marker.prefs,copy,copy.review(notes.prefs,settings.prefs,ai.prefs),notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.INCOMPLETE
             && reopened(marker)==RestoreSession.State.INCOMPLETE,"failed journal write survives restart");
         notes.fail=false;
-        check(RestoreSession.restore(marker.prefs,copy,notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.COMPLETE
+        check(RestoreSession.restore(marker.prefs,copy,copy.review(notes.prefs,settings.prefs,ai.prefs),notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.COMPLETE
             && reopened(marker)==RestoreSession.State.COMPLETE,"completed retry survives restart");
         check(RestoreSession.acknowledge(context(marker)) && reopened(marker)==null,"acknowledgement persisted");
         notes.values.put(DAY,EDIT);
-        check(RestoreSession.restore(marker.prefs,copy,notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.CONFLICT
+        check(RestoreSession.restore(marker.prefs,copy,copy.review(notes.prefs,settings.prefs,ai.prefs),notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.CONFLICT
             && reopened(marker)==RestoreSession.State.CONFLICT && EDIT.equals(notes.values.get(DAY)),"conflict survives restart");
         notes.values.remove(DAY);
         notes.disk.remove(DAY);
@@ -92,12 +92,45 @@ public final class RestoreSessionChecks {
             if (marker.commits==attempts+2) check(ENTRY.equals(notes.disk.get(DAY)),"data persisted before final marker");
             marker.fail=true;
         };
-        check(RestoreSession.restore(marker.prefs,copy,notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.INCOMPLETE
+        check(RestoreSession.restore(marker.prefs,copy,copy.review(notes.prefs,settings.prefs,ai.prefs),notes.prefs,settings.prefs,ai.prefs)==RestoreSession.State.INCOMPLETE
             && reopened(marker)==RestoreSession.State.INCOMPLETE,"last marker failure cannot report completion");
         check(marker.commits==attempts+2,"expected both initial and final marker attempts");
         System.out.println("PASS: recovery markers, interruption, conflict, retry and acknowledgement");
     }
+    static void changedAfterReview() throws Exception {
+        Store notes = new Store(), settings = new Store(), ai = new Store(), marker = new Store();
+        JournalBackup copy = fixture();
+        notes.values.put(DAY, ENTRY);
+        settings.values.put("enabled/Sleep", true);
+        ai.values.put("summaries", "[{\"date\":\"2024-02-29\",\"text\":\"Synthetic\"}]");
+        JournalBackup.Review approved = copy.review(notes.prefs, settings.prefs, ai.prefs);
+        check(approved.result() == JournalBackup.Comparison.MISSING, "one day to restore");
+
+        // Each change would otherwise look like a valid partial restore.
+        notes.values.remove(DAY);
+        for (int step = 0; step < 4; step++) {
+            if (step == 1) notes.values.put(JournalData.Period.DAY.key(LocalDate.of(2024,2,28)), ENTRY);
+            if (step == 2) {
+                notes.values.clear();
+                notes.values.put(DAY, ENTRY);
+                settings.values.clear();
+            }
+            if (step == 3) {
+                settings.values.put("enabled/Sleep", true);
+                ai.values.clear();
+            }
+            check(RestoreSession.restore(marker.prefs, copy, approved, notes.prefs, settings.prefs, ai.prefs)
+                == RestoreSession.State.CONFLICT, "stale approval at step " + step);
+            check(notes.commits + settings.commits + ai.commits == 0, "no data writes after changed review");
+        }
+        JournalBackup.Review fresh = copy.review(notes.prefs, settings.prefs, ai.prefs);
+        check(RestoreSession.restore(marker.prefs, copy, fresh, notes.prefs, settings.prefs, ai.prefs)
+            == RestoreSession.State.COMPLETE, "fresh approval can proceed");
+        System.out.println("PASS: restore requires the same reviewed records, settings and summaries");
+    }
+
     public static void main(String[] args) throws Exception {
+        changedAfterReview();
         concurrentSave(false);
         concurrentSave(true);
         outcome();

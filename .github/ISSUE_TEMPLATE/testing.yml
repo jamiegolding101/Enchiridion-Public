@@ -23,7 +23,7 @@ body:
     attributes:
       label: Version and test device
       description: Include the app version or commit if known, the operating system and whether you were offline. Omit serial numbers and account names.
-      placeholder: "0.99 (67), Android 15 emulator, offline"
+      placeholder: "0.99 (108), Android 15 emulator, offline"
     validations:
       required: true
   - type: textarea

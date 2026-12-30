@@ -2,9 +2,9 @@
 
 [Project overview](../README.md) · [Give feedback](https://github.com/jamiegolding101/Enchiridion-Public/issues/new?template=testing.yml)
 
-**Android 0.99 · Build 67 · Android 8.0 or later**
+**Android 0.99 · Build 108 · Android 8.0 or later**
 
-Use a fresh emulator or a spare test device with made-up data. If you already have a test build from the organiser, [start with the offline check](#try-a-day-offline). There is no installer in GitHub Releases. The ZIP under **Code** contains source files and won’t install on a phone.
+Use a fresh emulator or a spare test device with made-up data. To try the journal by hand, build the debug app below. To run automated search checks, [use the offline test APK](#run-the-offline-test-apk). The ZIP under **Code** contains source files.
 
 ## Run on Android
 
@@ -36,13 +36,26 @@ Once the app is installed, switch the test device offline. The debug app has int
 
 If a save warning appears, keep the screen open and tap the warning to retry. If entries go missing or you see someone else’s information, stop testing and keep the installation intact. Tell the organiser privately. Do not paste the contents into an issue.
 
+## Run the offline test APK
+
+[Download the build 108 APK](https://github.com/jamiegolding101/Enchiridion-Public/releases/tag/android-0.99-108). This debug-signed companion has no launcher icon or internet permission. It runs automated checks through Android Debug Bridge (ADB). Its package is `au.equinoxsolstice.enchiridion.personal.journalqa`, separate from the debug app above.
+
+Use Android Platform Tools with one fresh test device or emulator. Keep the screen awake and unlocked. In the download folder, run the first command. If installation fails, stop and use a fresh emulator. Otherwise, run the second command.
+
+```sh
+adb install Enchiridion-build-108-offline-companion.apk
+adb shell am instrument -w -e phase search-options au.equinoxsolstice.enchiridion.personal.journalqa/au.equinoxsolstice.enchiridion.dev.LiveChecks
+```
+
+Look for `Passed search-options` and `INSTRUMENTATION_CODE: -1`. The test uses fictional entries to check date filters and navigation through 43 matches. The final page should show results 41–43. The search, journal flow and mixed results checks passed on a test phone at 150% text and with a 200% text override in the activity. Spoken feedback still needs a separate check.
+
 ## Give useful feedback
 
 [Check existing issues](https://github.com/jamiegolding101/Enchiridion-Public/issues) first, then [open the testing form](https://github.com/jamiegolding101/Enchiridion-Public/issues/new?template=testing.yml). A short description of the first confusing step is useful even if the rest worked.
 
 > **Example**
 >
-> Android 15 emulator, 0.99 (67), offline. I opened yesterday in Calendar, then returned to today. I expected to see the saved mood straight away. I had to close and reopen the app to see it. This happened twice.
+> Android 15 emulator, 0.99 (108), offline. I opened yesterday in Calendar, then returned to today. I expected to see the saved mood straight away. I had to close and reopen the app to see it. This happened twice.
 
 Use only anonymous, fictional examples. Leave out names, email addresses, journal entries, health details, device IDs, screenshots, logs, backup files, passwords, PINs and recovery keys. Keep security reports and private incidents out of public issues.
 

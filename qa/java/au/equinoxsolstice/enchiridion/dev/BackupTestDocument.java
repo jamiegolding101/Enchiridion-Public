@@ -12,6 +12,29 @@ public final class BackupTestDocument extends ContentProvider {
     private static Fault nextRead;
     private static volatile Fault delivered;
     private static volatile int reads;
+    static volatile File occupied;
+
+    // Only the UI tests replace Downloads. Field checks still exercise Android storage.
+    // Route both save readbacks and the later credential checks through the same provider.
+    static void usePrivateDownloads(BackupActivity activity) throws ReflectiveOperationException {
+        if (!activity.getPackageName().endsWith(".journalqa")) throw new SecurityException();
+        File file = new File(activity.getCacheDir(), "qa-manual.enc");
+        Uri uri = Uri.parse("content://" + activity.getPackageName() + ".backup/manual");
+        java.util.function.Function<String, ManualBackup.Target<Uri>> factory =
+                ignored -> new ManualBackup.Target<Uri>() {
+                    public void create(byte[] bytes) throws IOException {
+                        // A previous unfinished test must be investigated, never overwritten.
+                        ManualBackup.createExclusive(file.toPath(), bytes);
+                    }
+                    public InputStream read() throws IOException {
+                        return activity.getContentResolver().openInputStream(uri);
+                    }
+                    public Uri publish() { return uri; }
+                };
+        java.lang.reflect.Field target = BackupActivity.class.getDeclaredField("newDownload");
+        target.setAccessible(true);
+        target.set(activity, factory);
+    }
 
     static synchronized void failNextRead(Fault fault) {
         delivered = null;
@@ -23,7 +46,17 @@ public final class BackupTestDocument extends ContentProvider {
 
     @Override public boolean onCreate() {return true;}
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode) throws FileNotFoundException {
-        if(!"/fixture".equals(uri.getPath()) || !getContext().getPackageName().endsWith(".journalqa")) throw new FileNotFoundException();
+        if (!getContext().getPackageName().endsWith(".journalqa")) throw new FileNotFoundException();
+        if ("/manual".equals(uri.getPath())) {
+            if (!"r".equals(mode)) throw new FileNotFoundException();
+            return openForCheck(new File(getContext().getCacheDir(), "qa-manual.enc"));
+        }
+        if ("/occupied".equals(uri.getPath())) {
+            File previous = occupied;
+            if (previous == null) throw new FileNotFoundException();
+            return ParcelFileDescriptor.open(previous, ParcelFileDescriptor.parseMode(mode));
+        }
+        if (!"/fixture".equals(uri.getPath())) throw new FileNotFoundException();
         File file = new File(getContext().getCacheDir(), "qa-roundtrip.enc");
         if ("r".equals(mode)) return openForCheck(file);
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));

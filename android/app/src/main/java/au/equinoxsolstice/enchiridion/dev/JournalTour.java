@@ -29,7 +29,7 @@ final class JournalTour extends FrameLayout {
     private float pointerX, pointerBase, pointerTip;
 
     JournalTour(Context context, ScrollView journal, View anchor, String title, String message,
-                Runnable back, Runnable close, String nextLabel, Runnable next, String closeLabel) {
+                Runnable back, Runnable close, String nextLabel, Runnable next, String closeLabel, Runnable write) {
         super(context);
         this.journal = journal;
         this.anchor = anchor;
@@ -56,6 +56,7 @@ final class JournalTour extends FrameLayout {
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         heading.setFocusable(true);
         text(contents, message, 16).setPadding(0, dp(6), 0, dp(7));
+        if (write != null) button(contents, "Write now", write, true);
         LinearLayout navigation = new LinearLayout(context);
         navigation.setGravity(Gravity.END);
         android.content.res.Configuration config = getResources().getConfiguration();
@@ -64,7 +65,7 @@ final class JournalTour extends FrameLayout {
         contents.addView(navigation);
         if (back != null) button(navigation, "Back", back, false);
         button(navigation, closeLabel, close, false);
-        button(navigation, nextLabel, next, true);
+        button(navigation, nextLabel, next, write == null);
         addView(popup, new FrameLayout.LayoutParams(0, 0));
     }
 

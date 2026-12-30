@@ -40,6 +40,13 @@ public final class JournalChartChecks {
             "Mood", "", Double.NaN, false);
         check(mood.amount == 3 && mood.logged == 2, "each recorded day carries equal weight");
 
+        check(value(day("Mood", "7", "1"), "Mood", "") == 1, "exclude invalid ratings before averaging");
+        check(value(day("Energy", "3", "4", "11"), "Energy", "") == 3.5, "keep fractional daily averages");
+        check(value(day("Exercise", "-5", "0"), "Exercise", "") == 0, "preserve recorded zero");
+        check(Double.isNaN(value(day("Sleep", "-8"), "Sleep", "")), "invalid sleep stays missing");
+        check(Double.isNaN(socialResult(new JSONObject().put("social", new JSONObject()))),
+            "missing social answer is unknown");
+
         List<JSONObject> food = List.of(day("Food", "Meal", "Meal"), day("Food", "Meal", "Snack"), blank);
         ChartPoint meals = new ChartPoint(food, "Food", "Meal", 2, false);
         ChartPoint snacks = new ChartPoint(food, "Food", "Snack", 0, true);

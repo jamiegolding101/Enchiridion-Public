@@ -18,10 +18,14 @@ import java.util.concurrent.*;
 /** Screen-lock protected manual backups, restore and optional scheduled copies. */
 public final class BackupActivity extends Activity {
     private static final int AUTH_AUTO = 35, CREATE_FIRST = 36, CREATE_SECOND = 37;
-    private static final int AUTH_RETRY = 38;
+    private static final int AUTH_RETRY = 38, AUTH_RENEW = 39;
+    private static final int AUTH_RECONNECT = 40, PICK_ORIGINAL = 41;
+    private int reconnectSlot = -1;
     private Uri firstFile;
+    private final String[] suggestedNames = new String[2];
     private String series;
-    private static final int AUTH_CREATE=31, AUTH_READ=32, PICK=33, SAVE=34;
+    private static final int AUTH_CREATE=31, AUTH_READ=32, PICK=33, STORAGE=34;
+    private static final String LEGACY_WRITE = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
     private static final int INK=0xff20352f, GREEN=0xff19634f, PAPER=0xffe2eadf;
     // One queue prevents a scheduled copy from reading a half-restored journal.
     static final ExecutorService WORK = Executors.newSingleThreadExecutor();
@@ -31,7 +35,9 @@ public final class BackupActivity extends Activity {
     private Uri source;
     // Only the shortcut pins a particular file. The ordinary picker can check any backup.
     private byte[] justSavedFingerprint;
-    private byte[] sealed;
+    private Runnable afterPermission;
+    private java.util.function.Function<String, ManualBackup.Target<Uri>> newDownload =
+        name -> new BackupDownload(getContentResolver(), name);
     private char[] pendingPassword;
     private final BackupVerification verification=new BackupVerification();
     private boolean busy;
@@ -54,7 +60,7 @@ public final class BackupActivity extends Activity {
         if(pending==0 && !isChangingConfigurations()) { closed=true; finish(); }
     }
     @Override protected void onDestroy() {
-        closed=true; sealed=null; source=null;
+        closed=true; afterPermission=null; source=null;
         clearPendingPassword(); verification.clear();
         if (unregisterBack != null) unregisterBack.run();
         super.onDestroy();
@@ -115,8 +121,9 @@ public final class BackupActivity extends Activity {
     private void home(String note,Uri savedFile,byte[] fingerprint) {
         justSavedFingerprint=null;
         clearPendingPassword(); verification.clear();
-        sealed=null;source=null;pending=0;busy=false;
+        afterPermission=null;source=savedFile;pending=0;busy=false;
         firstFile = null;
+        reconnectSlot = -1;
         series = null;
         page("Backup & recovery");
         if (!note.isEmpty()) text(note,17).setTypeface(Typeface.DEFAULT_BOLD);
@@ -151,7 +158,17 @@ public final class BackupActivity extends Activity {
             return ()->home("Recovery test passed on this phone. Both unlock methods restored the sample data. A damaged file and a conflicting edit were rejected. Your own backup was not tested.");
         },"Recovery test incomplete. Check available storage and try again. Your journal was not used."));
         text("Uses temporary sample data on this phone. Keep the app open until the result appears.",15);
-        action("Return to journal",false,this::finish);
+        action("Return to journal", false, this::returnToJournal);
+    }
+
+    private void returnToJournal() {
+        if (busy) return;
+        // The system can restore this screen without a journal underneath it.
+        // Open the regular entry point so the journal still applies its lock.
+        if (isTaskRoot()) {
+            startActivity(new Intent(this, JournalActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        }
+        finish();
     }
     private String installationLabel() {
         // Test apps may have the same launcher label but separate journals.
@@ -161,7 +178,7 @@ public final class BackupActivity extends Activity {
     private void transferGuide() {
         page("Keep your original journal");
         text("1. Open the app that contains your writing. Different installations can have separate journals. Choose Check this journal and check the counts.",16);
-        text("2. Create an encrypted backup in a new file. Keep the password and recovery key separately. Check the file here with both unlock methods.",16);
+        text("2. Save a new encrypted backup in Downloads → Enchiridion → Backups. Check it with both unlock methods, then copy it off this phone. Keep the password and recovery key separately.",16);
         text("3. In the destination app, check the same file before restoring. Stop if you see unexpected records or conflicts. Never clear the original to resolve them.",16);
         text("4. After restoring, reopen the destination app. Verify the file again and check that all categories match. Open a few entries, reports and saved replies before retiring the original.",16);
         action("Back to backups",true,()->home(""));
@@ -178,6 +195,53 @@ public final class BackupActivity extends Activity {
         if(auth==null || !manager.isDeviceSecure()) {home("Set up a phone screen lock first.");return;}
         external(auth,code);
     }
+    // Android returns a single URI in data, or a list in ClipData for
+    // multiple selection. Do not open anything until the entire list matches.
+    static Uri originalFromPicker(org.json.JSONObject pair, int slot, Intent result) throws Exception {
+        ClipData clip = result.getClipData();
+        int count = clip == null ? 1 : clip.getItemCount();
+        if (count < 1 || count > 2) return null;
+        String[] addresses = new String[count];
+        for (int i = 0; i < count; i++) {
+            Uri item = clip == null ? result.getData() : clip.getItemAt(i).getUri();
+            if (item == null || !"content".equals(item.getScheme())) return null;
+            addresses[i] = item.toString();
+        }
+        int index = BackupRotation.originalIndex(pair, slot, addresses);
+        return index < 0 ? null : Uri.parse(addresses[index]);
+    }
+
+    // Only one unknown location may be reviewed. With two selections the
+    // companion must still be the exact original document.
+    static Uri reviewCandidate(org.json.JSONObject pair, int slot, Intent result) throws Exception {
+        if (slot != 0 && slot != 1) return null;
+        ClipData clip = result.getClipData();
+        if (clip == null) return result.getData();
+        if (clip.getItemCount() == 1) return clip.getItemAt(0).getUri();
+        if (clip.getItemCount() != 2) return null;
+        Uri other = Uri.parse(pair.getString("file" + (1 - slot)));
+        Uri first = clip.getItemAt(0).getUri(), second = clip.getItemAt(1).getUri();
+        if (other.equals(first) && !other.equals(second)) return second;
+        if (other.equals(second) && !other.equals(first)) return first;
+        return null;
+    }
+
+    private void reviewLocation(org.json.JSONObject pair, int slot, Uri chosen, int flags, String name) {
+        page("Confirm backup location");
+        String letter = slot == 0 ? "A" : "B";
+        text("The storage app gave this file a different address. Its name and encrypted contents match "
+            + letter + ". The other backup also matches.", 17);
+        text(name, 16).setTypeface(Typeface.DEFAULT_BOLD);
+        text("Only continue if you selected your private folder in the right account. "
+            + "Future automatic backups will replace this file in turn. A matching copy can be in another folder.", 16);
+        action("Cancel", false, () -> home("Nothing changed. Keep both backups."));
+        action("Use this file for " + letter, true, () -> work("Checking both files again…", () -> {
+            AutomaticBackup.approveNewAddress(this, pair, slot, chosen, flags);
+            AutomaticBackup.prepareNext(this);
+            return () -> home("File access restored. No backup was written.");
+        }, "Could not confirm the new location. Keep both originals and check access."));
+    }
+
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
         if(code!=pending || closed || isFinishing())return;
@@ -186,8 +250,25 @@ public final class BackupActivity extends Activity {
             home("Setup cancelled. Automatic backups are off. Empty files may remain.");
             return;
         }
-        if(result!=RESULT_OK) {home((code==PICK || code==SAVE)?"File selection cancelled. Nothing changed.":"Authentication cancelled. Nothing changed.");return;}
+        if(result!=RESULT_OK) {home(code==PICK || code==PICK_ORIGINAL?"File selection cancelled. Nothing changed.":"Authentication cancelled. Nothing changed.");return;}
+        if (code == AUTH_RECONNECT) {
+            external(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), PICK_ORIGINAL);
+            return;
+        }
         if(code==AUTH_CREATE) {password();return;}
+        if (code == AUTH_RENEW) {
+            String id = series;
+            work("Renewing the daily schedule…", () -> {
+                boolean renewed = AutomaticBackup.renewSchedule(this, id);
+                return () -> home(renewed
+                    ? "Daily schedule renewed. No file was written. Choose Back up now for a new copy."
+                    : "A recent backup and daily schedule are already in place. Nothing changed.");
+            }, "Could not confirm the daily schedule. Check your settings and keep a separate manual copy.");
+            return;
+        }
         if (code == AUTH_RETRY) {
             String id = series;
             work("Checking the new copy…", () -> runScheduledCopy(id),
@@ -201,9 +282,32 @@ public final class BackupActivity extends Activity {
         }
         if(code==AUTH_READ && source!=null) {unlock();return;}
         Uri uri=data==null?null:data.getData();
-        if(uri==null || !"content".equals(uri.getScheme())) {home("Choose a document using Android’s file picker.");return;}
-        if(code==PICK) {source=uri;authenticate(AUTH_READ);}
-        else if(code==SAVE && sealed!=null) saveFile(uri,sealed);
+        if (code == PICK_ORIGINAL && data != null) {
+            String id = series;
+            int slot = reconnectSlot;
+            work("Checking the original file…", () -> {
+                org.json.JSONObject pair = AutomaticBackup.load(this);
+                if (pair == null || id == null || !id.equals(pair.getString("id"))) throw new IOException();
+                Uri original = originalFromPicker(pair, slot, data);
+                if (original == null) {
+                    String name = BackupNames.suggestion(pair, slot);
+                    Uri candidate = reviewCandidate(pair, slot, data);
+                    if (AutomaticBackup.matchesNewAddress(this, pair, slot, candidate, data.getFlags())) {
+                        return () -> reviewLocation(pair, slot, candidate, data.getFlags(), name);
+                    }
+                    String other = slot == 0 ? "B" : "A";
+                    boolean pickedOther = candidate != null && candidate.toString().equals(pair.getString("file" + (1 - slot)));
+                    String problem = pickedOther ? "You chose file " + other + ". " : "Could not match the selection. ";
+                    return () -> home(problem + "Choose " + name + " or both original files in the original folder. Neither backup was changed.");
+                }
+                AutomaticBackup.reconnect(this, id, slot, original, data.getFlags());
+                // Prepare for the next scheduled job, without writing either document.
+                AutomaticBackup.prepareNext(this);
+                return () -> home("File access restored. No backup was written.");
+            }, "Could not confirm the original file and its permissions. Both files were left alone. Keep a separate manual backup.");
+        }
+        else if(uri==null || !"content".equals(uri.getScheme())) home("Choose a document using Android’s file picker.");
+        else if(code==PICK) {source=uri;authenticate(AUTH_READ);}
         else if (code == CREATE_FIRST || code == CREATE_SECOND) {
             acceptAutomaticFile(code, uri, data.getFlags());
         }
@@ -219,32 +323,67 @@ public final class BackupActivity extends Activity {
                 return;
             }
             long verified = state.optLong("verified");
-            String label = state.optInt("last", -1) == 0 ? "A" : "B";
-            if (verified > 0) {
-                text("Last file checked · " + label + " · " +
-                    java.text.DateFormat.getDateTimeInstance().format(new Date(verified)), 16);
+            int latest = state.optInt("last", -1);
+            // Show the most recent verified file first, even when the names are clipped.
+            for (int row = 0; row < 2; row++) {
+                int slot = latest == 1 ? 1 - row : row;
+                String letter = slot == 0 ? "A" : "B";
+                long checked = BackupNames.checkedAt(state, slot);
+                String when = checked > 0 ? java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(new Date(checked))
+                    : state.has("hash" + slot) ? "Earlier copy · date unavailable" : "No verified copy";
+                org.json.JSONObject pendingWrite = state.optJSONObject("pendingWrite");
+                if (pendingWrite != null && pendingWrite.optInt("slot", -1) == slot) when = "Write unconfirmed";
+                text(letter + (slot == latest ? " · Checked on this phone · " : " · ") + when, 16)
+                    .setTypeface(Typeface.DEFAULT_BOLD);
+                text(BackupNames.suggestion(state, slot), 15);
             }
             text("File pair · " + state.getString("id").substring(0, 8), 15);
-            text("Your storage app handles syncing. Check the newest file on another device before relying on it.", 15);
-            if (BackupRotation.stale(verified, System.currentTimeMillis())) {
+            text("Cloud sync is unconfirmed. Your storage app may still show an older copy on another device. Keep both files and check the latest one there before changing phones.", 15);
+            boolean stale = BackupRotation.stale(verified, System.currentTimeMillis());
+            boolean scheduled = AutomaticBackup.scheduled(this);
+            if (stale) {
                 warning().setText("No recent verified copy. Make a manual backup if needed.");
             }
-            if (!AutomaticBackup.scheduled(this)) {
-                warning().setText("Scheduling is unavailable. Turn off automatic backups and set them up again.");
-            }
-            String status = state.optString("status");
-            if ("empty".equals(status)) {
-                warning().setText("Automatic copy skipped because the journal has no entries or drafts. Both previous files were left alone. Check your journal before starting a new backup.");
-            } else if ("offline".equals(status)) {
-                warning().setText("No internet connection. Reconnect and try again.");
-            } else if (!"checked".equals(status)) {
-                warning().setText("Latest write unconfirmed. Check access, free space and both files. If a file changed, set up a new pair.");
+            if (!scheduled) {
+                warning().setText("Automatic backups are not scheduled. Tap Renew daily schedule to use these files again.");
             }
             String id = state.getString("id");
-            action("Back up now", false, () -> {
-                series = id;
-                authenticate(AUTH_RETRY);
-            });
+            boolean missing = false;
+            for (int index = 0; index < 2; index++) {
+                if (AutomaticBackup.hasAccess(this, state, index)) continue;
+                missing = true;
+                int slot = index;
+                String letter = slot == 0 ? "A" : "B";
+                warning().setText("Access lost for " + letter + ". Choose the original "
+                    + BackupNames.suggestion(state, slot) + " in your storage app. Reconnecting will not write a backup.");
+                text("Names cut off? Touch and hold one backup, then select the other. "
+                    + "Choose both originals together. Only " + letter + " will be reconnected.", 16);
+                action("Reconnect file " + letter, false, () -> {
+                    series = id;
+                    reconnectSlot = slot;
+                    authenticate(AUTH_RECONNECT);
+                });
+            }
+            if (missing) {
+                text("Keep both files. Make a separate manual backup if you cannot reconnect.", 16);
+            } else {
+                String message = BackupStatus.warning(state.optString("status"), scheduled);
+                if (!message.isEmpty()) warning().setText(message);
+            }
+            if (!missing) {
+                action("Back up now", false, () -> {
+                    series = id;
+                    authenticate(AUTH_RETRY);
+                });
+            }
+            if (!scheduled || stale) {
+                text("If daily backups have stopped, you can restart the daily timer. This keeps both files and your existing password and recovery key. It does not make a new copy.", 16);
+                action("Renew daily schedule", false, () -> {
+                    series = id;
+                    authenticate(AUTH_RENEW);
+                });
+            }
             action("Refresh backup status", false, () -> home(""));
             action("Turn off automatic backups", false, () -> stopAutomatic(state));
         } catch (Exception unavailable) {
@@ -267,7 +406,7 @@ public final class BackupActivity extends Activity {
     private void explainAutomaticBackups() {
         page("Automatic backups");
         text("Enchiridion will save your journal, report drafts, reviews, tracker settings and saved summaries about once a day when online. Mobile data may be used.", 16);
-        text("Choose two new files, A and B, in the same private cloud folder. Android will ask twice. Only the older file is replaced after both have been used.", 16);
+        text("In your private cloud storage, create or open Enchiridion → Backups. Save A there, then save B in the same folder. Android will ask twice. The name shows when each file was created. Check the dates in this app to see which copy was updated most recently.", 16);
         text("Your provider must allow repeated access and readback. Local storage stays on this phone. Cancelling setup may leave empty files.", 16);
         text("One password and recovery key open this pair. Android Keystore protects the unlock details on this phone so backups can run in the background. Keep a separate manual copy.", 16);
         action("Choose two files", true, () -> authenticate(AUTH_AUTO));
@@ -275,8 +414,9 @@ public final class BackupActivity extends Activity {
     }
 
     private void chooseAutomaticFile(int request) {
-        String suffix = request == CREATE_FIRST ? "A" : "B";
-        String filename = "Enchiridion-" + series.substring(0, 8) + "-" + suffix + ".enc";
+        int slot = request == CREATE_FIRST ? 0 : 1;
+        String filename = BackupNames.automatic(slot, LocalDate.now());
+        suggestedNames[slot] = filename;
         external(new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/octet-stream")
@@ -331,9 +471,10 @@ public final class BackupActivity extends Activity {
             char[] pass = take(password);
             String id = series;
             Uri first = firstFile;
+            String[] names = suggestedNames.clone();
             work("Setting up daily backups…", () -> {
                 try {
-                    AutomaticBackup.enable(this, first, secondFile, pass, key, id);
+                    AutomaticBackup.enable(this, first, secondFile, pass, key, id, names);
                 } finally {
                     Arrays.fill(pass, (char)0);
                 }
@@ -345,7 +486,19 @@ public final class BackupActivity extends Activity {
 
     // Step 3. Keep a failed first attempt visible even when scheduling succeeded.
     private Runnable runScheduledCopy(String id) throws Exception {
+        org.json.JSONObject before = AutomaticBackup.load(this);
         AutomaticBackup.runBackup(this, id, () -> true);
+        org.json.JSONObject after = AutomaticBackup.load(this);
+        // The job return value only indicates whether to retry. Require a fresh
+        // readback for this pair before telling the person which file was verified.
+        if (before != null && after != null && id.equals(before.optString("id"))
+                && id.equals(after.optString("id")) && "checked".equals(after.optString("status"))
+                && after.optLong("verified") > before.optLong("verified")) {
+            String slot = after.getInt("last") == 0 ? "A" : "B";
+            AutomaticBackup.schedulePreparation(this, id);
+            AutomaticBackup.prepareNext(this);
+            return () -> home("Verified backup " + slot + ". Your storage app handles syncing.");
+        }
         return () -> home("Check automatic backup status below.");
     }
 
@@ -364,7 +517,7 @@ public final class BackupActivity extends Activity {
     private void recovery(char[] pass) {
         pendingPassword=pass;
         String key=BackupCrypto.newKey();
-        String filename="Enchiridion-"+LocalDate.now()+"-"+UUID.randomUUID().toString().substring(0,8)+".enc";
+        String filename = BackupNames.manual(java.time.LocalDateTime.now());
         page("Save your recovery key");
         text("This key unlocks this backup without the password. Write it down and keep it separately from the file. Each new backup gets a new key.",16);
         text("Label your key with the suggested filename "+filename+". If you rename the file, update the label. Keep the key somewhere you can reach without this phone.",15);
@@ -404,29 +557,56 @@ public final class BackupActivity extends Activity {
             text("If you expected writing, cancel and check your other Enchiridion apps. Keep your previous backups.",16)
                 .setTypeface(Typeface.DEFAULT_BOLD);
         }
-        text("Choose a new file. Changes made after this check need another backup.",16);
+        text("A new encrypted file will be saved in Downloads → Enchiridion → Backups on this phone. Other apps with access may see the file. Changes made after this check need another backup.",16);
+        text(filename,15);
+        if (Build.VERSION.SDK_INT < 29) {
+            text("Android 8 and 9 need storage permission to save in Downloads. The file may be visible before the check finishes. Wait for confirmation before copying it.",16);
+        }
         action("Cancel",!hasEntries,()->home("No file saved. Your journal is unchanged."));
-        action(hasEntries ? "Select save location" : "Save without entries or reviews",hasEntries,()->{
-            if (pending!=0) return;
-            sealed=encrypted;
-            external(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,filename),SAVE);
-        });
+        action(hasEntries ? "Save to Downloads" : "Save without entries or reviews",hasEntries,
+            () -> saveToDownloads(filename, encrypted));
     }
 
-    private void saveFile(Uri uri,byte[] bytes){
-        work("Saving and checking the file…",()->{
-            BackupWrite.save(writeMarker(),bytes,new BackupWrite.Destination(){
-                public OutputStream open() throws IOException {
-                    return getContentResolver().openOutputStream(uri,"wt");
-                }
-                public byte[] readBack() throws IOException {
-                    return JournalBackup.read(getContentResolver().openInputStream(uri));
-                }
-            });
-            byte[] fingerprint=BackupVerification.fingerprint(bytes);
-            return ()->home("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.",uri,fingerprint);
-        },"Could not verify the saved file. Keep your previous backups and try another location.");
+    private void saveToDownloads(String filename, byte[] encrypted) {
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(LEGACY_WRITE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pending = STORAGE;
+            afterPermission = () -> saveFile(filename, encrypted);
+            try { requestPermissions(new String[]{LEGACY_WRITE}, STORAGE); }
+            catch (RuntimeException unavailable) { home("Could not request storage access. No file saved."); }
+            return;
+        }
+        saveFile(filename, encrypted);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code != STORAGE || pending != STORAGE || closed || isFinishing()) return;
+        Runnable save = afterPermission;
+        pending = 0;
+        afterPermission = null;
+        if (save == null || permissions.length != 1 || !LEGACY_WRITE.equals(permissions[0]) || grants.length != 1
+                || grants[0] != android.content.pm.PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(LEGACY_WRITE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            home("Storage access was not granted. No file saved. You can still open a backup or keep journalling.");
+            return;
+        }
+        save.run();
+    }
+
+    private void saveFile(String filename, byte[] encrypted) {
+        work("Saving and checking the file…", () -> {
+            byte[] fingerprint = BackupVerification.fingerprint(encrypted);
+            Uri saved;
+            try {
+                saved = ManualBackup.save(getCacheDir(), writeMarker(), encrypted, newDownload.apply(filename));
+            } catch (ManualBackup.StagingFailure failed) {
+                return () -> home("Could not prepare a private copy. Check free space. No new file was created in Downloads.");
+            } catch (SecurityException denied) {
+                return () -> home("Downloads access was denied. A file may be incomplete. Check storage access and try again. Keep your previous copies.");
+            }
+            return () -> home("Saved and checked in Downloads → Enchiridion → Backups on this phone:\n" + filename
+                + "\nCheck both unlock methods. Copy the file off this phone and check that copy before relying on it. Keep your previous backups.", saved, fingerprint);
+        }, "Could not verify the new file in Downloads. It may be incomplete. Check free space and try again. Keep your previous backups.");
     }
     private void unlock(){ unlock(false,""); }
     private void unlock(boolean preferKey,String note){
@@ -491,7 +671,7 @@ public final class BackupActivity extends Activity {
             text("Only missing data will be added. Existing records won’t be replaced.",16);
             action("Restore on this phone",true,()->{
                 AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage(copy.description()+"\n\n"+review.details())
-                    .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->restore(copy)).create();
+                    .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->restore(copy,review)).create();
                 confirm.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 confirm.show();
             });
@@ -501,10 +681,10 @@ public final class BackupActivity extends Activity {
         }
         action("Done",false,this::finish);
     }
-    private void restore(JournalBackup copy){
+    private void restore(JournalBackup copy, JournalBackup.Review review){
         if (busy || closed || isFinishing()) return;
         busy=true;
-        RestoreSession.start(this,WORK,copy,journal,settings,summaries);
+        RestoreSession.start(this,WORK,copy,review,journal,settings,summaries);
         // The journal owns the progress screen, lock boundary and final acknowledgement.
         finish();
     }

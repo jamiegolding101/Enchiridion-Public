@@ -31,6 +31,11 @@ public final class JournalPinStoreChecks {
         expect((boolean)setup.invoke(store,(Object)"582691".toCharArray()),"save verifier");
         for(int i=0;i<5;i++)expect(!(boolean)verify.invoke(store,"111111".toCharArray(),1000L),"wrong PIN fails");
         store=ctor.newInstance(prefs());
+        JournalPinStore reopened = new JournalPinStore(prefs());
+        expect(reopened.remainingSeconds(1001L) == 30, "restart shows the full remaining delay");
+        expect(reopened.remainingSeconds(30999L) == 1, "round the final millisecond up");
+        expect(reopened.remainingSeconds(31000L) == 0, "ready exactly at the deadline");
+        expect(disk.get("pinFailures").equals(5), "reading the wait does not spend attempts");
         expect(!(boolean)verify.invoke(store,"582691".toCharArray(),1001L),"throttle survives new store");
         expect(!(boolean)verify.invoke(store,"582691".toCharArray(),900L),"clock rollback fails closed");
         expect((boolean)verify.invoke(store,"582691".toCharArray(),31001L),"correct PIN after delay");

@@ -20,6 +20,8 @@ final class DailyBar extends LinearLayout {
     private final Rect bounds=new Rect();
     private final int gap;
     private boolean editing;
+    private boolean savePending;
+    private boolean readingConfirmation;
 
     DailyBar(Context context, ScrollView screen, View[] headings, JournalData.Period period, Runnable finish, Runnable retry) {
         super(context);
@@ -40,13 +42,17 @@ final class DailyBar extends LinearLayout {
             final int index=i;
             jumps[i]=control(labels[i],descriptions[i],()->jump(index),1);
         }
-        status=new TextView(context);
+        status = new TextView(context) {
+            @Override public CharSequence getAccessibilityClassName() {
+                return isClickable() ? Button.class.getName() : TextView.class.getName();
+            }
+        };
         status.setTextSize(14); status.setPadding(dp(10),0,dp(6),0);
         status.setMinHeight(dp(48)); status.setGravity(Gravity.CENTER_VERTICAL);
         status.setOnClickListener(v->retry.run());
         addView(status,new LayoutParams(0,-2,2));
         done=control("Done","Finish writing",finish,1);
-        done.setSelected(true);
+        // Done is an action, not a selected section.
         editing(false);
         scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->highlight());
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->highlight());
@@ -76,27 +82,64 @@ final class DailyBar extends LinearLayout {
         return Math.max(0,bounds.top-scroll.getPaddingTop()-gap);
     }
     private void jump(int index) {
-        scroll.scrollTo(0,index==0?0:start(index));
-        anchors[index].sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
+        moveToHeading(anchors[index], index == 0 ? 0 : start(index));
+    }
+
+    void showLoggedEntries(View heading) {
+        bounds.set(0, 0, heading.getWidth(), heading.getHeight());
+        scroll.offsetDescendantRectToMyCoords(heading, bounds);
+        moveToHeading(heading, Math.max(0, bounds.top - scroll.getPaddingTop() - gap));
+    }
+
+    // Keep touch, keyboard and screen-reader navigation together without editing the journal.
+    private void moveToHeading(View heading, int offset) {
+        scroll.scrollTo(0, offset);
+        android.view.accessibility.AccessibilityManager manager =
+            getContext().getSystemService(android.view.accessibility.AccessibilityManager.class);
+        if (manager != null && manager.isTouchExplorationEnabled()) {
+            heading.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+        } else if (!isInTouchMode()) {
+            heading.setFocusable(true);
+            heading.requestFocus();
+        }
         highlight();
     }
     private void highlight() {
-        if(editing || scroll.getHeight()==0) return;
+        if(editing || savePending || scroll.getHeight()==0) return;
         int y=scroll.getScrollY()+dp(20);
         int current=y>=start(2) || (!scroll.canScrollVertically(1) && scroll.canScrollVertically(-1)) ? 2 : y>=start(1)?1:0;
         for(int i=0;i<3;i++) jumps[i].setSelected(i==current);
     }
     void editing(boolean active) {
         editing=active;
-        for(Button jump:jumps) jump.setVisibility(active?GONE:VISIBLE);
-        done.setVisibility(active?VISIBLE:GONE);status.setVisibility(active?VISIBLE:GONE);
-        if(!active) highlight();
+        readingConfirmation = false;
+        updateControls();
+    }
+
+    // Keep Retry within reach even after the editor loses focus or the page redraws.
+    private void updateControls() {
+        boolean showStatus = editing || savePending || readingConfirmation;
+        for (Button jump : jumps) jump.setVisibility(showStatus ? GONE : VISIBLE);
+        done.setVisibility(editing || readingConfirmation ? VISIBLE : GONE);
+        status.setVisibility(showStatus ? VISIBLE : GONE);
+        if (!showStatus) highlight();
     }
     void saved(boolean dirty,boolean hasRecord) {
-        String label=dirty?"Save failed · Tap to retry":hasRecord?"Writing saved":"Write at your pace";
-        if(label.contentEquals(status.getText())) return;
-        status.setTextColor(dirty?0xff873522:FOREST);
-        status.setAccessibilityLiveRegion(dirty?ACCESSIBILITY_LIVE_REGION_POLITE:ACCESSIBILITY_LIVE_REGION_NONE);
-        status.setText(label);status.setClickable(dirty);status.setFocusable(dirty);
+        String label = dirty ? "Save failed. Retry saving" : hasRecord ? "Writing saved" : "Write at your pace";
+        if (label.contentEquals(status.getText())) return;
+
+        // Hiding the focused Retry control immediately sends TalkBack to an unrelated
+        // button. Keep the confirmation in place until Done or the next edit.
+        boolean recovered = savePending && !dirty && hasRecord;
+        readingConfirmation = recovered && !editing && status.isAccessibilityFocused();
+        savePending = dirty;
+        updateControls();
+        status.setTextColor(dirty ? 0xff873522 : FOREST);
+        status.setAccessibilityLiveRegion(dirty || recovered
+            ? ACCESSIBILITY_LIVE_REGION_POLITE : ACCESSIBILITY_LIVE_REGION_NONE);
+        status.setClickable(dirty);
+        status.setFocusable(dirty);
+        status.setText(label);
     }
 }

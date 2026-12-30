@@ -6,7 +6,9 @@ import android.graphics.pdf.PdfDocument;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
+import com.tom_roush.pdfbox.cos.COSName;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.pdmodel.PDPage;
 import com.tom_roush.pdfbox.pdmodel.encryption.*;
 import java.io.*;
 import java.security.SecureRandom;
@@ -18,7 +20,16 @@ final class ReportPdf {
 
     // Use printable ASCII so a password is entered identically across PDF readers.
     static boolean validPassword(String password) {
-        return password.matches("[ -~]{12,100}") && password.trim().length() >= 12;
+        return passwordProblem(password) == null;
+    }
+
+    // Keep the existing reader compatibility rules. Never echo the password in feedback.
+    static String passwordProblem(String password) {
+        if (password.isEmpty()) return "Enter a password for this PDF.";
+        if (password.length() > 100) return "Use no more than 100 characters.";
+        if (!password.matches("[ -~]+")) return "Use English letters, numbers, spaces or standard keyboard symbols.";
+        if (password.trim().length() < 12) return "Use at least 12 characters. Spaces at the ends do not count.";
+        return null;
     }
 
     static byte[] create(Context context, String report, String password) throws IOException {
@@ -26,6 +37,7 @@ final class ReportPdf {
         PDFBoxResourceLoader.init(context.getApplicationContext());
         byte[] plain = pages(report);
         try (PDDocument document = PDDocument.load(plain)) {
+            removeReportProperties(document);
             document.getDocument().setVersion(1.7f);
             // PDF has separate owner and reader passwords. Generate a fresh owner
             // password so there is no second fixed password shared by all reports.
@@ -67,6 +79,28 @@ final class ReportPdf {
         }
     }
 
+    // Only for reports we draw ourselves. Omit Android's document properties and
+    // optional XML metadata before writing the protected copy for the recipient.
+    static void removeReportProperties(PDDocument report) {
+        // PDFBox also caches the information object after it has been read.
+        report.setDocumentInformation(new com.tom_roush.pdfbox.pdmodel.PDDocumentInformation());
+        report.getDocument().getTrailer().removeItem(COSName.INFO);
+        report.getDocumentCatalog().getCOSObject().removeItem(COSName.METADATA);
+        for (PDPage page : report.getPages()) {
+            page.getCOSObject().removeItem(COSName.METADATA);
+        }
+    }
+
+    // Check the saved bytes too, in case a PDF writer adds properties during export.
+    private static void verifyReportProperties(PDDocument report) throws IOException {
+        if (!report.getDocumentInformation().getMetadataKeys().isEmpty()
+                || report.getDocumentCatalog().getMetadata() != null)
+            throw new IOException("Unexpected report properties");
+        for (PDPage page : report.getPages()) {
+            if (page.getMetadata() != null) throw new IOException("Unexpected page properties");
+        }
+    }
+
     // Fail before opening the picker if the file opens without its password.
     private static void verify(byte[] bytes, String password, int pages) throws IOException {
         try (PDDocument unexpected = PDDocument.load(bytes)) {
@@ -75,6 +109,7 @@ final class ReportPdf {
             // Now check the password the reader will actually use.
         }
         try (PDDocument opened = PDDocument.load(bytes, password)) {
+            verifyReportProperties(opened);
             if (!opened.isEncrypted() || opened.getEncryption().getLength() != 256 ||
                     opened.getNumberOfPages() != pages) throw new IOException("PDF verification failed");
         }
@@ -84,6 +119,11 @@ final class ReportPdf {
     // A4 measurements are in points. Break only between complete lines.
     private static byte[] pages(String report) throws IOException {
         TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        // Some device default fonts draw readable glyphs with missing letters
+        // in the PDF text layer. Use the same serif family throughout and
+        // keep pairs such as "fi" as separate, searchable characters.
+        body.setTypeface(Typeface.SERIF);
+        body.setFontFeatureSettings("'liga' 0, 'clig' 0");
         body.setTextSize(12);
         body.setColor(0xff20352f);
         // A final Enter in the editor should never create a blank last page.
@@ -133,7 +173,7 @@ final class ReportPdf {
         ink.setTextSize(22);
         ink.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         canvas.drawText("Enchiridion", 50, 68, ink);
-        ink.setTypeface(Typeface.DEFAULT);
+        ink.setTypeface(Typeface.SERIF);
         ink.setTextSize(10);
         ink.setTextAlign(Paint.Align.RIGHT);
         canvas.drawText("PERSONAL REPORT", 545, 68, ink);

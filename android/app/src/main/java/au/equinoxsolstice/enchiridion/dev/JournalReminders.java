@@ -15,6 +15,76 @@ public final class JournalReminders extends BroadcastReceiver {
     private static final String CHANNEL = "journal_reminders";
     private static final int BASE_ID = 410;
 
+    // Android can block all alerts or just the Journal reminders category.
+    enum Delivery { AVAILABLE, APP_OFF, REMINDERS_OFF }
+
+    static Delivery delivery(boolean appEnabled, boolean remindersBlocked) {
+        if (!appEnabled) return Delivery.APP_OFF;
+        return remindersBlocked ? Delivery.REMINDERS_OFF : Delivery.AVAILABLE;
+    }
+
+    static Delivery delivery(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        // Android creates the channel on first delivery. Its absence is normal.
+        boolean blocked = channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE;
+        return delivery(manager.areNotificationsEnabled(), blocked);
+    }
+
+    static Intent notificationSettings(Context context) {
+        boolean category = delivery(context) == Delivery.REMINDERS_OFF;
+        Intent intent = new Intent(category ? android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+            : android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+        if (category) intent.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CHANNEL);
+        return intent;
+    }
+
+    // This summary is only for the open settings form. Never include these
+    // labels in the generic notification shown outside the journal.
+    static final class Preview {
+        private final ZonedDateTime now;
+        private final java.util.List<String> labels = new java.util.ArrayList<>();
+        private ZonedDateTime earliest;
+        private String expired;
+
+        Preview(ZonedDateTime now) {
+            this.now = now;
+        }
+
+        void include(String label, ZonedDateTime candidate) {
+            if (!candidate.isAfter(now)) {
+                if (expired == null) expired = label;
+                return;
+            }
+            if (earliest == null || candidate.isBefore(earliest)) {
+                earliest = candidate;
+                labels.clear();
+            }
+            if (candidate.isEqual(earliest)) labels.add(label);
+        }
+
+        boolean hasUpcoming() {
+            return earliest != null;
+        }
+
+        String text(Delivery delivery, java.time.format.DateTimeFormatter clock) {
+            if (expired != null) return expired + " needs a future date and time.";
+            if (earliest == null) return "Reminders are off.";
+            String title = labels.size() == 1 ? "Next reminder" : "Next reminders";
+            if (delivery != Delivery.AVAILABLE) title = "Scheduled";
+            String day = earliest.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy"));
+            String pause = delivery == Delivery.AVAILABLE ? "" : "\nDelivery is off in Android.";
+            return title + " · " + String.join(", ", labels) + "\n" + day + " at " + earliest.format(clock) + pause;
+        }
+    }
+
+    static String saveMessage(Delivery delivery) {
+        if (delivery == Delivery.REMINDERS_OFF) return "Schedule saved. The Journal reminders category is off.";
+        if (delivery == Delivery.APP_OFF) return "Schedule saved. Android notifications are off for this app.";
+        return "Reminders saved.";
+    }
+
     enum Once {
         CHANGE("Change check-in"), APPOINTMENT("Appointment preparation");
         final String label;
@@ -43,7 +113,7 @@ public final class JournalReminders extends BroadcastReceiver {
             if (old != null) { manager.cancel(old); old.cancel(); }
             if (due == null) return;
             ZonedDateTime when = due.atZone(ZoneId.systemDefault());
-            if (when.isBefore(ZonedDateTime.now().minusDays(1))) {
+            if (!ZonedDateTime.now().isBefore(when.plusDays(1))) {
                 settings.edit().remove(key()).apply();
                 return;
             }
@@ -57,7 +127,7 @@ public final class JournalReminders extends BroadcastReceiver {
             ZonedDateTime now = ZonedDateTime.now(), when = due.atZone(now.getZone());
             if (when.isAfter(now)) { schedule(context, true); return; }
             if (!settings.edit().remove(key()).commit()) return;
-            if (!when.isBefore(now.minusDays(1))) notifyLocal(context, id(), Period.DAY, now.toLocalDate().toString(), name());
+            if (withinDeliveryWindow(when, now)) notifyLocal(context, id(), Period.DAY, now.toLocalDate().toString(), name());
         }
     }
 
@@ -116,6 +186,41 @@ public final class JournalReminders extends BroadcastReceiver {
             .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.toInstant().toEpochMilli(), operation);
     }
 
+    // One-off and repeating alerts share the same expiry at the next local day and time.
+    static boolean withinDeliveryWindow(ZonedDateTime due, ZonedDateTime now) {
+        // Counting backwards from now can select the second occurrence of a
+        // repeated hour and expire a first-occurrence alert too early.
+        return !due.isAfter(now) && now.isBefore(due.plusDays(1));
+    }
+
+    // A queued alarm can arrive after a clock change or a new reminder time.
+    // Only the latest eligible local occurrence may produce a notification.
+    static boolean dueNow(Period period, String date, LocalTime time, ZonedDateTime now) {
+        if (date == null) return false;
+        try {
+            LocalDate day = LocalDate.parse(date);
+            if (!day.equals(period.shift(day, 1).minusDays(1))) return false;
+            ZonedDateTime due = day.atTime(time).atZone(now.getZone());
+            // A gap may shift today's alarm. Tomorrow returns to the chosen
+            // wall time, so an old alert must expire before that next alarm.
+            ZonedDateTime cutoff = day.plusDays(1).atTime(time).atZone(now.getZone());
+            return !due.isAfter(now) && now.isBefore(cutoff);
+        } catch (DateTimeException invalidDate) {
+            return false;
+        }
+    }
+
+    static void settingsChanged(Context context) {
+        // Cancelling an alarm alone leaves its old notification in the tray.
+        NotificationManager notifications = context.getSystemService(NotificationManager.class);
+        for (Period period : Period.values()) {
+            // A changed time also invalidates a previously delivered notification.
+            notifications.cancel(BASE_ID + period.ordinal());
+        }
+        for (Once item : Once.values()) notifications.cancel(item.id());
+        reschedule(context);
+    }
+
     @Override public void onReceive(Context context, Intent intent) {
         if (!ALARM.equals(intent.getAction())) { reschedule(context); return; }
         if (intent.hasExtra("once")) {
@@ -125,7 +230,10 @@ public final class JournalReminders extends BroadcastReceiver {
         Period period = Period.valueOf(intent.getStringExtra("period"));
         if (!enabled(context, period)) return;
         schedule(context, period);
-        notifyLocal(context, BASE_ID + period.ordinal(), period, intent.getStringExtra("date"), null);
+        String date = intent.getStringExtra("date");
+        if (dueNow(period, date, time(context), ZonedDateTime.now())) {
+            notifyLocal(context, BASE_ID + period.ordinal(), period, date, null);
+        }
     }
 
     private static void notifyLocal(Context context, int id, Period period, String date, String once) {

@@ -31,10 +31,12 @@ import org.json.*;
 import static au.equinoxsolstice.enchiridion.dev.JournalData.*;
 
 public final class LiveChecks extends Instrumentation {
+    private static final String REMINDER_QA = "au.equinoxsolstice.enchiridion.reminder.journalqa";
     private static final String RECOVERY_QA="au.equinoxsolstice.enchiridion.restore.journalqa";
     private static final String START_QA="au.equinoxsolstice.enchiridion.start.journalqa";
     private static final String PILOT_QA="au.equinoxsolstice.enchiridion.offlinepilot.journalqa";
     private static final String PLAY_QA = "au.equinoxsolstice.enchiridion.play.journalqa";
+    private static final String PERSONAL_QA = "au.equinoxsolstice.enchiridion.personal.journalqa";
     private boolean offlineSandbox() {
         String name=getTargetContext().getPackageName();
         return name.equals(PLAY_QA) || name.equals(PILOT_QA) || name.equals(START_QA) || name.equals(RECOVERY_QA) || name.equals("au.equinoxsolstice.enchiridion.journalqa");
@@ -47,10 +49,12 @@ public final class LiveChecks extends Instrumentation {
     private boolean verifyHistory;
     private String phase;
     private String expectedDriveHash;
+    private String expectedDriveName;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         phase = args == null ? null : args.getString("phase");
         expectedDriveHash = args == null ? null : args.getString("expectedDriveHash");
+        expectedDriveName = args == null ? null : args.getString("expectedDriveName");
         verifyUpdate = args != null && "verify-update".equals(args.getString("phase"));
         verifySharing = args != null && "verify-sharing".equals(args.getString("phase"));
         verifyHistory = args != null && "verify-history".equals(args.getString("phase"));
@@ -134,7 +138,13 @@ public final class LiveChecks extends Instrumentation {
     private void renderFixture(String frame, String control) {
         boolean daily = ("daily-layout".equals(phase) || "review-flow".equals(phase)) && control == null;
         boolean insights = ("appointment".equals(phase) || "ask-journal".equals(phase) || "discoveries".equals(phase) || "milestones".equals(phase) || "search-filters".equals(phase) || "journal-search".equals(phase) || "insight-windows".equals(phase) || "calendar-periods".equals(phase)) && control != null;
-        if ((!daily && !insights) || !offlineSandbox()) throw new AssertionError();
+        // The Personal test app can also render these two fictional report
+        // screens. Keep every other fixture within its original sandbox.
+        boolean privateReport = PERSONAL_QA.equals(getTargetContext().getPackageName())
+            && "appointment".equals(phase) && ("visit".equals(frame) || "report".equals(frame))
+            && getTargetContext().checkSelfPermission("android.permission.INTERNET")
+                == android.content.pm.PackageManager.PERMISSION_DENIED;
+        if ((!daily && !insights) || !(offlineSandbox() || privateReport)) throw new AssertionError();
         waitForIdleSync();
         ui(()->{
             View canvasView=daily?app.findViewById(android.R.id.content):named(control).getRootView().findViewById(android.R.id.content);
@@ -164,14 +174,348 @@ public final class LiveChecks extends Instrumentation {
             expect(named("Calendar") == null, "calendar is absent from journal header");
         });
     }
+    // Scale only the fictional journal activity. Other apps and phone settings stay untouched.
+    @Override public Activity newActivity(ClassLoader loader, String name, Intent intent)
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        if (("search-large".equals(phase) || "channel-large".equals(phase) || "large-journal".equals(phase) || "mixed-large".equals(phase) || "large-writing".equals(phase) || "logged-large".equals(phase) || "reminder-large".equals(phase) || "draft-large".equals(phase))
+                && name.equals(JournalActivity.class.getName())) {
+            return new JournalActivity() {
+                @Override protected void attachBaseContext(Context base) {
+                    android.content.res.Configuration scale = new android.content.res.Configuration();
+                    scale.fontScale = 2.0f;
+                    super.attachBaseContext(base.createConfigurationContext(scale));
+                }
+            };
+        }
+        return super.newActivity(loader, name, intent);
+    }
+
+    // Use a disposable package. Android remembers a channel's importance,
+    // so creating a blocked channel in a regular test journal would persist.
+    private void checkReminderChannel(Context context) {
+        expect(REMINDER_QA.equals(context.getPackageName()), "dedicated reminder test package");
+        expect(context.checkSelfPermission("android.permission.INTERNET") != 0, "offline only");
+        android.app.NotificationManager manager = context.getSystemService(android.app.NotificationManager.class);
+        boolean appOff = "channel-denied".equals(phase);
+        boolean categoryOff = "channel-blocked".equals(phase) || "channel-large".equals(phase);
+        expect(manager.areNotificationsEnabled() == !appOff, "expected Android app permission");
+        expect(manager.getActiveNotifications().length == 0, "no existing notifications");
+
+        if (categoryOff) {
+            manager.createNotificationChannel(new android.app.NotificationChannel(
+                "journal_reminders", "Journal reminders", android.app.NotificationManager.IMPORTANCE_NONE));
+            android.app.NotificationChannel channel = manager.getNotificationChannel("journal_reminders");
+            expect(channel != null && channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE,
+                "only the Android reminder channel is blocked");
+            expect(manager.areNotificationsEnabled(), "other channels still allowed");
+        } else {
+            expect(manager.getNotificationChannel("journal_reminders") == null, "start with a fresh package");
+        }
+        JournalReminders.Delivery expected = JournalReminders.Delivery.AVAILABLE;
+        if (appOff) expected = JournalReminders.Delivery.APP_OFF;
+        if (categoryOff) expected = JournalReminders.Delivery.REMINDERS_OFF;
+        expect(JournalReminders.delivery(context) == expected, "delivery matches the Android state");
+        checkReminderOptions(context);
+        expect(manager.getActiveNotifications().length == 0, "preview never posts a notification");
+    }
+
+    // Preview both one-time alerts without requesting permission or scheduling anything.
+    private void checkReminderOptions(Context context) {
+        expect("au.equinoxsolstice.enchiridion.personal.journalqa".equals(context.getPackageName())
+            || REMINDER_QA.equals(context.getPackageName()), "offline reminder tests only");
+        expect(context.checkSelfPermission("android.permission.INTERNET") != 0, "no network");
+        data = new JournalData(context);
+        SharedPreferences settings = data.settings;
+        boolean hadTour = settings.contains("tourSeen");
+        boolean seen = settings.getBoolean("tourSeen", false);
+        Map<String, ?> notes = new HashMap<>(data.notes.getAll());
+        Map<String, ?> consent = new HashMap<>(context.getSharedPreferences("ai-summaries", 0).getAll());
+        for (Once item : Once.values()) {
+            expect(!settings.contains(item.key()) && item.alarm(context, null) == null, "no pre-existing alert");
+        }
+        try {
+            expect(settings.edit().putBoolean("tourSeen", true).commit(), "skip tour");
+            launch();
+            awaitControl("Today");
+            openReminderOptions();
+            for (Once item : Once.values()) tap(item.label);
+            ui(() -> {
+                if ("reminder-large".equals(phase) || "channel-large".equals(phase))
+                    expect(app.getResources().getConfiguration().fontScale == 2f, "double reminder text");
+                for (Once item : Once.values()) {
+                    String prefix = item.label + "\n";
+                    TextView button = (TextView) lookup(v -> v instanceof Button
+                        && ((Button)v).getText().toString().startsWith(prefix));
+                    expect(button != null && button.isShown() && button.isClickable(), "named time control");
+                    expect(button.getText().length() > prefix.length(), "date and time present");
+                    int available = button.getHeight() - button.getCompoundPaddingTop() - button.getCompoundPaddingBottom();
+                    expect(button.getLayout().getHeight() <= available, "time control fits");
+                    for (int line = 0; line < button.getLineCount(); line++)
+                        expect(button.getLayout().getEllipsisCount(line) == 0, "complete time label");
+                }
+                checkReminderDelivery(context);
+            });
+            tap(Once.CHANGE.label);
+            ui(() -> {
+                boolean on = JournalReminders.delivery(context) == JournalReminders.Delivery.AVAILABLE;
+                String single = (on ? "Next reminder · " : "Scheduled · ") + Once.APPOINTMENT.label + "\n";
+                expect(lookup(v -> v instanceof TextView && ((TextView)v).getText().toString().startsWith(single))
+                    != null, "update after removing the first reminder");
+            });
+            tap("Cancel");
+            openReminderOptions();
+            for (Once item : Once.values()) {
+                ui(() -> expect(!checked(item.label), "cancel discards selection"));
+                expect(!settings.contains(item.key()) && item.alarm(context, null) == null,
+                    "cancel leaves no scheduled alert");
+            }
+            tap("Cancel");
+            expect(notes.equals(data.notes.getAll()), "no journal edits");
+            expect(consent.equals(context.getSharedPreferences("ai-summaries", 0).getAll()), "no AI consent change");
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            SharedPreferences.Editor edit = settings.edit();
+            if (hadTour) edit.putBoolean("tourSeen", seen);
+            else edit.remove("tourSeen");
+            expect(edit.commit(), "restore tour preference");
+        }
+    }
+
+    private void openReminderOptions() {
+        tap("Menu");
+        tap("Journal reminders");
+        awaitControl("Save reminders");
+    }
+
+    private void checkReminderDelivery(Context context) {
+        JournalReminders.Delivery delivery = JournalReminders.delivery(context);
+        boolean available = delivery == JournalReminders.Delivery.AVAILABLE;
+        String prefix = available ? "Next reminders · " : "Scheduled · ";
+        String both = prefix + "Change check-in, Appointment preparation";
+        TextView summary = (TextView) lookup(v -> v instanceof TextView
+            && ((TextView)v).getText().toString().startsWith(both));
+        expect(summary != null && summary.isShown(), "both reminders at the same time");
+        expect(summary.getText().toString().contains("Delivery is off") == !available, "delivery at a glance");
+        expect(summary.getLayout().getHeight() <= summary.getHeight() - summary.getCompoundPaddingTop()
+            - summary.getCompoundPaddingBottom(), "summary fits at this text size");
+        expect((named("Open Android notification settings") != null) == !available, "settings shortcut when blocked");
+        if (available) return;
+        boolean category = delivery == JournalReminders.Delivery.REMINDERS_OFF;
+        expect(named(category ? "Android has turned off the Journal reminders category."
+            : "Android notifications are off for this app.") != null, "explain notification block");
+        Intent target = JournalReminders.notificationSettings(context);
+        expect(context.getPackageName().equals(target.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE)),
+            "settings for this app only");
+        expect((category ? android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+            : android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).equals(target.getAction()), "right settings page");
+        if (category) expect("journal_reminders".equals(target.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID)),
+            "journal reminders category");
+    }
+
+    private void checkLogShortcut() {
+        tap("Jump to quick log");
+        String action = "Jump to logged entries, 5";
+        ui(() -> {
+            TextView shortcut = (TextView)named(action);
+            expect(shortcut != null && shortcut.getGlobalVisibleRect(new android.graphics.Rect()), "shortcut on screen");
+            checkLogText(shortcut);
+            checkLogText(named("🌿 Quick log"));
+        });
+        tap(action);
+        ui(() -> {
+            expect(named("Logged entries").getGlobalVisibleRect(new android.graphics.Rect()), "list heading in view");
+            expect(named("Edit Meal · Oats and berries · 07:30").getGlobalVisibleRect(new android.graphics.Rect()),
+                "first entry in view");
+            expect(!edit("What’s on my mind?").isFocused(), "no writing focus");
+        });
+    }
+
+    // An operator enables TalkBack only after the fictional day is in front.
+    // The app never changes system accessibility settings or records speech.
+    private void listenToLoggedEntries() {
+        android.view.accessibility.AccessibilityManager manager =
+            app.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        ui(() -> expect(app.hasWindowFocus(), "fictional day in front"));
+        listeningStep("ready");
+        try {
+            for (int i = 0; i < 150 && !manager.isTouchExplorationEnabled(); i++) SystemClock.sleep(200);
+            expect(manager.isTouchExplorationEnabled(), "touch exploration enabled");
+            SystemClock.sleep(10000);
+            expect(manager.getEnabledAccessibilityServiceList(
+                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).stream()
+                .anyMatch(service -> service.getId().startsWith("com.google.android.marvin.talkback/")),
+                "TalkBack active");
+            checkReaderJump("Jump to quick log", "🌿 Quick log");
+            SystemClock.sleep(3000);
+            spokenFocus("Jump to logged entries, 5");
+            checkReaderJump("Jump to logged entries, 5", "Logged entries");
+            listeningStep("list-heading");
+            SystemClock.sleep(3500);
+            String meal = "Edit Meal · Oats and berries · 07:30";
+            spokenFocus(meal);
+            SystemClock.sleep(2500);
+            ui(() -> {
+                View entry = named(meal);
+                expect(entry.hasWindowFocus() && entry.isAccessibilityFocused(), "reader still on breakfast");
+                expect(entry.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,
+                    null), "reader opens the chosen meal");
+            });
+            awaitControl("Remove");
+            ui(() -> expect("Oats and berries".contentEquals(edit("What did you have?").getText()),
+                "correct meal in editor"));
+            SystemClock.sleep(2500);
+        } finally {
+            listeningStep("finished");
+            for (int i = 0; i < 75 && manager.isTouchExplorationEnabled(); i++) SystemClock.sleep(200);
+        }
+    }
+
+    // Only render the list built from this isolated, fictional day.
+    private void checkLoggedEntries(Context context) throws Exception {
+        expect("au.equinoxsolstice.enchiridion.personal.journalqa".equals(context.getPackageName()),
+            "offline companion only");
+        expect(context.checkSelfPermission("android.permission.INTERNET") != 0, "offline test");
+        data = new JournalData(context);
+        SharedPreferences logs = context.getSharedPreferences("qa-daily-list", Context.MODE_PRIVATE);
+        boolean hadTour = data.settings.contains("tourSeen");
+        boolean seen = data.settings.getBoolean("tourSeen", false);
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        LocalDate today = LocalDate.now();
+        String second = "Vegetable soup with sourdough and a side salad";
+        try {
+            expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "skip tour");
+            expect(logs.edit().clear().commit(), "empty test day");
+            launch();
+            awaitControl("Today");
+            useTestJournal(context, logs);
+            ui(() -> expect(named("Logged entries") == null && lookup(v -> v.getContentDescription() != null
+                && v.getContentDescription().toString().startsWith("Jump to logged entries")) == null,
+                "no list or shortcut on an empty day"));
+
+            JSONObject day = new JSONObject()
+                .put("Food", new JSONArray()
+                    .put(new JSONObject().put("kind", "Meal").put("value", "Oats and berries").put("time", "07:30"))
+                    .put(new JSONObject().put("kind", "Meal").put("value", second).put("time", "12:45")))
+                .put("Water", new JSONArray().put(new JSONObject().put("value", "500").put("unit", "mL").put("time", "13:00")))
+                .put("Mood", new JSONArray().put(new JSONObject().put("value", "3").put("unit", "/ 5").put("time", "14:20")))
+                .put("social", new JSONObject().put("yes", true).put("who", "Sam"));
+            expect(logs.edit().putString(Period.DAY.key(today), day.toString()).commit(), "seed fictional day");
+            tap("Today");
+            awaitControl("Logged entries");
+            if ("logged-spoken".equals(phase)) {
+                listenToLoggedEntries();
+                expect(day.toString().equals(logs.getString(Period.DAY.key(today), null)), "reader made no edits");
+                return;
+            }
+            checkLogShortcut();
+            ui(() -> {
+                TextView title = (TextView)named("Logged entries");
+                if ("logged-large".equals(phase))
+                    expect(title.getResources().getConfiguration().fontScale == 2f, "double text");
+                ViewGroup group = (ViewGroup)title.getParent().getParent();
+                ViewGroup rows = (ViewGroup)group.getChildAt(1);
+                expect(rows.getChildCount() == 5 && named("Logged entries, 5") == title, "five rows and count");
+                for (int i = 0; i < rows.getChildCount(); i++) {
+                    View entry = rows.getChildAt(i);
+                    expect(entry.isClickable() && entry.isFocusable()
+                        && Button.class.getName().contentEquals(entry.getAccessibilityClassName()), "one edit action");
+                    expect(entry.getHeight() >= 48 * entry.getResources().getDisplayMetrics().density, "touch height");
+                    checkLogText(entry);
+                }
+                expect(named("Edit Socialising · Yes · Sam") != null, "no time invented");
+                expect(named("Edit Water · 500 mL · 13:00") != null, "stored unit kept");
+                renderLogList(group);
+            });
+
+            tap("Edit Meal · " + second + " · 12:45");
+            awaitControl("Remove");
+            ui(() -> expect(second.contentEquals(edit("What did you have?").getText()), "edit the second meal"));
+            type("What did you have?", "Soup");
+            tap("Save");
+            awaitControl("Edit Meal · Soup · 12:45");
+            tap("Edit Meal · Soup · 12:45");
+            tap("Remove");
+            awaitControl("Remove this log?");
+            tap("Cancel");
+            awaitControl("Edit Meal · Soup · 12:45");
+            tap("Edit Meal · Soup · 12:45");
+            tap("Remove");
+            tap("Remove");
+            awaitControl("Logged entries, 4");
+            awaitControl("Jump to logged entries, 4");
+            ui(() -> expect(named("Edit Meal · Oats and berries · 07:30") != null
+                && named("Edit Meal · Soup · 12:45") == null, "only the selected meal was removed"));
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            SharedPreferences.Editor settings = data.settings.edit();
+            if (hadTour) settings.putBoolean("tourSeen", seen);
+            else settings.remove("tourSeen");
+            expect(settings.commit() && logs.edit().clear().commit(), "clean fixture");
+            expect(original.equals(data.notes.getAll()), "original journal unchanged");
+        }
+    }
+
+    private void checkLogText(View view) {
+        if (view instanceof TextView) {
+            TextView label = (TextView)view;
+            expect(label.getLayout() != null && label.getLayout().getHeight() <=
+                label.getHeight() - label.getCompoundPaddingTop() - label.getCompoundPaddingBottom(), "text fits");
+            for (int i = 0; i < label.getLineCount(); i++)
+                expect(label.getLayout().getEllipsisCount(i) == 0, "full label");
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++) checkLogText(group.getChildAt(i));
+        }
+    }
+
+    private void renderLogList(View group) {
+        float scale = Math.min(1f, 520f / group.getWidth());
+        android.graphics.Bitmap sample = android.graphics.Bitmap.createBitmap(
+            Math.round(group.getWidth() * scale), Math.round(group.getHeight() * scale),
+            android.graphics.Bitmap.Config.ARGB_8888);
+        try (java.io.FileOutputStream output = new java.io.FileOutputStream(
+                new java.io.File(app.getCacheDir(), "fixture-" + phase + ".png"))) {
+            android.graphics.Canvas canvas = new android.graphics.Canvas(sample);
+            canvas.drawColor(0xffc9dbce);
+            canvas.scale(scale, scale);
+            group.draw(canvas);
+            expect(sample.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output), "list preview");
+        } catch (java.io.IOException error) {
+            throw new AssertionError(error);
+        } finally {
+            sample.recycle();
+        }
+    }
+
+    private void checkLargeJournal() {
+        checkHeader();
+        ui(() -> {
+            expect(app.getResources().getConfiguration().fontScale == 2f, "double font scale applied");
+            for (String label : new String[]{"Menu", "Previous day", "Today", "Next day", "Insights",
+                    "Free writing", "Prompts", "Jump to reflection", "Jump to quick log", "Jump to goals"}) {
+                TextView action = (TextView) named(label);
+                expect(action != null && action.getLayout() != null && action.isShown(), "laid out " + label);
+                int available = action.getHeight() - action.getCompoundPaddingTop() - action.getCompoundPaddingBottom();
+                expect(action.getLayout().getHeight() <= available, "height fits " + label);
+                expect(action.getHeight() >= Math.round(48 * action.getResources().getDisplayMetrics().density),
+                    "touch height " + label);
+                for (int line = 0; line < action.getLineCount(); line++)
+                    expect(action.getLayout().getEllipsisCount(line) == 0, "complete text " + label);
+            }
+            expect(named("Free writing").getBottom() <= named("Prompts").getTop(), "writing choices stacked");
+            expect(named("Previous day").getBottom() <= named("Today").getTop(), "day buttons stacked");
+        });
+    }
+
     private void launch() {
         Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(getTargetContext().getPackageName(),JournalActivity.class.getName())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         app=(JournalActivity) startActivitySync(intent);
         // Only this synthetic QA activity can be displayed over the device lock screen.
         ui(() -> {
-            app.setShowWhenLocked(true);
-            app.setTurnScreenOn(true);
+            boolean physicalLock = "pdf-device-lock".equals(phase);
+            app.setShowWhenLocked(!physicalLock && !"voice-entry".equals(phase) && !microphoneTest());
+            app.setTurnScreenOn(!physicalLock);
             app.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         });
         waitForIdleSync();
@@ -313,14 +657,90 @@ public final class LiveChecks extends Instrumentation {
                 && !text.contains("QA habit") && !text.contains("Synthetic account"), "no extra journal, account or model data");
         });
         type("Summary to share", "Discarded draft");
-        tap("Cancel");
+        tap("Cancel"); tap("Discard");
         tap("Share summary");
         ui(() -> expect(edit("Summary to share").getText().toString().endsWith(reply), "cancel discards share edits"));
         checkEditedExport();
         ui(() -> expect(named(reply) != null, "sharing leaves saved reply unchanged"));
     }
 
+    // No simulated pause or credential result. The person holding this phone
+    // locks and unlocks it. Only the Android lock state is observed.
+    private void checkPhysicalPdfLock(Context context) {
+        android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
+        expect(keyguard.isDeviceSecure() && !keyguard.isDeviceLocked(), "start unlocked with screen lock set");
+        expect(PatientPdf.remainingMillis() == 0, "no existing PDF access");
+        tap("Menu"); tap("Prepare for appointment");
+        type("Practitioner type", "GP"); type("Visit purpose", "Fictional visit");
+        type("My priorities", "Example only"); tap("Review report");
+        awaitControl("Summary to share");
+        String edited = "Fictional report kept across screen lock.";
+        type("Summary to share", edited);
+        tap("Share PDF"); awaitControl("PDF password");
+        String approval = "I choose to give my practitioner a copy that they can keep.";
+        tap(approval);
+        type("PDF password", "Only a fictional test");
+        type("Repeat PDF password", "Partial entry");
+        View[] form = new View[1];
+        ui(() -> {
+            form[0] = edit("PDF password").getRootView();
+            expect(checked(approval) && edit("PDF password").length() > 0
+                && edit("Repeat PDF password").length() > 0, "start with both fields and approval");
+            WindowManager.LayoutParams flags = (WindowManager.LayoutParams) form[0].getLayoutParams();
+            expect((flags.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0, "protected PDF window");
+        });
+        awaitWindowFocus(form[0]);
+        lockStep("READY");
+        long deadline = SystemClock.elapsedRealtime() + 150000;
+        while (!keyguard.isDeviceLocked() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(150);
+        expect(keyguard.isDeviceLocked(), "observed physical device lock");
+        lockStep("LOCKED");
+        deadline = SystemClock.elapsedRealtime() + 150000;
+        while (keyguard.isDeviceLocked() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(150);
+        expect(!keyguard.isDeviceLocked(), "observed unlock");
+        awaitWindowFocus(form[0]);
+        ui(() -> {
+            expect(edit("PDF password").length() == 0 && edit("Repeat PDF password").length() == 0,
+                "both password fields clear after real lock");
+            expect(!checked(approval), "fresh approval required after real lock");
+        });
+        tap("Cancel");
+        ui(() -> expect(edited.contentEquals(edit("Summary to share").getText()), "report edits retained"));
+        expect(PatientPdf.remainingMillis() == 0, "no attachment made available");
+    }
+
+    private void lockStep(String step) {
+        Bundle progress = new Bundle();
+        progress.putString("pdfLock", step);
+        sendStatus(1, progress);
+    }
+
+    // Pause the QA activity without changing the phone lock or opening another app.
+    private void checkPdfPause(String reviewed, String consent) {
+        boolean share = consent != null;
+        tap(share ? "Share PDF" : "Save password-protected PDF");
+        if (share) tap(consent);
+        type("PDF password", "Fictional PDF check");
+        type("Repeat PDF password", "Partially typed");
+        ui(() -> {
+            callActivityOnPause(app);
+            callActivityOnResume(app);
+            expect(edit("PDF password").length() == 0, "first password cleared");
+            expect(edit("Repeat PDF password").length() == 0, "repeat password cleared");
+            if (share) expect(!checked(consent), "sharing decision cleared");
+        });
+        awaitControl(share ? "Sharing reset. Enter a password and confirm sharing again."
+            : "Password cleared. Enter it again to save the PDF.");
+        tap("Cancel");
+        ui(() -> expect(reviewed.contentEquals(edit("Summary to share").getText()),
+            "interruption preserves only the edited report"));
+    }
+
     private void checkEditedExport() {
+        checkEditedExport("Edited excerpt only");
+    }
+
+    private void checkEditedExport(String reviewed) {
         Context context = getTargetContext();
         android.net.Uri[] opened = new android.net.Uri[1];
         ActivityMonitor monitor = new ActivityMonitor() {
@@ -345,13 +765,34 @@ public final class LiveChecks extends Instrumentation {
             type("Summary to share", " \n");
             tap("Share PDF");
             ui(() -> expect(edit("Summary to share").getError() != null, "empty share rejected"));
-            type("Summary to share", "Edited excerpt only");
+            type("Summary to share", reviewed);
             tap("Show on this phone"); awaitControl("End review");
             expect(opened[0] == null, "screen review opens no chooser");
             tap("End review");
-            ui(() -> expect("Edited excerpt only".contentEquals(edit("Summary to share").getText()), "review preserves edits"));
-            tap("Share PDF");
+            ui(() -> expect(reviewed.contentEquals(edit("Summary to share").getText()), "review preserves edits"));
             String consent = "I choose to give my practitioner a copy that they can keep.";
+            checkPdfPause(reviewed, consent);
+            tap("Share PDF"); tap(consent);
+            type("PDF password", "Fictional PDF check");
+            type("Repeat PDF password", "Fictional PDF check");
+            // Pause in the same UI turn as submission. A late result must not
+            // open a chooser or close the next attempt.
+            ui(() -> {
+                named("Choose recipient").performClick();
+                expect(!edit("PDF password").isEnabled(), "PDF creation started");
+                callActivityOnPause(app);
+                callActivityOnResume(app);
+                expect(named("PDF password") == null, "no stalled password dialog");
+                expect(reviewed.contentEquals(edit("Summary to share").getText()), "review retained");
+            });
+            try {
+                pdfQueue().submit(() -> {}).get(60, TimeUnit.SECONDS);
+            } catch (Exception error) {
+                throw new AssertionError("PDF worker did not finish", error);
+            }
+            waitForIdleSync();
+            expect(opened[0] == null && monitor.getHits() == 0, "no late handoff after interruption");
+            tap("Share PDF");
             ui(() -> expect(!((CheckBox)named(consent)).isChecked(), "approval starts off"));
             tap("Choose recipient");
             awaitBackupView("Confirm you want to give your practitioner a copy.");
@@ -363,16 +804,29 @@ public final class LiveChecks extends Instrumentation {
             tap(consent);
             type("PDF password", "Fictional PDF check");
             type("Repeat PDF password", "Fictional PDF check");
+            // Submit and withdraw in the same UI turn, before the worker can return.
+            ui(() -> {
+                named("Choose recipient").performClick();
+                ((CheckBox)named(consent)).setChecked(false);
+            });
+            awaitControl("Summary to share");
+            expect(opened[0] == null && monitor.getHits() == 0, "withdrawal prevents handoff");
+            tap("Share PDF");
+            ui(() -> expect(!((CheckBox)named(consent)).isChecked(), "withdrawal requires new consent"));
+            tap(consent);
+            type("PDF password", "Fictional PDF check");
+            type("Repeat PDF password", "Fictional PDF check");
             tap("Choose recipient");
             for (int i = 0; i < 300 && opened[0] == null; i++) { ui(() -> {}); SystemClock.sleep(100); }
             expect(opened[0] != null && monitor.getHits() == 1, "intercept one chooser without external delivery");
-            PdfChecks.checkAttachment(context, opened[0]);
+            PdfChecks.checkAttachment(context, opened[0], reviewed);
             expect(PatientPdf.remainingMillis()>0 && PatientPdf.remainingMillis()<=300000, "bounded read window");
             tap("PDF access"); awaitControl("Stop access");
+            checkAccessTimerReturn();
             tap("Stop access"); awaitBackupView("No PDF is available for new reads.");
             PdfChecks.checkStopped(context, opened[0]);
             tap("Close");
-            tap("Cancel");
+            tap("Cancel"); tap("Discard");
         } finally {
             removeMonitor(monitor);
             PatientPdf.discard(context);
@@ -561,6 +1015,7 @@ public final class LiveChecks extends Instrumentation {
     private final class RecoveryPlan extends TestPlan {
         volatile int loads, signIns;
         int expireAt;
+        final java.util.concurrent.atomic.AtomicLong reviewClock = new java.util.concurrent.atomic.AtomicLong();
         @Override JSONArray models(Credentials credentials) throws Exception {
             if (++loads == 1) throw new java.io.IOException();
             return super.models(credentials);
@@ -568,7 +1023,9 @@ public final class LiveChecks extends Instrumentation {
         @Override String generate(Credentials credentials, String selected, String text) throws Exception {
             if (sends == 0) { sends++; throw new java.io.IOException(); }
             if (sends + 1 == expireAt) { sends++; throw httpFailure(ChatGptPlanProtocol.RESOURCE + "/responses", 401); }
-            return super.generate(credentials, selected, text);
+            String reply = super.generate(credentials, selected, text);
+            if ("late-recovery".equals(phase)) reviewClock.set(900000);
+            return reply;
         }
         @Override Authorization authorize(String host, String selected, String hint, String packageName,
                 java.util.function.Consumer<String> launch, java.util.function.BooleanSupplier current) throws Exception {
@@ -593,9 +1050,11 @@ public final class LiveChecks extends Instrumentation {
             expect(ai.edit().putBoolean("enabled", true).commit(), "synthetic consent");
             RecoveryPlan plan = new RecoveryPlan();
             plan.history = true;
+            boolean late = "late-recovery".equals(phase);
             // After the network failure, expire on the first or second part.
             plan.expireAt = multiple ? 3 : 2;
             launch();
+            if (late) ui(() -> app.elapsed = plan.reviewClock::get);
             if (!multiple && (START_QA.equals(c.getPackageName()) || PLAY_QA.equals(c.getPackageName()))) {
                 JournalData isolated=useTestJournal(c,c.getSharedPreferences("qa-single-recovery",Context.MODE_PRIVATE));
                 expect(isolated.save(Period.DAY,LocalDate.now(),new JSONObject().put("body","QA reflection kept")),"single review fixture");
@@ -641,10 +1100,17 @@ public final class LiveChecks extends Instrumentation {
                 .contains("restarts the review from the first part")) != null) == multiple, "restart warning only for multi-part retry"));
             int retryStart = plan.sentParts.size();
             tap("Send to ChatGPT");
-            awaitControl("Saved summary");
-            expect(plan.sends == plan.expireAt + (multiple ? 3 : 1) && reviewed[0].equals(plan.sentParts.get(retryStart))
+            if (late) {
+                awaitControl(JournalChatGpt.explain("preview_expired"));
+                expect(!ai.contains("summaries") && plan.sends == plan.expireAt + 1,
+                    "response at the deadline discarded without another send");
+                ui(() -> expect(reviewed[0].equals(aiPrompt()), "expired review preserves prompt"));
+            } else {
+                awaitControl("Saved summary");
+                expect(plan.sends == plan.expireAt + (multiple ? 3 : 1) && reviewed[0].equals(plan.sentParts.get(retryStart))
                 && "synthetic-2".equals(plan.model)
                 && new JSONArray(ai.getString("summaries","[]")).length() == 1, "only deliberate send saves the selected review");
+            }
         } finally {
             if (app != null) ui(() -> app.finish());
             store.clear(id);
@@ -926,7 +1392,8 @@ public final class LiveChecks extends Instrumentation {
                 meta.edit().putBoolean("timeout",true).commit();
                 throw new IllegalStateException("interruption phase did not terminate");
             },false);
-            ui(()->RestoreSession.start(c,task->new Thread(task).start(),copy,notes,paused,ai));
+            JournalBackup.Review approved = copy.review(notes, options, ai);
+            ui(()->RestoreSession.start(c,task->new Thread(task).start(),copy,approved,notes,paused,ai));
             expect(reached.await(8,TimeUnit.SECONDS) && options.contains("enabled/Mood") && !notes.contains(day),"held after first write");
             return;
         }
@@ -1447,6 +1914,811 @@ public final class LiveChecks extends Instrumentation {
         }
     }
 
+    // Read both restored copies from a separate process. A private draft name
+    // must never become part of the text presented for export.
+    private void verifyRestoredDrafts(Context c) throws Exception {
+        SharedPreferences state = c.getSharedPreferences("qa-report-settings", Context.MODE_PRIVATE);
+        int previous = state.getInt("draft-process", -1);
+        expect(previous > 0 && previous != android.os.Process.myPid(), "restart required");
+        SharedPreferences restored = c.getSharedPreferences("qa-report-restored", Context.MODE_PRIVATE);
+        launch();
+        try {
+            useTestJournal(c, restored);
+            for (String[] example : new String[][]{
+                    {"GP follow-up", "Updated GP snapshot"},
+                    {"Psychologist draft", "Psychologist snapshot"}}) {
+                tap("Menu"); tap("Report drafts"); tap("Open " + example[0]);
+                awaitControl("Summary to share");
+                ui(() -> {
+                    expect(example[0].contentEquals(edit("Private draft name").getText()), "private label restored");
+                    expect(example[1].contentEquals(edit("Summary to share").getText()), "exact report body restored");
+                });
+                tap("Cancel"); tap("Close");
+            }
+        } finally { if (app != null) ui(() -> app.finish()); }
+        expect(state.edit().remove("draft-process").commit(), "consume restart marker");
+    }
+
+    private boolean microphoneTest() {
+        return "microphone-options".equals(phase) || "microphone-live".equals(phase);
+    }
+
+    private void toggleMicrophone(boolean currentlyOn) {
+        tap("Menu"); tap("Accessibility");
+        String option = "Show microphone button";
+        ui(() -> expect(checked(option) == currentlyOn, "expected microphone preference"));
+        tap(option); tap("Close");
+    }
+
+    // Check cancellation and late callbacks without opening a microphone.
+    private void checkCancelledDictation(String label, SharedPreferences notes) {
+        ui(() -> {
+            expect(named(label) != null, "dedicated control");
+            Intent request = OfflineSpeech.options();
+            Bundle extras = request.getExtras();
+            expect(extras != null && extras.size() == 3 && request.getData() == null && request.getClipData() == null
+                && extras.getBoolean(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE)
+                && extras.getInt(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS) == 1
+                && android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM.equals(
+                    extras.getString(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL)), "only local speech options");
+            int[] replies = {0};
+            OfflineSpeech.Listener listener = new OfflineSpeech.Listener() {
+                public void status(String text) { replies[0]++; }
+                public void complete(String words, String problem) {
+                    expect(words == null && problem != null, "speech failure returns no text");
+                    replies[0]++;
+                }
+            };
+            OfflineSpeech cancelled = new OfflineSpeech(listener);
+            cancelled.cancel();
+            cancelled.cancel();
+            cancelled.onReadyForSpeech(null);
+            cancelled.onResults(new Bundle());
+            cancelled.onError(android.speech.SpeechRecognizer.ERROR_NETWORK);
+            expect(replies[0] == 0, "no callbacks after cancellation");
+            OfflineSpeech failed = new OfflineSpeech(listener);
+            failed.onError(android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE);
+            failed.onResults(null);
+            expect(replies[0] == 1 && notes.getAll().isEmpty(), "no online retry or written words");
+        });
+    }
+
+    private void startLiveMicrophone(Context context, String label) throws Exception {
+        // Let the speaker press the button. A remote command can use up the
+        // recognizer's silence timeout before the speaker sees the cue.
+        ui(() -> expect(app.hasWindowFocus() && named(label).isShown(), "visible microphone"));
+        listeningStep("microphone-ready");
+        boolean[] ready = {false};
+        for (int attempt = 0; attempt < 1200 && !ready[0]; attempt++) {
+            ui(() -> ready[0] = named("Listening on this phone…") != null);
+            if (!ready[0]) SystemClock.sleep(100);
+        }
+        expect(ready[0], "on-device recognizer ready");
+        listeningStep("offline-listening");
+    }
+
+    // Interactive test only. The operator starts voice typing and speaks a harmless
+    // test sentence. Do not inject text, record any audio or print what was said.
+    private void checkVoiceEntry(Context context) throws Exception {
+        if ("microphone-live".equals(phase)) {
+            expect(OfflineSpeech.available(context), "device has a local recognizer");
+            expect(context.checkSelfPermission("android.permission.RECORD_AUDIO") == 0, "test microphone authorised");
+        }
+        SharedPreferences notes = context.getSharedPreferences("qa-live-dictation", Context.MODE_PRIVATE);
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        boolean hadTour = data.settings.contains("tourSeen");
+        boolean seen = data.settings.getBoolean("tourSeen", false);
+        SharedPreferences options = context.getSharedPreferences("journal-accessibility", Context.MODE_PRIVATE);
+        boolean hadOption = options.contains("microphone");
+        boolean priorOption = options.getBoolean("microphone", false);
+        expect(notes.edit().clear().commit(), "blank dictation test");
+        try {
+            expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "start on journal");
+            if (microphoneTest()) expect(options.edit().remove("microphone").commit(), "default setting");
+            launch();
+            JournalData fixture = useTestJournal(context, notes);
+            LocalDate today = LocalDate.now();
+            String field = "What’s on my mind?";
+            if (microphoneTest()) {
+                String label = "Dictate into " + field;
+                ui(() -> expect(named(label) == null, "hidden by default"));
+                toggleMicrophone(false);
+                awaitControl(label);
+                ui(() -> app.finish());
+                launch();
+                fixture = useTestJournal(context, notes);
+                awaitControl(label);
+                touchVisible("Jump to reflection");
+                ui(() -> {
+                    View mic = named(label);
+                    int minimum = Math.round(48 * app.getResources().getDisplayMetrics().density);
+                    expect(mic instanceof ImageButton && mic.isFocusable() && mic.isClickable()
+                        && mic.getWidth() >= minimum && mic.getHeight() >= minimum, "labelled microphone target");
+                    expect(edit(field).length() == 0, "blank field before microphone");
+                });
+                if ("microphone-options".equals(phase)) {
+                    checkCancelledDictation(label, notes);
+                    toggleMicrophone(true);
+                    ui(() -> expect(named(label) == null, "disabled immediately"));
+                    expect(original.equals(data.notes.getAll()), "journal unchanged");
+                    return;
+                }
+                startLiveMicrophone(context, label);
+            } else {
+                tap("Menu"); tap("App tour"); awaitControl("Write now"); tap("Write now");
+                awaitControl("Finish writing");
+                ui(() -> expect(app.hasWindowFocus() && edit(field).isFocused() && edit(field).length() == 0,
+                    "blank editor ready for live input"));
+                listeningStep("voice-ready");
+            }
+            String[] entry = {""};
+            boolean[] composing = {false}, editing = {true};
+            long stop = SystemClock.elapsedRealtime() + 150000;
+            long changed = SystemClock.elapsedRealtime();
+            while (SystemClock.elapsedRealtime() < stop) {
+                SystemClock.sleep(300);
+                String before = entry[0];
+                ui(() -> {
+                    EditText editor = edit(field);
+                    if (editor == null || app.isFinishing()) throw new AssertionError("test editor closed");
+                    entry[0] = editor.getText().toString();
+                    // If the first pause was too long, leave the blank test field open for a retry.
+                    composing[0] = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editor.getText()) >= 0;
+                    editing[0] = editor.isFocused();
+                });
+                if (!entry[0].equals(before)) {
+                    if (before.isEmpty() && !entry[0].isEmpty()) listeningStep("input-received");
+                    changed = SystemClock.elapsedRealtime();
+                }
+                if (!entry[0].trim().isEmpty() && (!editing[0] || (!composing[0]
+                        && SystemClock.elapsedRealtime() - changed >= 8000))) break;
+            }
+            if (entry[0].trim().isEmpty()) {
+                expect(notes.getAll().isEmpty(), "silence created no entry");
+                throw new AssertionError("no live input received");
+            }
+            expect(!editing[0] || !composing[0], "input finished composing");
+            ui(() -> expect(app.hasWindowFocus(), "test journal still open"));
+            if (editing[0]) tap("Finish writing");
+            expect(!fixture.hasDraft(Period.DAY, today)
+                && entry[0].equals(fixture.read(Period.DAY, today).getString("body")), "saved exactly as entered");
+            tap("Today");
+            ui(() -> expect(entry[0].contentEquals(edit(field).getText()), "reopened without changes"));
+            String words = entry[0].replaceAll("[^a-zA-Z]+", " ").trim();
+            listeningStep("The garden is quiet today".equalsIgnoreCase(words) ? "cue-matched" : "different-words");
+            expect(original.equals(data.notes.getAll()), "regular journal unchanged");
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            SharedPreferences.Editor settings = data.settings.edit();
+            if (hadTour) settings.putBoolean("tourSeen", seen);
+            else settings.remove("tourSeen");
+            if (microphoneTest()) {
+                SharedPreferences.Editor restore = options.edit();
+                if (hadOption) restore.putBoolean("microphone", priorOption);
+                else restore.remove("microphone");
+                expect(restore.commit(), "restore original microphone setting");
+            }
+            expect(settings.commit() && notes.edit().clear().commit(), "restored settings and removed voice test");
+        }
+    }
+
+    // Use a separate fictional store. Existing test journals and recovery receivers stay intact.
+    private void checkJournalFlow(Context context) throws Exception {
+        SharedPreferences notes = context.getSharedPreferences("qa-journal-flow", Context.MODE_PRIVATE);
+        SharedPreferences ai = context.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        Map<String, ?> consent = new HashMap<>(ai.getAll());
+        boolean hadTour = data.settings.contains("tourSeen");
+        boolean seen = data.settings.getBoolean("tourSeen", false);
+        expect(notes.edit().clear().commit(), "empty fictional store");
+        expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "start on daily journal");
+        try {
+            launch();
+            if ("spoken-journal".equals(phase)) {
+                checkSpokenJournal(context, notes);
+                expect(original.equals(data.notes.getAll()) && consent.equals(ai.getAll()), "journal and consent unchanged");
+                return;
+            }
+            JournalData fixture = useTestJournal(context, notes);
+            if ("pdf-device-lock".equals(phase)) {
+                checkPhysicalPdfLock(context);
+                expect(original.equals(data.notes.getAll()) && consent.equals(ai.getAll()), "journal and consent unchanged");
+                return;
+            }
+            if ("search-options".equals(phase) || "search-large".equals(phase)) {
+                checkSearchFilters(fixture, LocalDate.now());
+                checkSearchPages(fixture, LocalDate.now());
+                expect(original.equals(data.notes.getAll()) && consent.equals(ai.getAll()), "notes and consent unchanged");
+                return;
+            }
+            if ("mixed-results".equals(phase) || "mixed-large".equals(phase)) {
+                checkMixedResults(fixture);
+                expect(original.equals(data.notes.getAll()) && consent.equals(ai.getAll()), "journal and consent unchanged");
+                return;
+            }
+            if ("reader-navigation".equals(phase)) {
+                checkReaderNavigation();
+                expect(notes.getAll().isEmpty(), "reading creates no entry");
+                expect(original.equals(data.notes.getAll()) && consent.equals(ai.getAll()), "journal and consent unchanged");
+                return;
+            }
+            if ("everyday-writing".equals(phase) || "large-writing".equals(phase)) {
+                if ("large-writing".equals(phase)) checkLargeJournal();
+                checkEverydayWriting(fixture, LocalDate.now());
+                expect(original.equals(data.notes.getAll()), "original journal unchanged");
+                expect(consent.equals(ai.getAll()), "consent unchanged");
+                return;
+            }
+            if ("large-journal".equals(phase)) checkLargeJournal();
+            ui(() -> {
+                expect(!named("Empty entry").createAccessibilityNodeInfo().isClickable(), "empty status is passive");
+                expect(named("Previous day").isClickable() && named("Next day").isClickable(), "spoken day controls");
+                expect(named("Jump to reflection").isFocusable(), "reflection shortcut accepts keyboard focus");
+            });
+            tap("Menu"); tap("App tour"); awaitControl("Write now"); tap("Write now");
+            awaitControl("Finish writing");
+            ui(() -> expect(edit("What’s on my mind?").isFocused(), "writing is focused"));
+            expect(notes.getAll().isEmpty(), "opening an editor creates no record");
+            type("What’s on my mind?", "A fictional first sentence.");
+            ui(() -> {
+                View saved = named("Saved on this phone");
+                expect(!saved.createAccessibilityNodeInfo().isClickable() && !saved.isFocusable(), "saved status is passive");
+                expect(!named("Finish writing").isSelected(), "Done is a momentary action");
+            });
+            tap("Finish writing");
+            LocalDate today = LocalDate.now();
+            LocalDate earlier = today.minusMonths(3);
+            expect(fixture.save(Period.DAY, earlier, new JSONObject().put("body", "Earlier example")), "earlier entry");
+            checkCalendarJump("Earlier entry", earlier, "Earlier example");
+            checkCalendarJump("Later entry", today, "A fictional first sentence.");
+            checkGuidance(fixture, today);
+            checkReportControls(today);
+            expect(original.equals(data.notes.getAll()), "original journal unchanged");
+            expect(consent.equals(ai.getAll()), "consent unchanged");
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            SharedPreferences.Editor settings = data.settings.edit();
+            if (hadTour) settings.putBoolean("tourSeen", seen);
+            else settings.remove("tourSeen");
+            expect(settings.commit(), "restore original tour setting");
+        }
+    }
+
+    // Fail individual commits in a fictional store. Leave a real draft for a second process.
+    private void checkInterruptedWriting(Context context, boolean reopen) throws Exception {
+        SharedPreferences store = context.getSharedPreferences("qa-write-interruption", Context.MODE_PRIVATE);
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        LocalDate day = LocalDate.now(), earlier = day.minusMonths(2);
+        String key = Period.DAY.key(day), draft = "draft/" + key;
+        String field = "What’s on my mind?", retry = "Save failed. Retry saving";
+        String initial = new JSONObject().put("body", "Original sample").toString();
+        String neighbour = new JSONObject().put("body", "Other date").toString();
+        String latest = "A newer sentence after retry.";
+        if (!reopen) {
+            expect(store.edit().clear().putString(key, initial).putString(Period.DAY.key(earlier), neighbour)
+                .putInt("test-process", android.os.Process.myPid()).commit(), "seed two fictional dates");
+        } else {
+            int pid = store.getInt("test-process", -1);
+            expect(pid > 0 && pid != android.os.Process.myPid(), "new process after interruption");
+            expect(latest.equals(new JSONObject(store.getString(draft, "{}")).optString("body")), "draft reached disk");
+        }
+
+        boolean[] failed = {false};
+        boolean seen = data.settings.getBoolean("tourSeen", false);
+        boolean hadTour = data.settings.contains("tourSeen");
+        expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "skip tour during save checks");
+        try {
+            launch();
+            JournalData fixture = useTestJournal(context, reopen ? store : failFirstSave(store, draft, failed));
+            if (!reopen) {
+                tap("Jump to reflection");
+                ui(() -> expect(edit(field).requestFocus(), "focus editor"));
+                type(field, "First revision");
+                expect(failed[0] && initial.equals(store.getString(key, null)), "original survives failed replacement");
+                failed[0] = false;
+                tap("Finish writing");
+                ui(() -> expect(edit(field).isFocused() && named(retry).isClickable(), "failed Done keeps retry"));
+                failed[0] = false;
+                tap("Next day");
+                ui(() -> expect("First revision".contentEquals(edit(field).getText()), "day change blocked"));
+                ui(() -> edit(field).clearFocus());
+                tap("Menu"); tap("Calendar");
+                String caption = "Earlier entry\n" + earlier.format(DateTimeFormatter.ofPattern("d MMM uuuu"));
+                awaitControl(caption);
+                failed[0] = false;
+                tap(caption);
+                ui(() -> {
+                    View action = named(retry);
+                    expect(named(caption) == null && action != null && action.getGlobalVisibleRect(new android.graphics.Rect()),
+                        "calendar reveals persistent retry");
+                    expect(action.isFocusable() && action.isClickable()
+                        && action.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE, "accessible retry");
+                    expect("First revision".contentEquals(edit(field).getText()), "calendar leaves editor intact");
+                });
+                expect(initial.equals(store.getString(key, null)) && store.contains(draft), "old entry and draft intact");
+                tap(retry);
+                expect(!store.contains(draft) && "First revision".equals(fixture.read(Period.DAY, day).getString("body")),
+                    "retry commits to original day");
+                awaitControl("Jump to reflection");
+                failed[0] = false;
+                type(field, latest);
+                expect(failed[0] && store.contains(draft), "pending draft before restart");
+            } else {
+                ui(() -> expect(latest.contentEquals(edit(field).getText()) && named(retry) == null, "draft reopened"));
+                expect(!store.contains(draft) && latest.equals(new JSONObject(store.getString(key, "{}")).optString("body")),
+                    "recovered final text");
+                checkCalendarJump("Earlier entry", earlier, "Other date");
+                checkCalendarJump("Later entry", day, latest);
+            }
+            expect(neighbour.equals(store.getString(Period.DAY.key(earlier), null)), "neighbour preserved");
+            expect(original.equals(data.notes.getAll()), "original journal unchanged");
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            SharedPreferences.Editor settings = data.settings.edit();
+            if (hadTour) settings.putBoolean("tourSeen", seen);
+            else settings.remove("tourSeen");
+            expect(settings.commit(), "restore tour preference");
+        }
+    }
+
+    private void checkCalendarJump(String direction, LocalDate target, String writing) {
+        tap("Menu"); tap("Calendar");
+        String caption = direction + "\n" + target.format(DateTimeFormatter.ofPattern("d MMM uuuu"));
+        awaitControl(caption); tap(caption);
+        ui(() -> expect(writing.contentEquals(edit("What’s on my mind?").getText()), "correct entry after gap"));
+    }
+
+    // Dispatch through the test window so a covered or off-screen button cannot pass by name alone.
+    // Never inject input into another app or change the system keyboard.
+    private void touchVisible(String label) {
+        awaitControl(label);
+        // A minimal scroll can leave a button under the status bar, especially after
+        // the keyboard changes the viewport. Centre it inside the padded scroll area.
+        boolean[] ready = {false};
+        for (int attempt = 0; attempt < 40 && !ready[0]; attempt++) {
+            ui(() -> {
+                View button = named(label);
+                if (button == null || !button.isLaidOut() || button.isLayoutRequested()) return;
+                for (android.view.ViewParent parent = button.getParent(); parent instanceof View; parent = parent.getParent()) {
+                    if (!(parent instanceof ScrollView)) continue;
+                    ScrollView scroll = (ScrollView) parent;
+                    int[] at = new int[2], origin = new int[2];
+                    button.getLocationInWindow(at);
+                    scroll.getLocationInWindow(origin);
+                    int top = origin[1] + scroll.getPaddingTop();
+                    int bottom = origin[1] + scroll.getHeight() - scroll.getPaddingBottom();
+                    if (at[1] < top || at[1] + button.getHeight() > bottom) {
+                        scroll.scrollBy(0, at[1] + button.getHeight() / 2 - (top + bottom) / 2);
+                        return;
+                    }
+                    break;
+                }
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                ready[0] = button.getGlobalVisibleRect(bounds) && bounds.height() == button.getHeight()
+                    && bounds.width() == button.getWidth();
+            });
+            if (!ready[0]) SystemClock.sleep(50);
+        }
+        ui(() -> {
+            View button = named(label);
+            android.graphics.Rect visible = new android.graphics.Rect();
+            expect(ready[0] && button.isEnabled() && button.isClickable() && button.getGlobalVisibleRect(visible)
+                && visible.height() == button.getHeight() && visible.width() == button.getWidth(),
+                "visible " + label + " " + visible + " vs " + button.getWidth() + "x" + button.getHeight());
+            long start = SystemClock.uptimeMillis();
+            for (int action : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                android.view.MotionEvent event = android.view.MotionEvent.obtain(start, SystemClock.uptimeMillis(),
+                    action, visible.exactCenterX(), visible.exactCenterY(), 0);
+                event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                try { expect(button.getRootView().dispatchTouchEvent(event), "touch handled for " + label); }
+                finally { event.recycle(); }
+            }
+        });
+    }
+
+    // Use Android's temporary instrumentation service for this test app only.
+    // No speech service is started, and no accessibility setting is written.
+    private void checkReaderNavigation() {
+        checkHeader();
+        ui(() -> expect(app.hasWindowFocus(), "test journal is in front"));
+        android.app.UiAutomation reader = getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        android.accessibilityservice.AccessibilityServiceInfo info = reader.getServiceInfo();
+        int flags = info.flags;
+        String[] packages = info.packageNames;
+        try {
+            info.packageNames = new String[]{getTargetContext().getPackageName()};
+            info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+            reader.setServiceInfo(info);
+            android.view.accessibility.AccessibilityManager manager =
+                app.getSystemService(android.view.accessibility.AccessibilityManager.class);
+            for (int i = 0; i < 60 && !manager.isTouchExplorationEnabled(); i++) SystemClock.sleep(50);
+            expect(manager.isTouchExplorationEnabled(), "temporary touch exploration active");
+            checkReaderJump("Jump to reflection", "Daily reflection");
+            checkReaderJump("Jump to quick log", "🌿 Quick log");
+            checkReaderJump("Jump to goals", "🎯 Goals and intentions");
+        } finally {
+            info.flags = flags;
+            info.packageNames = packages;
+            reader.setServiceInfo(info);
+        }
+    }
+
+    // A listening test, separate from the simulated reader. A human or test operator
+    // starts TalkBack with the fictional journal in front. Never adjust device settings here.
+    private void checkSpokenJournal(Context context, SharedPreferences notes) throws Exception {
+        LocalDate day = LocalDate.now();
+        boolean[] failed = {false};
+        JournalData fixture = useTestJournal(context, failFirstSave(notes, "draft/" + Period.DAY.key(day), failed));
+        checkHeader();
+        ui(() -> expect(app.hasWindowFocus(), "fictional journal in front"));
+        android.view.accessibility.AccessibilityManager manager =
+            app.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        listeningStep("ready");
+        boolean active = false;
+        for (int i = 0; i < 180 && !active; i++) {
+            active = manager.isTouchExplorationEnabled() && manager.getEnabledAccessibilityServiceList(
+                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).stream()
+                .anyMatch(service -> service.getId().startsWith("com.google.android.marvin.talkback/"));
+            if (!active) SystemClock.sleep(200);
+        }
+        expect(active, "TalkBack enabled for listening");
+        // Let the TalkBack startup message finish before testing the first control.
+        SystemClock.sleep(10500);
+        for (int i = 0; i < 120 && !app.hasWindowFocus(); i++) SystemClock.sleep(200);
+        ui(() -> expect(app.hasWindowFocus(), "ready for speech"));
+        listeningStep("begin");
+        SystemClock.sleep(2000);
+        spokenFocus("Menu");
+        spokenFocus("Empty entry");
+        spokenFocus("Next day");
+        spokenFocus("Jump to reflection");
+        listeningStep("reflection");
+        checkReaderJump("Jump to reflection", "Daily reflection");
+        SystemClock.sleep(4000);
+        spokenFocus("Free writing");
+        listeningStep("save-failure");
+        ui(() -> {
+            expect(app.hasWindowFocus(), "write only inside test app");
+            edit("What’s on my mind?").setText("A short walk.");
+        });
+        expect(failed[0] && fixture.hasDraft(Period.DAY, day), "fictional save failed");
+        SystemClock.sleep(5000);
+        String retry = "Save failed. Retry saving";
+        spokenFocus(retry);
+        ui(() -> expect(Button.class.getName().contentEquals(named(retry).getAccessibilityClassName()), "retry button role"));
+        listeningStep("retry");
+        ui(() -> expect(named(retry).performAccessibilityAction(
+            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null), "retry with reader"));
+        expect(!fixture.hasDraft(Period.DAY, day) && "A short walk.".equals(fixture.read(Period.DAY, day).optString("body")),
+            "retry kept the correct writing");
+        ui(() -> {
+            View confirmation = named("Writing saved");
+            expect(confirmation != null && confirmation.isShown() && !confirmation.isClickable()
+                && confirmation.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                "announce successful retry in place");
+        });
+        SystemClock.sleep(4500);
+        tap("Finish writing");
+        awaitControl("Jump to reflection");
+        listeningStep("end");
+        // Allow the operator to stop a temporary reader before closing the fixture.
+        for (int i = 0; i < 50 && manager.isTouchExplorationEnabled(); i++) SystemClock.sleep(200);
+    }
+
+    private void spokenFocus(String label) {
+        listeningStep(label);
+        ui(() -> {
+            View target = named(label);
+            expect(app.hasWindowFocus() && target != null && target.getGlobalVisibleRect(new android.graphics.Rect()),
+                "visible speech target " + label);
+            if (!target.isAccessibilityFocused()) target.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+            expect(target.isAccessibilityFocused(), "reader on " + label);
+        });
+        SystemClock.sleep(4700);
+    }
+
+    private void listeningStep(String step) {
+        Bundle progress = new Bundle();
+        progress.putString("listening", step);
+        sendStatus(1, progress);
+    }
+
+    private void checkReaderJump(String shortcut, String heading) {
+        ui(() -> {
+            View button = named(shortcut);
+            expect(app.hasWindowFocus() && button != null && button.isShown(), "visible shortcut " + shortcut);
+            expect(button.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null), "reader action " + shortcut);
+        });
+        ui(() -> {
+            View title = named(heading);
+            expect(title != null && title.createAccessibilityNodeInfo().isHeading(), "heading role " + heading);
+            expect(title.isAccessibilityFocused(), "reader focus " + heading);
+            expect(title.getGlobalVisibleRect(new android.graphics.Rect()), "heading in viewport " + heading);
+            expect(!edit("What’s on my mind?").isFocused(), "reading does not start editing");
+        });
+    }
+
+    private void checkEverydayWriting(JournalData fixture, LocalDate today) throws Exception {
+        String field = "What’s on my mind?";
+        String sentence = "Short walk.\nI felt calmer afterwards.";
+        touchVisible("Jump to reflection");
+        touchVisible("Prompts");
+        awaitControl("Optional reminders. Answer any that help.");
+        touchVisible("Free writing");
+        expect(!fixture.hasEntry(Period.DAY, today), "browsing creates no day");
+        touchVisible("Menu");
+        touchVisible("App tour");
+        touchVisible("Write now");
+        awaitControl("Finish writing");
+        ui(() -> {
+            EditText editor = edit(field);
+            expect(editor.isFocused(), "keyboard target is the journal");
+            android.view.inputmethod.EditorInfo info = new android.view.inputmethod.EditorInfo();
+            android.view.inputmethod.InputConnection keyboard = editor.onCreateInputConnection(info);
+            expect((info.imeOptions & android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0,
+                "private keyboard flag");
+            expect(keyboard != null && keyboard.setComposingText("Short walk", 1)
+                && keyboard.commitText(sentence, 1), "replace composing text");
+            keyboard.closeConnection();
+            expect(sentence.contentEquals(editor.getText()), "single complete sentence");
+            callActivityOnPause(app);
+            callActivityOnResume(app);
+            expect(sentence.contentEquals(edit(field).getText()), "writing survives pause and resume");
+        });
+        touchVisible("Finish writing");
+        awaitControl("Jump to reflection");
+        touchVisible("Next day");
+        ui(() -> expect(edit(field).length() == 0, "next day is blank"));
+        touchVisible("Previous day");
+        ui(() -> expect(sentence.contentEquals(edit(field).getText()), "return to saved writing"));
+        touchVisible("Menu");
+        touchVisible("App tour");
+        touchVisible("Write now");
+        awaitControl("Finish writing");
+        ui(() -> expect(edit(field).getSelectionStart() == sentence.length()
+            && edit(field).getSelectionEnd() == sentence.length(), "resume at end without overwriting"));
+        touchVisible("Finish writing");
+        expect(sentence.equals(fixture.read(Period.DAY, today).getString("body"))
+            && !fixture.hasDraft(Period.DAY, today) && !fixture.hasEntry(Period.DAY, today.plusDays(1)),
+            "one saved day and no pending draft");
+    }
+
+    // Six days of higher energy after exercise, then six with the reverse.
+    // All twelve pairs together have equal medians. Only the local breakdown
+    // should reveal the change, and a shorter window should clear it again.
+    private void checkMixedResults(JournalData fixture) throws Exception {
+        LocalDate first = LocalDate.now().minusDays(12);
+        for (int i = 0; i <= 12; i++) {
+            JSONObject day = new JSONObject();
+            if (i < 12) {
+                int exercise = i % 2 == 1 ? 35 : 0;
+                day.put("Exercise", new JSONArray().put(new JSONObject().put("value", exercise)));
+            }
+            if (i > 0) {
+                boolean activeYesterday = (i - 1) % 2 == 1;
+                int energy = activeYesterday == (i <= 6) ? 8 : 3;
+                day.put("Energy", new JSONArray().put(new JSONObject().put("value", energy)));
+            }
+            expect(fixture.save(Period.DAY, first.plusDays(i), day), "seed changing exercise results");
+        }
+        String mixed = "Exercise & next-day energy · Mixed results";
+        tap("Insights"); awaitControl("Discoveries"); tap("Full history"); tap("Discoveries");
+        awaitControl(mixed);
+        ui(() -> expect(named("No clear pattern yet") == null, "mixed results are discoverable"));
+        tap(mixed); awaitControl("12 of 12 possible pairs");
+        awaitControl("Median next-day energy after more exercise was higher in the first half and lower in the second.");
+        awaitControl("First half\nLess exercise · 3/10 (3 days)\nMore exercise · 8/10 (3 days)");
+        awaitControl("Second half\nLess exercise · 8/10 (3 days)\nMore exercise · 3/10 (3 days)");
+        awaitControl("Overall median energy");
+        tap("Back"); tap("Back"); tap("Last 7 days only"); tap("Discoveries");
+        awaitControl("Lower median energy the day after more exercise");
+        ui(() -> expect(named(mixed) == null, "no stale results after shortening the window"));
+        tap("Back"); tap("Close");
+    }
+
+    private void checkGuidance(JournalData fixture, LocalDate today) throws Exception {
+        int[] scores = {3, 4, 9, 6, 7, 8};
+        for (int i = 0; i <= 6; i++) {
+            JSONObject day = new JSONObject();
+            if (i < 6) day.put("Exercise", new JSONArray().put(new JSONObject().put("value", i < 3 ? 0 : 35)));
+            if (i > 0) day.put("Energy", new JSONArray().put(new JSONObject().put("value", scores[i-1])));
+            expect(fixture.save(Period.DAY, today.plusDays(i-7), day), "next-day example");
+        }
+        tap("Insights"); awaitControl("Discoveries");
+        tap("Last 7 days only"); tap("Discoveries"); awaitControl("Exercise & next-day energy");
+        ui(() -> expect(lookup(v -> v instanceof TextView
+            && ((TextView)v).getText().toString().contains("1 more pair")) != null, "five pairs need one more"));
+        tap("Back"); tap("Full history"); tap("Discoveries");
+        awaitControl("Higher median energy the day after more exercise");
+        ui(() -> expect(lookup(v -> {
+            if (!(v instanceof TextView)) return false;
+            String text = ((TextView)v).getText().toString();
+            return text.contains("4/10") && text.contains("7/10") && text.contains("overlap");
+        }) != null, "group medians and exception"));
+        tap("Back"); tap("Close");
+    }
+
+    // Android may need a few frames to move input back to the editor after
+    // closing a dialog. Never send Back until the intended window owns focus.
+    private void awaitWindowFocus(View target) {
+        boolean[] ready = {false};
+        for (int i = 0; i < 60 && !ready[0]; i++) {
+            ui(() -> ready[0] = target.isAttachedToWindow() && target.isShown() && target.hasWindowFocus());
+            if (!ready[0]) SystemClock.sleep(50);
+        }
+        expect(ready[0], "expected test window visible and focused");
+    }
+
+    private void checkAccessTimerReturn() {
+        View[] window = new View[1];
+        TextView[] timer = new TextView[1];
+        ui(() -> {
+            window[0] = named("Stop access").getRootView();
+            timer[0] = (TextView) find(window[0], v -> v instanceof TextView &&
+                ((TextView)v).getText().toString().startsWith("Time left to open the PDF: "));
+            expect(timer[0] != null, "timer in the access window");
+        });
+        awaitWindowFocus(window[0]);
+        String[] before = new String[1];
+        long deadline = SystemClock.elapsedRealtime() + PatientPdf.remainingMillis();
+        // Reproduce the visibility transition of a hidden dialog in the
+        // fictional app without locking the device or changing its credentials.
+        ui(() -> {
+            before[0] = timer[0].getText().toString();
+            window[0].setVisibility(View.GONE);
+        });
+        try {
+            SystemClock.sleep(1250); // Span a full one-second countdown interval.
+        } finally {
+            ui(() -> window[0].setVisibility(View.VISIBLE));
+        }
+        awaitWindowFocus(window[0]);
+        ui(() -> {
+            expect(!before[0].contentEquals(timer[0].getText()), "time refreshed after hidden interval");
+            expect(named("Stop access").isEnabled(), "can still withdraw");
+        });
+        long after = SystemClock.elapsedRealtime() + PatientPdf.remainingMillis();
+        expect(Math.abs(deadline - after) < 100, "return never restarts five minutes");
+    }
+
+    private void checkUnsavedCopy() {
+        // A changed name alone matters. Undoing all changes should remove the prompt.
+        String[] initial = new String[2];
+        ui(() -> {
+            initial[0] = edit("Summary to share").getText().toString();
+            initial[1] = edit("Private draft name").getText().toString();
+        });
+        type("Private draft name", "Private fictional label");
+        tap("Cancel"); awaitControl("Discard changes?");
+        tap("Keep editing");
+        ui(() -> expect("Private fictional label".contentEquals(edit("Private draft name").getText()),
+            "keep private label after cancelling discard"));
+        type("Private draft name", initial[1]);
+        type("Summary to share", "Example");
+        awaitControl("7 / 25000 characters");
+        View[] editor = new View[1];
+        ui(() -> editor[0] = edit("Summary to share"));
+        awaitWindowFocus(editor[0]);
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        awaitControl("Discard changes?");
+        ui(() -> {
+            View question = named("Keep editing").getRootView();
+            expect(find(question, v -> v instanceof TextView
+                && ((TextView)v).getText().toString().contains("Example")) == null, "confirmation hides report");
+        });
+        tap("Keep editing");
+        ui(() -> expect("Example".contentEquals(edit("Summary to share").getText()), "keep edits after Back"));
+        type("Summary to share", initial[0]);
+        tap("Cancel");
+        ui(() -> expect(named("Discard changes?") == null && named("Summary to share") == null,
+            "fully reverted copy closes immediately"));
+        tap("Review report"); awaitControl("Summary to share");
+        type("Summary to share", "Fictional revision");
+        tap("Cancel"); awaitControl("Discard changes?"); tap("Discard");
+        ui(() -> expect(named("Summary to share") == null && named("Review report") != null,
+            "discard closes only the copy"));
+    }
+
+    private void expectPdfError(String fieldName, String reason) {
+        boolean[] visible = {false};
+        for (int attempt = 0; attempt < 35 && !visible[0]; attempt++) {
+            ui(() -> {
+                EditText field = edit(fieldName);
+                android.graphics.Rect area = new android.graphics.Rect();
+                visible[0] = field != null && field.hasFocus() && field.getError() != null
+                    && field.getError().toString().contains(reason)
+                    && field.getGlobalVisibleRect(area) && area.height() == field.getHeight();
+            });
+            if (!visible[0]) SystemClock.sleep(60);
+        }
+        expect(visible[0], "visible, focused correction for " + fieldName + " (" + reason + ")");
+    }
+
+    private void checkPdfCorrections() {
+        tap("Share PDF"); awaitControl("Sharing and access details");
+        tap("Sharing and access details"); awaitControl("Hide sharing details");
+        tap("Hide sharing details");
+        ui(() -> expect(!checked("I choose to give my practitioner a copy that they can keep."),
+            "reading instructions does not approve sharing"));
+        tap("Cancel");
+        tap("Save password-protected PDF"); awaitControl("PDF password");
+        tap("Choose location"); expectPdfError("PDF password", "Enter a password");
+        type("PDF password", "Short"); tap("Choose location"); expectPdfError("PDF password", "12 characters");
+        type("PDF password", "Fictional entryé"); tap("Choose location"); expectPdfError("PDF password", "English letters");
+        type("PDF password", "Fictional PDF check");
+        tap("Choose location"); expectPdfError("Repeat PDF password", "Repeat the PDF password");
+        type("Repeat PDF password", "Different test entry");
+        tap("Choose location"); expectPdfError("Repeat PDF password", "do not match");
+        ui(() -> expect("Fictional PDF check".contentEquals(edit("PDF password").getText()),
+            "correct first entry preserved"));
+        tap("Cancel");
+    }
+
+    private void checkReportControls(LocalDate today) {
+        tap("Menu"); tap("Prepare for appointment");
+        type("Practitioner type", "GP"); type("Visit purpose", "Example"); type("My priorities", "Routine");
+        for (int days : new int[]{90, 30, 7}) {
+            tap(days + " days");
+            awaitControl("From: " + today.minusDays(days - 1));
+        }
+        tap("Include Sleep"); tap("Include Exercise"); tap("Clear selected trackers (2)");
+        ui(() -> expect(!((CheckBox) named("Include Sleep")).isChecked()
+            && !((CheckBox) named("Include Exercise")).isChecked(), "cleared both trackers"));
+        tap("Include Exercise"); tap("Review report"); awaitControl("Summary to share");
+        tap("Preview dated evidence"); awaitControl("Selected · 5 of 7 days logged");
+        ui(() -> {
+            // The underlying appointment form still lists every selectable tracker.
+            // Inspect only the open evidence dialog, including its dated rows.
+            View preview = named("Selected · 5 of 7 days logged").getRootView();
+            expect(preview != named("Include Sleep").getRootView(), "preview is a separate window");
+            expect(find(preview, v -> v instanceof TextView &&
+                "Exercise".contentEquals(((TextView)v).getText())) != null, "selected tracker in chart");
+            expect(find(preview, v -> v instanceof TextView &&
+                ((TextView)v).getText().toString().contains("Sleep")) == null, "omitted tracker absent from preview");
+            String copy = edit("Summary to share").getText().toString();
+            expect(copy.contains("Exercise") && !copy.contains("Sleep"), "only selected tracker in report");
+        });
+        tap("Close");
+        checkPdfCorrections();
+        checkUnsavedCopy();
+        tap("Cancel");
+    }
+
+    // Simulate another writer while the fictional report is being reviewed.
+    // Restore the fixture only after proving the stale editor cannot overwrite it.
+    private void checkChangedDraft(SharedPreferences store, ReportDraft original) {
+        String saved = store.getString(original.key, null);
+        String newer = original.edit("A later fictional revision").json();
+        String revision = "My unfinished edits";
+        type("Summary to share", revision);
+        checkPdfPause(revision, null);
+        tap("Share PDF"); awaitControl("PDF password");
+        expect(store.edit().putString(original.key, newer).commit(), "change source during password entry");
+        tap("I choose to give my practitioner a copy that they can keep.");
+        tap("Choose recipient");
+        ui(() -> expect(named("PDF password") == null, "changed source closes the password form"));
+
+        for (String action : new String[]{"Share PDF", "Save password-protected PDF", "Save draft"}) {
+            tap(action);
+            ui(() -> {
+                EditText copy = edit("Summary to share");
+                expect(named("PDF password") == null, "skip password for a changed draft");
+                expect(copy != null && revision.contentEquals(copy.getText()), "keep unfinished changes");
+                expect(copy.getError() != null, "explain why the draft cannot be used");
+            });
+            expect(newer.equals(store.getString(original.key, null)), "preserve newer copy");
+        }
+        expect(store.edit().remove(original.key).commit(), "remove fictional source");
+        tap("Save password-protected PDF"); tap("Share PDF");
+        ui(() -> expect(named("PDF password") == null && revision.contentEquals(edit("Summary to share").getText()),
+            "removed source cannot start either export"));
+        expect(!store.contains(original.key), "no automatic recreation");
+        expect(store.edit().putString(original.key, saved).commit(), "restore only the fictional draft");
+        type("Summary to share", original.text);
+    }
+
     private void appointment(Context c) throws Exception {
         SharedPreferences notes=c.getSharedPreferences("qa-visit-032",Context.MODE_PRIVATE);
         expect(notes.edit().clear().commit(),"isolate appointment");
@@ -1471,7 +2743,7 @@ public final class LiveChecks extends Instrumentation {
                 expect(!field.isSaveEnabled() && text.contains("GP") && text.contains("Morning fatigue") && text.contains("Review rest"),"patient priorities");
                 expect(text.contains("8 hours") && text.contains("6 hours") && text.contains("2/3") && !text.contains("Exercise") && !text.contains("Private"),"equal windows, gaps and scope");
             });
-            renderFixture("report","Share PDF"); type("Summary to share","Discard me"); tap("Cancel"); tap("Cancel");
+            renderFixture("report","Share PDF"); type("Summary to share","Discard me"); tap("Cancel"); tap("Discard"); tap("Cancel");
             tap("Menu"); tap("Prepare for appointment"); type("Practitioner type","Physio"); type("Visit purpose","Walks"); type("My priorities","Pacing");
             tap("Include Exercise"); tap("Review report"); awaitControl("Summary to share");
             ui(()->{
@@ -1485,6 +2757,13 @@ public final class LiveChecks extends Instrumentation {
             tap("Include Sleep"); tap("Review report"); awaitControl("Summary to share");
             tap("Preview dated evidence"); awaitControl("Dated evidence"); tap("Close");
             type("Summary to share","GP snapshot");
+            ui(() -> {
+                EditText field = edit("Summary to share");
+                String tooLong = new String(new char[ReportDraft.MAX_TEXT + 1]).replace((char)0, 'x');
+                field.getText().replace(0, 2, tooLong);
+                expect("GP snapshot".contentEquals(field.getText()), "oversized paste keeps selected text");
+            });
+            ui(() -> expect(edit("Summary to share").getError() != null, "oversized paste explained"));
             tap("Show on this phone"); awaitControl("End review");
             ui(() -> {
                 View window = named("End review").getRootView();
@@ -1504,7 +2783,32 @@ public final class LiveChecks extends Instrumentation {
                 }
             }
             expect(reportKeys.size()==2,"two independent drafts");
+            // Simulate another write while the old list is still on screen.
+            tap("Menu"); tap("Report drafts");
+            String key = reportKeys.get("GP draft");
+            ReportDraft old = ReportDraft.read(key, notes.getString(key, ""));
+            String newer = old.edit("Newer fictional copy").json();
+            expect(notes.edit().putString(key, newer).commit(), "simulate changed snapshot");
+            tap("Open GP draft");
+            ui(() -> expect(named("Summary to share") == null && named("Close") != null,
+                "stale selection cannot open an editor"));
+            expect(newer.equals(notes.getString(key, null)), "preserve concurrent edit");
+            tap("Close");
             tap("Menu"); tap("Report drafts"); tap("Open GP draft");
+            // A changed source must also block export after the editor is open.
+            expect(notes.edit().remove(key).commit(), "simulate draft removal");
+            tap("Save draft");
+            ui(() -> expect(edit("Summary to share").getError() != null, "explain stale save"));
+            expect(!notes.contains(key), "an old save cannot recreate the removed draft");
+            tap("Show on this phone");
+            ui(() -> expect(named("End review") == null, "removed draft blocked from review"));
+            tap("Share PDF");
+            ui(() -> expect(named("PDF password") == null, "removed draft blocked before password"));
+            expect(notes.edit().putString(key, newer).commit(), "restore fictional selection");
+            type("Private draft name","   "); tap("Save draft");
+            ui(() -> expect(edit("Private draft name").getError() != null, "blank name refused"));
+            expect(newer.equals(notes.getString(key, null)), "invalid rename keeps saved copy");
+            type("Private draft name","GP follow-up");
             type("Summary to share","Updated GP snapshot"); tap("Save draft");
             expect(ReportDraft.read(reportKeys.get("GP draft"),notes.getString(reportKeys.get("GP draft"),"")).text.equals("Updated GP snapshot"),"saved report updated");
             expect(ReportDraft.read(reportKeys.get("Psychologist draft"),notes.getString(reportKeys.get("Psychologist draft"),"")).text.equals("Psychologist snapshot"),"other draft unchanged");
@@ -1515,7 +2819,11 @@ public final class LiveChecks extends Instrumentation {
             expect(emptySettings.edit().clear().commit() && emptyAi.edit().clear().commit() && restored.edit().clear().commit(),"isolate report backup");
             JournalBackup.decode(JournalBackup.capture(notes,emptySettings,emptyAi).bytes()).restore(restored,emptySettings,emptyAi);
             expect(restored.getAll().equals(notes.getAll()),"report drafts round-trip with journal backup payload");
-            tap("Menu"); tap("Report drafts"); tap("Delete GP draft"); tap("Delete");
+            if (PLAY_QA.equals(c.getPackageName()) || PERSONAL_QA.equals(c.getPackageName())) {
+                expect(emptySettings.edit().putInt("draft-process", android.os.Process.myPid()).commit(),
+                    "remember process for restart check");
+            }
+            tap("Menu"); tap("Report drafts"); tap("Delete GP follow-up"); tap("Delete");
             expect(!notes.contains(reportKeys.get("GP draft")) && notes.contains(reportKeys.get("Psychologist draft")),"delete one draft only");
             tap("Close");
         } finally { if(app!=null) ui(()->app.finish()); }
@@ -1579,6 +2887,112 @@ public final class LiveChecks extends Instrumentation {
         } finally { ui(()->app.finish()); }
     }
 
+    private void checkSearchFilters(JournalData journal, LocalDate today) throws Exception {
+        // Include both boundaries plus a weekly review that starts before today.
+        for (int days : new int[]{0, 6, 7, 29, 30}) {
+            expect(journal.save(Period.DAY, today.minusDays(days),
+                new JSONObject().put("body", "Garden walk " + days)), "seed dated search");
+        }
+        expect(journal.save(Period.WEEK, today, new JSONObject().put("body", "Garden weekly")), "seed review");
+        Map<String, ?> before = new HashMap<>(journal.notes.getAll());
+        tap("Menu"); tap("Search"); awaitControl("Find");
+        ui(() -> expect(named("Clear filters") == null, "initially unrestricted"));
+        type("Search journal", "Garden");
+        tap("Dates"); tap("Last 7 days");
+        java.time.format.DateTimeFormatter format = DateTimeFormatter.ofPattern("d MMM uuuu");
+        String week = today.minusDays(6).format(format) + " to " + today.format(format);
+        awaitControl(week);
+        ui(() -> expect(named("Garden walk 0") == null, "no search before Find"));
+        tap("Find"); awaitControl("3 entries");
+        ui(() -> {
+            expect(named("Garden weekly") != null && named("Garden walk 6") != null
+                && named("Garden walk 7") == null, "inclusive week and overlapping review");
+            TextView summary = (TextView) named(week);
+            expect(summary.getLayout() != null && summary.getLayout().getHeight() <= summary.getHeight(),
+                "full date range fits");
+        });
+        ui(() -> ((Spinner) named("Entry type")).setSelection(1));
+        awaitControl("2 entries");
+        tap("Dates"); tap("Last 30 days"); awaitControl("4 entries");
+        ui(() -> expect(named("Garden walk 29") != null && named("Garden walk 30") == null
+            && named("Garden weekly") == null, "month preset retains daily filter"));
+        tap("Clear filters"); awaitControl("6 entries");
+        ui(() -> expect(named("Clear filters") == null && "Garden".contentEquals(edit("Search journal").getText()),
+            "reset dates and type without losing words"));
+        tap("Dates"); searchDate("From date", today); tap("Hide dates");
+        awaitControl("From " + today.format(format)); awaitControl("2 entries");
+        tap("Dates"); searchDate("To date", today); tap("Hide dates");
+        awaitControl("On " + today.format(format));
+        tap("Clear filters"); awaitControl("6 entries");
+        tap("Dates"); searchDate("To date", today.minusDays(30)); tap("Hide dates");
+        awaitControl("Through " + today.minusDays(30).format(format)); awaitControl("1 entry");
+        tap("Dates"); searchDate("From date", today); awaitControl("From must be on or before To.");
+        ui(() -> expect(named("Garden walk 30") == null, "invalid dates hide stale matches"));
+        tap("Clear dates"); awaitControl("6 entries");
+        tap("Hide dates"); tap("Close");
+        tap("Menu"); tap("Search"); awaitControl("Find");
+        ui(() -> expect(edit("Search journal").length() == 0 && named("Clear filters") == null
+            && named("Garden walk 0") == null, "reopening search is private"));
+        tap("Close");
+        expect(before.equals(journal.notes.getAll()), "search never rewrites journal entries");
+    }
+
+    // Exercise the bottom controls after a long scroll, including a short final page.
+    private void checkSearchPages(JournalData journal, LocalDate today) throws Exception {
+        for (int i = 0; i < 43; i++) {
+            expect(journal.save(Period.DAY, today.minusDays(i),
+                new JSONObject().put("body", "Trail marker " + i)), "seed paged journal");
+        }
+        Map<String, ?> before = new HashMap<>(journal.notes.getAll());
+        tap("Menu"); tap("Search"); awaitControl("Find");
+        type("Search journal", "Trail"); tap("Find");
+        awaitControl("Results 1–20 of 43");
+        ui(() -> expect(!named("Previous results, start of page").isEnabled()
+            && !named("Previous results, end of page").isEnabled() && named("Trail marker 20") == null,
+            "first page has no earlier results"));
+        turnSearchPage("Next results, end of page", "Results 21–40 of 43", 20, 39);
+        turnSearchPage("Next results, start of page", "Results 41–43 of 43", 40, 42);
+        ui(() -> expect(!named("Next results, start of page").isEnabled()
+            && !named("Next results, end of page").isEnabled(), "last page cannot advance"));
+        turnSearchPage("Previous results, end of page", "Results 21–40 of 43", 20, 39);
+        turnSearchPage("Previous results, start of page", "Results 1–20 of 43", 0, 19);
+        type("Search journal", "Trail marker 42");
+        ui(() -> expect(named("Next results, end of page") == null, "editing clears old pages"));
+        tap("Find"); awaitControl("1 entry");
+        ui(() -> expect(named("Trail marker 42") != null && named("Previous results, start of page") == null,
+            "single match needs no pages"));
+        tap("Close");
+        expect(before.equals(journal.notes.getAll()), "turning pages preserves all entries");
+    }
+
+    private void turnSearchPage(String control, String range, int first, int last) {
+        ui(() -> {
+            TextView button = (TextView) named(control);
+            expect(button != null && button.getHeight() >= Math.round(48 * button.getResources().getDisplayMetrics().density),
+                "large enough to tap " + control);
+            button.requestRectangleOnScreen(new android.graphics.Rect(0, 0, button.getWidth(), button.getHeight()), true);
+        });
+        waitForIdleSync();
+        ui(() -> {
+            TextView button = (TextView) named(control);
+            android.graphics.Rect visible = new android.graphics.Rect();
+            expect(button.getLocalVisibleRect(visible) && visible.height() == button.getHeight()
+                && button.getLayout().getHeight() <= button.getHeight(), "fully visible " + control);
+        });
+        tap(control);
+        awaitControl(range);
+        waitForIdleSync();
+        ui(() -> {
+            View heading = named(range);
+            android.graphics.Rect visible = new android.graphics.Rect();
+            expect(heading.isFocused() && heading.getLocalVisibleRect(visible)
+                && visible.height() == heading.getHeight(), "focus and scroll to " + range);
+            expect(named("Trail marker " + first) != null && named("Trail marker " + last) != null
+                && named("Trail marker " + (first - 1)) == null && named("Trail marker " + (last + 1)) == null,
+                "correct boundaries for " + range);
+        });
+    }
+
     private void searchFilters(Context c) throws Exception {
         SharedPreferences store=c.getSharedPreferences("qa-search-filters-v28",Context.MODE_PRIVATE);
         expect(store.edit().clear().commit(),"reset only filter fixture");
@@ -1610,7 +3024,7 @@ public final class LiveChecks extends Instrumentation {
             ui(()->expect(named("1 entry couldn’t be read.")==null && named("Walk [a+b] 1")==null,"inclusive exact day and type filter"));
             ui(()->((Spinner)named("Entry type")).setSelection(0)); awaitControl("2 entries");
             awaitControl("Walk through New Year"); renderFixture("search-dates","Find");
-            searchDate("From date",day.plusDays(1)); awaitControl("From must be on or before To.");
+            searchDate("From date, " + day.format(DateTimeFormatter.ofPattern("d MMM uuuu")),day.plusDays(1)); awaitControl("From must be on or before To.");
             tap("Clear dates"); awaitControl("24 entries");
             type("Search journal","[a+b]"); tap("Find"); awaitControl("23 entries");
             for(String term:new String[]{"Fresh draft","oranges","Lentil","friend"}) {
@@ -1923,7 +3337,7 @@ public final class LiveChecks extends Instrumentation {
                 android.graphics.Rect left = new android.graphics.Rect(), right = new android.graphics.Rect();
                 expect(free.getGlobalVisibleRect(left) && prompts.getGlobalVisibleRect(right)
                     && left.height() == free.getHeight() && right.height() == prompts.getHeight()
-                    && left.top == right.top, "both writing choices visible after scrolling " + left + " " + right);
+                    && (left.top == right.top || left.bottom <= right.top), "visible writing choices do not overlap");
                 expect(Math.abs(free.getWidth() - prompts.getWidth()) <= 1, "equal writing choice widths");
             });
             if (!verify) {
@@ -2296,6 +3710,48 @@ public final class LiveChecks extends Instrumentation {
         expect(store.activeId().isEmpty() && !store.connected(registrations.getJSONObject(0).getString("id")),
             "no restored access after update");
     }
+    // Call the production receiver with test events. Never reboot the user's phone
+    // or change its clock, time zone, or notification settings for this check.
+    private void deniedReminders(Context c) {
+        expect(START_QA.equals(c.getPackageName()), "onboarding sandbox only");
+        expect(android.os.Build.VERSION.SDK_INT >= 33 &&
+            c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_DENIED, "existing notification denial");
+        android.app.NotificationManager manager = c.getSystemService(android.app.NotificationManager.class);
+        SharedPreferences settings = data.settings;
+        Once item = Once.APPOINTMENT;
+        expect(manager.getActiveNotifications().length == 0 && item.read(settings) == null
+            && item.alarm(c,null) == null, "no existing test reminder");
+        Map<String,?> notes = new HashMap<>(data.notes.getAll());
+        Map<String,?> ai = new HashMap<>(c.getSharedPreferences("ai-summaries",0).getAll());
+        JournalReminders receiver = new JournalReminders();
+        try {
+            String future = LocalDateTime.now().plusDays(2).toString();
+            expect(settings.edit().putString(item.key(),future).commit(), "save fictional opt-in");
+            for (String action : new String[]{Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIMEZONE_CHANGED,
+                    Intent.ACTION_TIME_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED}) {
+                receiver.onReceive(c,new Intent(action));
+                expect(item.alarm(c,null) != null && future.equals(item.read(settings).toString()),
+                    "reschedule preserves local time");
+            }
+            expect(settings.edit().remove(item.key()).commit(), "withdraw");
+            JournalReminders.settingsChanged(c);
+            expect(item.alarm(c,null) == null, "scheduled reminder cancelled");
+            item.receive(c, new Intent().putExtra("due",future));
+            expect(item.alarm(c,null) == null, "withdrawn delivery cannot reschedule");
+            String due = LocalDateTime.now().minusMinutes(1).toString();
+            expect(settings.edit().putString(item.key(),due).commit(), "simulate due occurrence");
+            item.receive(c, new Intent().putExtra("due",due));
+            expect(item.read(settings) == null && manager.getActiveNotifications().length == 0,
+                "denied delivery stays private and cannot repeat");
+            expect(notes.equals(data.notes.getAll()) &&
+                ai.equals(c.getSharedPreferences("ai-summaries",0).getAll()), "journal and AI consent unchanged");
+        } finally {
+            settings.edit().remove(item.key()).commit();
+            item.schedule(c,true);
+        }
+    }
+
     private void reminders(Context c, SharedPreferences ai) throws Exception {
         android.app.NotificationManager manager = c.getSystemService(android.app.NotificationManager.class);
         SharedPreferences settings = data.settings;
@@ -2376,11 +3832,89 @@ public final class LiveChecks extends Instrumentation {
         expect(AutomaticBackup.load(context) == null && !AutomaticBackup.scheduled(context), "disabled and removed");
     }
 
+    // Hold the first of three fictional requests until the user has stopped the review.
+    // The late answer must never trigger the next part or become a saved summary.
+    private void checkStoppedReview(Context context) throws Exception {
+        expect(START_QA.equals(context.getPackageName())
+            && context.checkSelfPermission("android.permission.INTERNET") != 0, "offline onboarding sandbox only");
+        SharedPreferences ai = context.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        ChatGptAccountStore store = new ChatGptAccountStore(context);
+        expect(ai.getAll().isEmpty() && store.registrations().length() == 0, "clean fictional account store");
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences notes = context.getSharedPreferences("qa-stop-review", Context.MODE_PRIVATE);
+        TestPlan plan = new TestPlan() {
+            @Override String generate(Credentials credentials, String model, String part) throws Exception {
+                sends++;
+                pending.countDown();
+                if (!release.await(30, TimeUnit.SECONDS)) throw new AssertionError("test reply timed out");
+                returned.countDown();
+                return "Fictional late reply";
+            }
+        };
+        String id = store.save(new ChatGptPlanClient.Credentials("oaiapp_synthetic", "synthetic-user",
+            "fresh", "old", System.currentTimeMillis() + 3600000), "Synthetic account", store.revision());
+        try {
+            expect(ai.edit().putBoolean("enabled", true).commit(), "fictional opt-in");
+            launch();
+            awaitControl("Today");
+            JournalData isolated = useTestJournal(context, notes);
+            String body = "Fictional long review " + new String(new char[51000]).replace((char)0, 'x');
+            expect(isolated.save(Period.DAY, LocalDate.now(), new JSONObject().put("body", body)), "long fixture");
+            Map<String, ?> before = new HashMap<>(notes.getAll());
+            ui(() -> app.chatFactory = () -> plan);
+            openAiSummaries();
+            tap("Include daily writing");
+            tap("Include habit logs");
+            tap("Generate insights");
+            tap("Load ChatGPT models");
+            awaitControl("Send to ChatGPT");
+            tap("Send to ChatGPT");
+            expect(plan.pending.await(8, TimeUnit.SECONDS), "first part in progress");
+            awaitControl("Reviewing journal · Request 1 of 3");
+            ui(() -> {
+                View cancel = named("Cancel request");
+                android.graphics.Rect visible = new android.graphics.Rect();
+                expect(cancel.isEnabled() && cancel.getGlobalVisibleRect(visible)
+                    && visible.height() == cancel.getHeight(), "cancel is fully visible without scrolling");
+                expect(!enabled("Send to ChatGPT"), "cannot double-send");
+            });
+            tap("Cancel request");
+            tap("Withdraw AI consent");
+            tap("Delete summaries and turn off");
+            awaitControl("Enable AI summaries");
+            expect(plan.disconnected.await(5, TimeUnit.SECONDS), "simulated provider disconnected");
+            expect(store.activeId().isEmpty() && !store.connected(id), "local account disconnected");
+            plan.release.countDown();
+            expect(plan.returned.await(5, TimeUnit.SECONDS), "late answer returned");
+
+            // Drain the existing serial worker and UI queue rather than guessing a delay.
+            java.lang.reflect.Field field = JournalChatGpt.class.getDeclaredField("WORK");
+            field.setAccessible(true);
+            java.util.concurrent.ExecutorService queue = (java.util.concurrent.ExecutorService)field.get(null);
+            queue.submit(() -> {}).get(10, TimeUnit.SECONDS);
+            waitForIdleSync();
+            expect(plan.sends == 1 && ai.getAll().isEmpty(), "no later part, consent or saved reply");
+            expect(before.equals(notes.getAll()) && original.equals(data.notes.getAll()), "both journals unchanged");
+        } finally {
+            plan.release.countDown();
+            if (app != null) ui(() -> app.finish());
+            store.clearAllCredentials();
+            expect(ai.edit().clear().commit() && notes.edit().clear().commit(), "remove fictional data");
+        }
+    }
+
     private void onboarding(Context c) throws Exception {
+        if ("stop-review".equals(phase)) { checkStoppedReview(c); return; }
         SharedPreferences ai=c.getSharedPreferences("ai-summaries",0);
         if ("first-day".equals(phase)) {
             expect(data.notes.getAll().isEmpty() && !data.settings.contains("tourSeen"),"fresh offline install");
             launch();awaitControl("Start your journal");
+            tap("Write now");
+            awaitControl("Finish writing");
+            ui(() -> expect(edit("What’s on my mind?").isFocused(), "write shortcut focuses reflection"));
+            tap("Finish writing");
+            expect(data.notes.getAll().isEmpty() && ai.getAll().isEmpty(), "shortcut creates no writing or consent");
+            tap("Menu"); tap("App tour"); awaitControl("Start your journal");
             for(String title:new String[]{"Log a meal and mood","Write a sentence","Look for patterns","Choose your settings"}) {
 
                 ui(()->{
@@ -2408,7 +3942,10 @@ public final class LiveChecks extends Instrumentation {
             if(PILOT_QA.equals(c.getPackageName())){
                 tap("Menu");
                 ui(()->expect(named("AI summaries")==null && named("Ask My Journal")==null,"offline menu omits AI"));
-                tap("Help and troubleshooting");awaitControl("Enchiridion 0.41 · Offline pilot");
+                // Verify the Help page matches the installed version on every pilot upgrade.
+                String version = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+                tap("Help and troubleshooting");
+                awaitControl("Enchiridion " + version + " · Offline pilot");
                 ui(()->expect(named("Test ChatGPT")==null,"no pilot connection instructions"));
                 tap("Close");
             } else {
@@ -2418,6 +3955,7 @@ public final class LiveChecks extends Instrumentation {
             expect(new ChatGptAccountStore(c).activeId().isEmpty(),"reopen never activates credentials");
             return;
         }
+        if ("denied-reminders".equals(phase)) { deniedReminders(c); return; }
         if ("reminders".equals(phase)) { reminders(c, ai); return; }
         if ("connection-recovery".equals(phase)) {
             checkRecovery(c,false);checkRecovery(c,true);return;
@@ -2470,6 +4008,34 @@ public final class LiveChecks extends Instrumentation {
             plan.release.countDown();store.clear(id);
             ai.edit().remove("enabled").remove("summaries").remove("model/"+id).commit();
         }
+    }
+
+    // Owner-operated only. Do not simulate the system dialog or send android-wide keys.
+    private void checkOwnerCancellation() throws Exception {
+        java.lang.reflect.Field request = JournalActivity.class.getDeclaredField("biometric");
+        request.setAccessible(true);
+        tap("Use biometrics");
+        android.os.CancellationSignal[] captured = {null};
+        ui(() -> {
+            try { captured[0] = (android.os.CancellationSignal) request.get(app); }
+            catch (IllegalAccessException e) { throw new AssertionError(e); }
+        });
+        expect(captured[0] != null, "waiting for Android authentication");
+        // The app cancels this signal on the negative button or on pause. Success
+        // clears the request without cancelling it and must never count as a pass.
+        long deadline = SystemClock.elapsedRealtime() + 90000;
+        while (!captured[0].isCanceled() && SystemClock.elapsedRealtime() < deadline) {
+            boolean[] finished = {false};
+            ui(() -> {
+                expect(named("Menu") == null, "biometric approval is not cancellation");
+                try { finished[0] = request.get(app) == null; }
+                catch (IllegalAccessException e) { throw new AssertionError(e); }
+            });
+            if (finished[0]) break;
+            SystemClock.sleep(200);
+        }
+        expect(captured[0].isCanceled(), "choose Use journal PIN in the Android prompt");
+        awaitBackupView("Journal PIN");
     }
 
     private void privacyPhase(Context c,Bundle result) throws Exception {
@@ -2542,6 +4108,71 @@ public final class LiveChecks extends Instrumentation {
                 expect("Unfinished sample".contentEquals(edit(body).getText()),"draft preserved");
             });
             expect(p.edit().clear().commit(),"restore preferences");
+        } else if ("privacy-wait".equals(phase)) {
+            // Start with an existing delay. No incorrect device or journal PINs are entered.
+            expect(p.edit().clear().commit(), "fresh fictional lock");
+            try {
+                expect(new JournalPinStore(p).set("654321".toCharArray()), "test verifier");
+                expect(p.edit().putInt("pinFailures", 5)
+                    .putLong("pinRetryAt", System.currentTimeMillis() + 10000).commit(), "existing wait");
+                launch();
+                awaitBackupView("Journal PIN");
+                ui(() -> expect(lookup(v -> v instanceof TextView &&
+                    ((TextView)v).getText().toString().startsWith("Wait ")) != null, "wait visible immediately"));
+                type("Journal PIN", "654321");
+                tap("Unlock Enchiridion");
+                expect(p.getInt("pinFailures", 0) == 5, "early tap did not spend an attempt");
+                awaitBackupView("Enter your 6–12 digit PIN.", 15000);
+                ui(() -> expect(named("Menu") == null, "expiry alone never unlocks"));
+                tap("Unlock Enchiridion");
+                awaitBackupWork("Menu");
+                expect(p.getInt("pinFailures", -1) == 0, "deliberate retry unlocked");
+            } finally {
+                expect(p.edit().clear().commit(), "remove fictional delay");
+            }
+        } else if ("privacy-fallback".equals(phase) || "privacy-cancel".equals(phase)) {
+            // Exercise the real Android prompt when available. No device credential is entered.
+            int status = c.getSystemService(android.hardware.biometrics.BiometricManager.class)
+                .canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK);
+            expect(p.edit().clear().putBoolean("biometric", true).commit(), "start fictional lock test");
+            try {
+                expect(new JournalPinStore(p).set("654321".toCharArray()), "set fictional PIN");
+                launch();
+                awaitBackupView("Journal PIN");
+                if ("privacy-cancel".equals(phase)) {
+                    expect(status == 0, "requires an available biometric");
+                    checkOwnerCancellation();
+                    result.putString("availability", "Biometric request ended without unlocking. PIN fallback verified.");
+                } else if (status == 0) {
+                    // Leave the page in the same UI turn as the request. This checks lifecycle
+                    // cancellation independently of whether a person touches the sensor.
+                    java.lang.reflect.Field pending = JournalActivity.class.getDeclaredField("biometric");
+                    pending.setAccessible(true);
+                    ui(() -> {
+                        try {
+                            expect(named("Use biometrics") != null, "biometric option available");
+                            named("Use biometrics").performClick();
+                            android.os.CancellationSignal signal = (android.os.CancellationSignal) pending.get(app);
+                            expect(signal != null && !signal.isCanceled(), "Android authentication requested");
+                            callActivityOnPause(app);
+                            expect(signal.isCanceled() && pending.get(app) == null, "pause cancels request");
+                            callActivityOnResume(app);
+                        } catch (IllegalAccessException e) { throw new AssertionError(e); }
+                    });
+                    result.putString("availability", "Android biometric request cancelled on simulated app switch");
+                } else {
+                    ui(() -> expect(named("Use biometrics") == null, "hide unavailable biometrics"));
+                    result.putString("availability", "Android biometric status " + status);
+                }
+                awaitBackupView("Journal PIN");
+                ui(() -> expect(named("Menu") == null, "journal still locked before PIN"));
+                type("Journal PIN", "654321");
+                tap("Unlock Enchiridion");
+                awaitBackupWork("Menu");
+                expect(p.getInt("pinFailures", -1) == 0, "PIN fallback succeeded");
+            } finally {
+                expect(p.edit().clear().commit(), "remove fictional lock");
+            }
         } else if ("privacy-biometric".equals(phase)) {
             int status=c.getSystemService(android.hardware.biometrics.BiometricManager.class).canAuthenticate(
                 android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK);
@@ -2608,15 +4239,23 @@ public final class LiveChecks extends Instrumentation {
         String counts="Daily · 1\nWeekly · 1\nMonthly · 1\nQuarterly · 1\nYearly · 1\n1 journal draft(s), 1 report draft(s)\nSaved summaries · 1";
         awaitBackupView(counts);
         expect(pickerCalls[0]==0,"review precedes picker");
-        tap("Select save location"); awaitBackupWork("Check file just saved");
+        // A faulty save picker might return an existing document. It must never be opened for writing.
+        java.io.File prior = java.io.File.createTempFile("qa-occupied-", ".enc", c.getCacheDir());
+        BackupTestDocument.occupied = prior;
+        byte[] previous = {9, 4, 7};
+        java.nio.file.Files.write(prior.toPath(), previous, java.nio.file.StandardOpenOption.WRITE);
+        tap("Save to Downloads"); awaitBackupWork("Check file just saved");
+        expect(Arrays.equals(previous, java.nio.file.Files.readAllBytes(prior.toPath())), "previous document preserved");
+        BackupTestDocument.occupied = null;
+        expect(prior.delete(), "remove only the unchanged fictional document");
         tap("Check file just saved"); awaitBackupView("Verify file");
-        expect(pickerCalls[0]==1,"shortcut avoids reopening picker");
+        expect(pickerCalls[0]==0,"saving and checking the new download need no picker");
         type("Password or recovery key",password); tap("Verify file");
         awaitBackupWork("Password verified. You can also check your stored recovery key.");
         awaitBackupView(counts);
 
         // Simulate the provider returning different bytes for the second credential.
-        java.io.File file=new java.io.File(c.getCacheDir(),"qa-roundtrip.enc");
+        java.io.File file=new java.io.File(c.getCacheDir(),"qa-manual.enc");
         byte[] saved=JournalBackup.read(new java.io.FileInputStream(file));
         try (java.io.FileOutputStream out=new java.io.FileOutputStream(file)) { out.write(1); }
         tap("Verify with recovery key"); type("Password or recovery key",key); tap("Verify file");
@@ -2645,10 +4284,11 @@ public final class LiveChecks extends Instrumentation {
         expect(replies.edit().putString("summaries", "[{\"date\":\"2024-02-29\",\"text\":\"Sample\"}]").commit(), "seed reply");
         JournalBackup original = JournalBackup.capture(notes, options, replies);
         String password = UUID.randomUUID().toString();
+        int startReads = BackupTestDocument.readAttempts();
         String key = reviewSampleBackup(password);
-        tap("Select save location");
+        tap("Save to Downloads");
         awaitBackupWork("Check file just saved");
-        java.io.File file = new java.io.File(context.getCacheDir(), "qa-roundtrip.enc");
+        java.io.File file = new java.io.File(context.getCacheDir(), "qa-manual.enc");
         byte[] saved = JournalBackup.read(new java.io.FileInputStream(file));
 
         // A valid first check must actually offer restore before the fault removes it.
@@ -2661,7 +4301,8 @@ public final class LiveChecks extends Instrumentation {
         type("Password or recovery key", denied ? password : key);
         tap("Verify file");
         awaitBackupWork("Restore on this phone");
-        expect(pickerCalls[0] == 1 && confirmations[0] == 2, "save and shortcut confirmed separately");
+        expect(pickerCalls[0] == 0 && confirmations[0] == 2, "save and shortcut confirmed separately");
+        expect(BackupTestDocument.readAttempts() == startReads + 3, "two save checks and first credential read succeeded");
         interruptSecondCheck(denied, password, key);
         expect(original.review(notes, options, replies).result() == JournalBackup.Comparison.MATCH, "source unchanged");
         for (SharedPreferences store : empty) expect(store.getAll().isEmpty(), "no destination writes");
@@ -2676,7 +4317,6 @@ public final class LiveChecks extends Instrumentation {
         BackupTestDocument.Fault fault = denied ? BackupTestDocument.Fault.ACCESS_DENIED
             : BackupTestDocument.Fault.READ_INTERRUPTED;
         int reads = BackupTestDocument.readAttempts();
-        expect(reads == 2, "save readback and first credential read succeeded");
         tap(denied ? "Verify with recovery key" : "Verify with password");
         BackupTestDocument.failNextRead(fault);
         type("Password or recovery key", denied ? key : password);
@@ -2708,7 +4348,7 @@ public final class LiveChecks extends Instrumentation {
         // Re-select the identical bytes. Only the fresh credential may count this time.
         tap("Check or restore a backup");
         awaitBackupView("Verify file");
-        expect(pickerCalls[0] == 2 && confirmations[0] == 3, "retry requires fresh selection and confirmation");
+        expect(pickerCalls[0] == 1 && confirmations[0] == 3, "retry requires fresh selection and confirmation");
         ui(() -> expect(edit("Password or recovery key").length() == 0, "retry starts blank"));
         if (denied) tap("Use my recovery key");
         type("Password or recovery key", denied ? key : password);
@@ -2760,6 +4400,8 @@ public final class LiveChecks extends Instrumentation {
         }
     }
 
+    private volatile android.net.Uri fieldDownload;
+
     private void rehearseFieldRecovery(Context context) throws Exception {
         int[] confirmations = {0};
         List<String> pickerActions = new ArrayList<>();
@@ -2772,8 +4414,7 @@ public final class LiveChecks extends Instrumentation {
                 if (Intent.ACTION_OPEN_DOCUMENT.equals(action) || Intent.ACTION_CREATE_DOCUMENT.equals(action)) {
                     pickerActions.add(action);
                     if (pickerActions.size() == 1) return new ActivityResult(Activity.RESULT_CANCELED, null);
-                    android.net.Uri uri = android.net.Uri.parse("content://" + context.getPackageName() + ".backup/fixture");
-                    return new ActivityResult(Activity.RESULT_OK, new Intent().setData(uri));
+                    return new ActivityResult(Activity.RESULT_OK, new Intent().setData(fieldDownload));
                 }
                 return null;
             }
@@ -2782,9 +4423,8 @@ public final class LiveChecks extends Instrumentation {
         try {
             fieldRecovery(context);
             expect(confirmations[0] == 3, "three device confirmations");
-            expect(pickerActions.equals(Arrays.asList(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_CREATE_DOCUMENT,
-                Intent.ACTION_OPEN_DOCUMENT)), "cancel open, save and reopen in order");
-            expect(new java.io.File(context.getCacheDir(), "qa-roundtrip.enc").delete(), "remove rehearsal file");
+            expect(pickerActions.equals(Arrays.asList(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT)),
+                "cancel open, no write picker, reopen");
         } finally { removeMonitor(monitor); }
     }
 
@@ -2815,23 +4455,45 @@ public final class LiveChecks extends Instrumentation {
         ui(()->key[0]=((TextView)lookup(v->v instanceof TextView && ((TextView)v).getText().toString()
             .matches("[0-9a-f]{4}(-[0-9a-f]{4}){7}"))).getText().toString());
         type("Last four characters",key[0].substring(key[0].length()-4));tap("I saved the key");tap("Review backup");
-        awaitBackupWork("Select save location");
-        tap("Select save location");
-        awaitBackupView("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.",300000);
+        awaitBackupWork("Save to Downloads");
+        tap("Save to Downloads");
+        awaitBackupView("Check file just saved",300000);
+        java.lang.reflect.Field f=BackupActivity.class.getDeclaredField("source");f.setAccessible(true);
+        fieldDownload = (android.net.Uri)f.get(backup);
+        expect(fieldDownload != null && "media".equals(fieldDownload.getAuthority()), "new Downloads row");
+        try (android.database.Cursor row = c.getContentResolver().query(fieldDownload,
+                new String[]{android.provider.MediaStore.MediaColumns.IS_PENDING, android.provider.MediaStore.MediaColumns.SIZE,
+                    android.provider.MediaStore.MediaColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.RELATIVE_PATH},
+                null, null, null)) {
+            expect(row != null && row.moveToFirst() && !row.isNull(0) && row.getInt(0) == 0 && row.getLong(1) > 0,
+                "new visible Downloads file");
+            expect(BackupNames.validManual(row.getString(2)), "dated manual file");
+            expect((android.os.Environment.DIRECTORY_DOWNLOADS + "/" + BackupNames.FOLDER).equals(row.getString(3)),
+                "generated file in Enchiridion Backups");
+        }
+        byte[] saved = JournalBackup.read(c.getContentResolver().openInputStream(fieldDownload));
         SharedPreferences[] dest={BackupChecks.store(c,"field-p0"),BackupChecks.store(c,"field-p1"),BackupChecks.store(c,"field-p2")};
         backupStores(backup,dest);
         tap("Check or restore a backup");awaitBackupView("Verify file",300000);
         type("Password or recovery key",pass);tap("Verify file");
         awaitBackupWork("Restore on this phone");
-        java.lang.reflect.Field f=BackupActivity.class.getDeclaredField("source");f.setAccessible(true);
         android.net.Uri uri=(android.net.Uri)f.get(backup);
         byte[] sealed=JournalBackup.read(c.getContentResolver().openInputStream(uri));
+        expect(Arrays.equals(saved, sealed), "same bytes on reopening");
         JournalBackup other=JournalBackup.decode(BackupCrypto.open(sealed,key[0].toCharArray(),true));
         SharedPreferences kn=BackupChecks.store(c,"field-k0"),ks=BackupChecks.store(c,"field-k1"),ka=BackupChecks.store(c,"field-k2");
         other.restore(kn,ks,ka);
         expect(expected.review(kn,ks,ka).result()==JournalBackup.Comparison.MATCH,"independent key restore");
         tap("Restore on this phone");tap("Restore");awaitBackupView("Journal restored",20000);
         expect(expected.review(dest[0],dest[1],dest[2]).result()==JournalBackup.Comparison.MATCH,"password restore");
+        // Only the automated rehearsal owns this new, disposable Downloads row.
+        // Never delete a picker result, a changed document or a user-operated field backup.
+        if ("field-rehearsal".equals(phase)) {
+            expect(fieldDownload.equals(uri), "rehearsal reopened the generated row");
+            byte[] current = JournalBackup.read(c.getContentResolver().openInputStream(fieldDownload));
+            expect(Arrays.equals(saved, current), "generated file still unchanged");
+            expect(c.getContentResolver().delete(fieldDownload, null, null) == 1, "remove simulated download");
+        }
         tap("Open journal");
     }
 
@@ -2845,6 +4507,28 @@ public final class LiveChecks extends Instrumentation {
             expect(input != null, "find " + label);
             input.setText(value);
         });
+    }
+
+    // This sandbox has no launcher. Reproduce only the preparation normally
+    // started when the journal opens. Leave dispatch and timing to Android.
+    private void prepareDailyCheck(Context context) throws Exception {
+        JSONObject before = AutomaticBackup.load(context);
+        expect(before != null && AutomaticBackup.scheduled(context), "existing daily schedule");
+        SharedPreferences replies = context.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        expect(ReplacementChecks.fixture(context).review(data.notes, data.settings, replies).result()
+            == JournalBackup.Comparison.MATCH, "only fictional records");
+
+        AutomaticBackup.prepareNext(context);
+        long deadline = android.os.SystemClock.elapsedRealtime() + 180000;
+        while (!AutomaticBackup.load(context).has("prepared")
+                && android.os.SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(250);
+        }
+        JSONObject after = AutomaticBackup.load(context);
+        expect(after.has("prepared"), "next header ready");
+        for (String field : new String[]{"id", "file0", "file1", "hash0", "hash1", "verified", "last", "status"}) {
+            expect(before.get(field).equals(after.get(field)), "daily receipt unchanged");
+        }
     }
 
     private void scheduleSetup(Context context) throws Exception {
@@ -2962,14 +4646,10 @@ public final class LiveChecks extends Instrumentation {
         android.net.Uri target = android.net.Uri.parse(before.getString("file1"));
         context.getContentResolver().releasePersistableUriPermission(target,
             Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        try {
-            AutomaticBackup.runBackup(context, id, () -> true);
-            throw new AssertionError("wrote after access was revoked");
-        } catch (SecurityException | java.io.IOException expected) {
-            JSONObject failed = AutomaticBackup.load(context);
-            expect("unconfirmed".equals(failed.getString("status")) &&
-                failed.getLong("verified") == before.getLong("verified"), "lost access preserves success time");
-        }
+        expect(!AutomaticBackup.runBackup(context, id, () -> true), "no blind retry after revocation");
+        JSONObject failed = AutomaticBackup.load(context);
+        expect("access".equals(failed.getString("status")) &&
+            failed.getLong("verified") == before.getLong("verified"), "lost access preserves success time");
 
         startActivitySync(new Intent(context, BackupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         tap("Turn off automatic backups");
@@ -3011,7 +4691,7 @@ public final class LiveChecks extends Instrumentation {
         awaitBackupView("PDF password");
         type("PDF password", "Fictional PDF check");
         tap("Choose location");
-        awaitBackupView("Check the password length, characters and both entries.");
+        expectPdfError("Repeat PDF password", "Repeat the PDF password");
         tap("Cancel");
         awaitBackupView("Save password-protected PDF");
         tap("Save password-protected PDF");
@@ -3045,6 +4725,10 @@ public final class LiveChecks extends Instrumentation {
         try (com.tom_roush.pdfbox.pdmodel.PDDocument document =
                 com.tom_roush.pdfbox.pdmodel.PDDocument.load(output, "Fictional PDF check")) {
             expect(document.isEncrypted() && document.getNumberOfPages() == 1, "saved encrypted edit");
+            // Inspect the actual exported page, not just the text in the editor.
+            String page = new com.tom_roush.pdfbox.text.PDFTextStripper().getText(document).replaceAll("\\s+", " ");
+            expect(page.contains("Only this fictional edit should appear."), "edited text in PDF");
+            expect(!page.contains("Remove before export") && !page.contains("Unused title"), "excluded text absent");
         }
     }
 
@@ -3270,10 +4954,614 @@ public final class LiveChecks extends Instrumentation {
         }
     }
 
+    // Only the field journal reaches this path. Check both original files before
+    // offering the normal on-screen retry. Never supply a device credential.
+    private void fieldRetry(Context c, boolean simulated) throws Exception {
+        FieldChecks.run(c, "before-retry");
+        Intent intent = new Intent(c, BackupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity screen = startActivitySync(intent);
+        ActivityMonitor confirmation = new ActivityMonitor() {
+            @Override public ActivityResult onStartActivity(Intent request) {
+                if ("android.app.action.CONFIRM_DEVICE_CREDENTIAL".equals(request.getAction()))
+                    return new ActivityResult(Activity.RESULT_OK, null);
+                return null;
+            }
+        };
+        if (simulated) addMonitor(confirmation);
+        try {
+            awaitBackupView("Back up now");
+            ui(() -> expect(lookup(v -> v instanceof TextView && ((TextView)v).getText()
+                .toString().startsWith("Latest backup unconfirmed.")) != null, "recovery guidance"));
+            tap("Back up now");
+            awaitBackupWork("Verified backup A. Your storage app handles syncing.");
+            FieldChecks.run(c, "verify-next");
+        } finally {
+            if (simulated) removeMonitor(confirmation);
+            ui(screen::finish);
+        }
+    }
+
+    // Only the dedicated offline package can seed or remove these synthetic replies.
+    private void checkPersonalReplies(Context c, boolean restart) throws Exception {
+        SharedPreferences replies = c.getSharedPreferences("ai-summaries", Context.MODE_PRIVATE);
+        SharedPreferences marker = c.getSharedPreferences("qa-reply-process", Context.MODE_PRIVATE);
+        if (restart) {
+            int previous = marker.getInt("pid", -1);
+            expect(previous > 0 && previous != android.os.Process.myPid(), "fresh process");
+            expect("[]".equals(replies.getString("summaries", "")), "deletion survived restart");
+        } else {
+            expect(!marker.contains("pid"), "finish earlier check first");
+            JournalBackup fixture = ReplacementChecks.fixture(c);
+            JSONObject document = new JSONObject(new String(fixture.bytes(), java.nio.charset.StandardCharsets.UTF_8));
+            document.getJSONArray("summaries").put(new JSONObject().put("date", "2024-03-01")
+                .put("question", "Fictional question").put("text", "Fictional answer"));
+            JournalBackup incoming = JournalBackup.decode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            incoming.restore(data.notes, data.settings, replies);
+            expect(incoming.review(data.notes, data.settings, replies).result() == JournalBackup.Comparison.MATCH,
+                "connected fixture restored without account settings");
+        }
+        expect(!replies.contains("enabled"), "no consent imported");
+        expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "skip tour");
+        Map<String, ?> notes = data.notes.getAll();
+        expect(!notes.isEmpty(), "journal present");
+        launch();
+        try {
+            tap("Menu"); tap("Privacy and data");
+            ui(() -> expect(named("Optional ChatGPT") == null && named("Practice sharing") == null,
+                "no connected guidance"));
+            tap("Review saved replies");
+            if (!restart) {
+                tap("View reply");
+                ui(() -> expect(named("Fictional question") != null && named("Fictional answer") != null
+                    && named("Ask a follow-up") == null, "offline question and answer"));
+                tap("Delete summary"); tap("Cancel");
+                expect(new JSONArray(replies.getString("summaries", "[]")).length() == 2, "cancel preserved both");
+                tap("View reply"); tap("Delete summary"); tap("Delete");
+                expect(new JSONArray(replies.getString("summaries", "[]")).length() == 1, "single deletion");
+                tap("View reply");
+                ui(() -> expect(named("Sample") != null && named("Share summary") == null, "ordinary reply stays local"));
+                tap("Delete summary"); tap("Delete");
+            }
+            awaitControl("No saved replies on this phone.");
+            expect(notes.equals(data.notes.getAll()) && !replies.contains("enabled"), "journal and consent unchanged");
+            expect(new JSONObject(new String(JournalBackup.capture(data.notes, data.settings, replies).bytes(),
+                java.nio.charset.StandardCharsets.UTF_8)).getJSONArray("summaries").length() == 0, "future backup excludes replies");
+            if (restart) expect(marker.edit().remove("pid").commit(), "complete restart check");
+            else expect(marker.edit().putInt("pid", android.os.Process.myPid()).commit(), "remember process");
+        } finally {
+            ui(() -> app.finish());
+        }
+    }
+
+    // Exercise real navigation with the restored fictional history, without a network account.
+    // In the offline fixture, walk all four steps from both ends of the page.
+    // Scroll the selected control into view so the owner can follow the test.
+    private void checkPeriodShortcuts() throws Exception {
+        for (String position : new String[]{"top", "bottom"}) {
+            launch();
+            try {
+                // Use a distinct fictional day. At year end this also exercises
+                // a week that starts in December and continues into January.
+                LocalDate selected = LocalDate.now().plusDays(3);
+                for (int day = 0; day < 3; day++) tap("Next");
+                final String writing = "Fictional period navigation check";
+                boolean wrote = false;
+                if ("top".equals(position) && !data.notes.contains(Period.DAY.key(selected))
+                        && !data.hasDraft(Period.DAY, selected)) {
+                    ui(() -> {
+                        EditText field = (EditText) lookup(v -> v instanceof EditText && "writing/body".equals(v.getTag()));
+                        expect(field != null, "daily writing available");
+                        field.setText(writing);
+                    });
+                    wrote = true;
+                }
+                // On a repeat, compare the original writing without overwriting it.
+                final String expected = wrote ? writing : data.read(Period.DAY, selected).optString("body");
+                boolean returning = false;
+                for (Period target : new Period[]{Period.WEEK, Period.MONTH, Period.QUARTER, Period.YEAR,
+                        Period.QUARTER, Period.MONTH, Period.WEEK, Period.DAY}) {
+                    final String prefix = returning ? "smaller-period-" : "larger-period-";
+                    ui(() -> {
+                        View top = lookup(v -> (prefix + "top").equals(v.getTag()));
+                        View bottom = lookup(v -> (prefix + "bottom").equals(v.getTag()));
+                        expect(top != null && bottom != null, "both shortcuts");
+                        expect(((View) top.getParent()).getTop() < ((View) bottom.getParent()).getTop(), "shortcut order");
+                        View control = "top".equals(position) ? top : bottom;
+                        expect(("Go to " + target.label).contentEquals(((Button) control).getText()), "next level");
+                        control.requestRectangleOnScreen(new android.graphics.Rect(0,0,control.getWidth(),control.getHeight()),true);
+                    });
+                    SystemClock.sleep(3000);
+                    ui(() -> {
+                        View control = lookup(v -> (prefix + position).equals(v.getTag()));
+                        expect(control.getGlobalVisibleRect(new android.graphics.Rect()), "shortcut visible");
+                        control.performClick();
+                    });
+                    waitForIdleSync();
+                    if (target == Period.DAY) {
+                        ui(() -> {
+                            EditText body = (EditText) lookup(v -> "writing/body".equals(v.getTag()));
+                            expect(body != null && expected.contentEquals(body.getText()), "returned to selected daily writing");
+                            String dateLabel = "Open daily calendar, " + selected.format(DateTimeFormatter.ofPattern("EEEE, d MMMM"))
+                                + (selected.getYear() == LocalDate.now().getYear() ? "" : " " + selected.getYear());
+                            expect(named(dateLabel) != null, "returned to selected day");
+                        });
+                    } else awaitControl(target.title(selected));
+                    if (target == Period.YEAR) {
+                        returning = true;
+                        ui(() -> expect(lookup(v -> String.valueOf(v.getTag()).startsWith("larger-period-")) == null,
+                            "Yearly has no larger period"));
+                    }
+                    if (target == Period.WEEK)
+                        expect(expected.equals(data.read(Period.DAY, selected).optString("body")), "daily writing persisted");
+                }
+                ui(() -> expect(lookup(v -> String.valueOf(v.getTag()).startsWith("smaller-period-")) == null,
+                    "Daily has no smaller period"));
+                SystemClock.sleep(2500);
+            } finally { ui(() -> app.finish()); waitForIdleSync(); }
+        }
+    }
+
+    private void checkPersonalScreens() {
+        launch();
+        try {
+            tap("Menu");
+            ui(() -> expect(named("AI summaries") == null && named("Ask My Journal") == null,
+                "connected menu actions hidden"));
+            tap("App tour");
+            for (String title : new String[]{"Start your journal", "Log a meal and mood", "Write a sentence",
+                    "Look for patterns", "Choose your settings"}) {
+                awaitControl(title);
+                ui(() -> {
+                    expect(lookup(v -> v instanceof TextView && ((TextView)v).getText().toString()
+                        .matches("(?s).*(ChatGPT|made-up entries|fictional entries).*")) == null, "personal tour text");
+                    if ("Choose your settings".equals(title)) return;
+                    View next = lookup(v -> v instanceof TextView && "Next".contentEquals(((TextView)v).getText())
+                        && v.getParent() instanceof LinearLayout && v.getParent().getParent().getParent().getParent() instanceof JournalTour);
+                    expect(next != null, "next tour page");
+                    next.performClick();
+                });
+            }
+            tap("Keep settings");
+            tap("Menu"); tap("Help and troubleshooting"); awaitControl("Find a pattern");
+            ui(() -> expect(named("Test ChatGPT") == null && lookup(v -> v instanceof TextView
+                && ((TextView)v).getText().toString().endsWith(" · Personal")) != null, "Personal help"));
+            tap("Close");
+            tap("Insights"); awaitControl("Year by year");
+            ui(() -> expect(named("AI summaries") == null, "local insights only"));
+            tap("Year by year"); awaitControl("Explore 2024");
+            // The imported fixture has writing, but no numeric tracker values.
+            tap("Explore 2024"); awaitControl("Choose free writing");
+            tap("Choose free writing"); awaitControl("Select dates to read your writing on this phone.");
+            ui(() -> expect(named("Ask about this year") == null && named("Monthly chart") == null,
+                "writing only, no connected question or invented chart"));
+        } finally {
+            ui(() -> app.finish());
+        }
+    }
+
+    // Observe the real keyboard on the test phone, without changing device settings.
+    private void awaitDraftKeyboard(String search, boolean visible) {
+        boolean[] matched = {false};
+        for (int attempt = 0; attempt < 60 && !matched[0]; attempt++) {
+            ui(() -> {
+                android.view.WindowInsets insets = edit(search).getRootWindowInsets();
+                matched[0] = insets != null && insets.isVisible(android.view.WindowInsets.Type.ime()) == visible;
+            });
+            if (!matched[0]) SystemClock.sleep(100);
+        }
+        expect(matched[0], visible ? "draft keyboard opens" : "draft keyboard hidden");
+    }
+
+    private void focusDraftSearch(String search) {
+        ui(() -> expect(edit(search).requestFocus(), "focus draft search"));
+        // A dialog can have a focused field before Android connects its input method.
+        // Request the keyboard once the field is active, then verify real visibility separately.
+        boolean[] requested = {false};
+        for (int attempt = 0; attempt < 60 && !requested[0]; attempt++) {
+            ui(() -> {
+                EditText query = edit(search);
+                android.view.inputmethod.InputMethodManager keyboard =
+                    query.getContext().getSystemService(android.view.inputmethod.InputMethodManager.class);
+                if (query.hasWindowFocus() && query.hasFocus() && keyboard.isActive(query)) {
+                    requested[0] = keyboard.showSoftInput(query,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
+            if (!requested[0]) SystemClock.sleep(100);
+        }
+        expect(requested[0], "draft search connected to the keyboard");
+        awaitDraftKeyboard(search, true);
+    }
+
+    private void checkDraftSearch(String search, String description) {
+        ui(() -> {
+            EditText query = edit(search);
+            if ("draft-large".equals(phase))
+                expect(query.getResources().getConfiguration().fontScale == 2f, "double draft text scale");
+            expect(!query.hasFocus(), "list starts with no typing focus");
+            int options = query.getImeOptions();
+            int privacy = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            expect((options & privacy) == privacy, "private keyboard flags retained");
+            expect((options & android.view.inputmethod.EditorInfo.IME_MASK_ACTION)
+                == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH, "keyboard offers search");
+        });
+        awaitDraftKeyboard(search, false);
+        focusDraftSearch(search);
+        type(search, "No such draft");
+        awaitControl("No matching names. Try another name or clear the search.");
+        tap("Clear search");
+        awaitDraftKeyboard(search, false);
+        awaitControl("Open Different");
+        focusDraftSearch(search);
+        type(search, "VISIT");
+        ui(() -> edit(search).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH));
+        awaitDraftKeyboard(search, false);
+        awaitControl("Showing 2 of 3 drafts");
+        ui(() -> {
+            expect(!edit(search).hasFocus() && "VISIT".contentEquals(edit(search).getText()), "keep the query");
+            expect(named("Showing 2 of 3 drafts").getAccessibilityLiveRegion()
+                == View.ACCESSIBILITY_LIVE_REGION_POLITE, "announce result count");
+            for (String name : new String[]{"Clear search", "Open " + description, "Delete draft 1", "Delete draft 2"}) {
+                TextView action = (TextView) named(name);
+                expect(action != null && action.isShown() && action.getLayout() != null, "laid out draft action");
+                int height = action.getHeight() - action.getCompoundPaddingTop() - action.getCompoundPaddingBottom();
+                expect(action.getLayout().getHeight() <= height, "full draft action height");
+                expect(action.getHeight() >= Math.round(48 * action.getResources().getDisplayMetrics().density),
+                    "draft touch target");
+                for (int line = 0; line < action.getLineCount(); line++)
+                    expect(action.getLayout().getEllipsisCount(line) == 0, "unabridged draft action");
+            }
+        });
+    }
+
+    private void reportDraftStep(String step) {
+        Bundle progress = new Bundle();
+        progress.putString("draftReader", step);
+        sendStatus(1, progress);
+    }
+
+    private boolean draftReaderActive() {
+        android.view.accessibility.AccessibilityManager manager =
+            app.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        return manager.isTouchExplorationEnabled() && manager.getEnabledAccessibilityServiceList(
+            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).stream()
+            .anyMatch(service -> service.getId().startsWith("com.google.android.marvin.talkback/"));
+    }
+
+    // The operator starts TalkBack only while the fictional list is in front.
+    // Do not change device settings in the app or read personal journal text.
+    private void checkSpokenDrafts(ReportDraft first, ReportDraft second) {
+        ui(() -> expect(named("Open draft 1 · Visit").hasWindowFocus(), "test list in front"));
+        reportDraftStep("ready");
+        try {
+            for (int i = 0; i < 150 && !draftReaderActive(); i++) SystemClock.sleep(200);
+            expect(draftReaderActive(), "TalkBack with touch exploration");
+            SystemClock.sleep(10000);
+            focusDraftAction("Open draft 1 · Visit", first, 1);
+            focusDraftAction("Delete draft 1", first, 1);
+            focusDraftAction("Open draft 2 · Visit", second, 2);
+            ui(() -> {
+                View open = named("Open draft 2 · Visit");
+                expect(open.hasWindowFocus() && open.isAccessibilityFocused(), "second Open still focused");
+                expect(open.performAccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null), "open via reader");
+            });
+            awaitControl("Summary to share");
+            ui(() -> expect(second.text.contentEquals(edit("Summary to share").getText()),
+                "reader opened only the chosen copy"));
+            SystemClock.sleep(2500);
+        } finally {
+            reportDraftStep("finished");
+            // Keep the fictional screen in front while the operator restores the reader.
+            for (int i = 0; i < 75 && draftReaderActive(); i++) SystemClock.sleep(200);
+        }
+    }
+
+    private void focusDraftAction(String label, ReportDraft draft, int number) {
+        ui(() -> {
+            View target = named(label);
+            expect(target != null && target.hasWindowFocus(), "draft button in front");
+            target.requestRectangleOnScreen(new android.graphics.Rect(0, 0, target.getWidth(), target.getHeight()), true);
+        });
+        SystemClock.sleep(400);
+        ui(() -> {
+            View target = named(label);
+            expect(target.hasWindowFocus() && target.getGlobalVisibleRect(new android.graphics.Rect()),
+                "draft action visible");
+            String action = label.startsWith("Open") ? "Open " : "Delete ";
+            String description = target.getContentDescription().toString();
+            expect(description.startsWith(action + "draft " + number + " · " + draft.title)
+                && !description.contains(draft.text) && !description.contains(draft.key), "identify without report body");
+            expect(Button.class.getName().contentEquals(target.getAccessibilityClassName()), "button role");
+            if (!target.isAccessibilityFocused()) target.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
+            expect(target.isAccessibilityFocused(), "reader on chosen action");
+        });
+        reportDraftStep(label);
+        SystemClock.sleep(7600);
+    }
+
+    // Only the dedicated offline companion runs these two phases. The second process
+    // must read the encrypted file because the first process removes the source rows.
+    private static final String DRAFT_FILE = "qa-fictional-drafts.enc";
+    private static final String DRAFT_PASSWORD = "Fictional report exercise only";
+
+    private void packDrafts(Context context, SharedPreferences store, ReportDraft first, ReportDraft second,
+            ReportDraft other)
+            throws Exception {
+        SharedPreferences settings = context.getSharedPreferences("qa-report-settings", Context.MODE_PRIVATE);
+        SharedPreferences ai = context.getSharedPreferences("qa-report-ai", Context.MODE_PRIVATE);
+        expect(settings.getAll().isEmpty() && ai.getAll().isEmpty(), "empty companion preferences");
+        expect(store.edit().clear().putString(first.key, first.json()).putString(second.key, second.json())
+            .putString(other.key, other.json()).commit(), "save three fictional copies");
+        JournalBackup snapshot = JournalBackup.capture(store, settings, ai);
+        byte[] encrypted = BackupCrypto.sealChecked(snapshot.bytes(), DRAFT_PASSWORD.toCharArray(),
+            BackupCrypto.newKey());
+        try (java.io.FileOutputStream output = context.openFileOutput(DRAFT_FILE, Context.MODE_PRIVATE)) {
+            output.write(encrypted);
+        }
+        expect(context.getFileStreamPath(DRAFT_FILE).length() == encrypted.length, "complete backup file");
+    }
+
+    private void recoverDrafts(Context context, SharedPreferences store, ReportDraft first,
+            ReportDraft second, ReportDraft other) throws Exception {
+        SharedPreferences settings = context.getSharedPreferences("qa-report-settings", Context.MODE_PRIVATE);
+        SharedPreferences ai = context.getSharedPreferences("qa-report-ai", Context.MODE_PRIVATE);
+        expect(store.getAll().isEmpty(), "source drafts absent after restart");
+        byte[] encrypted = JournalBackup.read(context.openFileInput(DRAFT_FILE));
+        byte[] plain = BackupCrypto.open(encrypted, DRAFT_PASSWORD.toCharArray(), false);
+        JournalBackup backup;
+        try {
+            backup = JournalBackup.decode(plain);
+        } finally {
+            java.util.Arrays.fill(plain, (byte)0);
+        }
+        String inventory = backup.inventory();
+        expect(inventory.contains("3 report draft(s)") && !inventory.contains(first.title)
+            && !inventory.contains(first.text) && !inventory.contains(second.text), "private count only");
+
+        // Phone-only records must be reviewed before adding anything from this file.
+        ReportDraft local = ReportDraft.create("Only here", "Another example");
+        expect(store.edit().putString(local.key, local.json()).commit(), "phone-only report");
+        expect(backup.review(store, settings, ai).result() == JournalBackup.Comparison.DIFFERENT,
+            "extra report blocks automatic recovery");
+        try {
+            backup.restore(store, settings, ai);
+            throw new AssertionError("accepted a phone-only report");
+        } catch (JournalBackup.Conflict expected) {
+            expect(store.getAll().size() == 1 && local.json().equals(store.getString(local.key, null)),
+                "phone-only report kept intact");
+        }
+
+        // A newer version arriving after preview must stop the entire restore.
+        expect(store.edit().remove(local.key).putString(other.key, other.json()).commit(), "one matching report");
+        JournalBackup.Review preview = backup.review(store, settings, ai);
+        expect(preview.result() == JournalBackup.Comparison.MISSING
+            && preview.missing.equals(java.util.EnumSet.of(JournalBackup.Part.REPORTS)), "only reports missing");
+        expect(store.edit().putString(first.key, first.edit("Newer local report").json()).commit(), "late edit");
+        Map<String, ?> changed = new HashMap<>(store.getAll());
+        try {
+            backup.restore(store, settings, ai, preview);
+            throw new AssertionError("overwrote a newer report");
+        } catch (JournalBackup.Conflict expected) {
+            expect(changed.equals(store.getAll()), "conflict preserved every row and made no partial additions");
+        }
+
+        // Remove only the simulated conflict and approve a fresh comparison.
+        expect(store.edit().remove(first.key).commit(), "reset fictional conflict");
+        JournalBackup.Review fresh = backup.review(store, settings, ai);
+        expect(fresh.result() == JournalBackup.Comparison.MISSING, "fresh comparison");
+        backup.restore(store, settings, ai, fresh);
+        expect(store.getAll().size() == 3 && first.json().equals(store.getString(first.key, null))
+            && second.json().equals(store.getString(second.key, null))
+            && other.json().equals(store.getString(other.key, null)), "recover both copies alongside unrelated report");
+        expect(backup.review(store, settings, ai).result() == JournalBackup.Comparison.MATCH,
+            "no missing copies after recovery");
+        expect(settings.getAll().isEmpty() && ai.getAll().isEmpty(), "no settings or AI records added");
+    }
+
+    // Exercise two different reports with the same private name and timestamp.
+    // Use a separate fixture so even confirmed deletion cannot touch regular notes.
+    private void checkDraftChoice(Context context) throws Exception {
+        expect("au.equinoxsolstice.enchiridion.personal.journalqa".equals(context.getPackageName()),
+            "dedicated test package only");
+        expect(context.checkSelfPermission("android.permission.INTERNET") != 0, "offline test only");
+        data = new JournalData(context);
+        Map<String, ?> original = new HashMap<>(data.notes.getAll());
+        SharedPreferences store = context.getSharedPreferences("qa-draft-choice", Context.MODE_PRIVATE);
+        boolean hadTour = data.settings.contains("tourSeen");
+        boolean seen = data.settings.getBoolean("tourSeen", false);
+        String key = ReportDraft.PREFIX + "00000000-0000-0000-0000-00000000000";
+        String time = "2026-12-28T03:45:00Z";
+        ReportDraft first = new ReportDraft(key + "1", "Visit", "Morning walk. Remove this detail.", time);
+        ReportDraft second = new ReportDraft(key + "2", "Visit", "Second fictional copy", time);
+        ReportDraft other = new ReportDraft(key + "3", "Different", "Unrelated example", time);
+        String search = "Find by private name";
+        try {
+            expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "skip tour");
+            if ("draft-properties".equals(phase)) {
+                PdfChecks.checkReportProperties(context);
+                expect(original.equals(data.notes.getAll()), "PDF check leaves notes unchanged");
+                return;
+            }
+            if ("draft-pack".equals(phase)) {
+                packDrafts(context, store, first, second, other);
+                expect(original.equals(data.notes.getAll()), "regular data unchanged after backup");
+                return;
+            }
+            if ("draft-recover".equals(phase)) {
+                try {
+                    recoverDrafts(context, store, first, second, other);
+                } finally {
+                    expect(context.deleteFile(DRAFT_FILE), "remove fictional backup");
+                }
+            } else {
+                expect(store.edit().clear().putString(first.key, first.json()).putString(second.key, second.json())
+                    .putString(other.key, other.json()).commit(), "three fictional copies");
+            }
+            Map<String, ?> before = new HashMap<>(store.getAll());
+            launch();
+            // A newly started process may still be waiting for the screen to wake.
+            awaitControl("Today");
+            useTestJournal(context, store);
+            tap("Menu"); tap("Report drafts");
+            awaitControl(search);
+            DraftListItem secondRow = new DraftListItem(second, 2, ZoneId.systemDefault());
+            String description = secondRow.actionDescription(true);
+            if ("draft-large".equals(phase) || "draft-keyboard".equals(phase)) {
+                checkDraftSearch(search, description);
+            } else {
+                type(search, "VISIT");
+                awaitControl("Showing 2 of 3 drafts");
+            }
+            ui(() -> {
+                expect(named("Open draft 1 · Visit") != null && named("Open draft 2 · Visit") != null,
+                    "different Open buttons for copies with a matching name");
+                expect(named("Open draft 2 · Visit") == named("Open " + description), "matching Open description");
+                expect(named("Delete draft 1") != null && named("Delete draft 2") != null, "distinct actions");
+                expect(named("Delete draft 2") == named("Delete " + description), "same spoken and visual target");
+                expect(named("Open Different") == null, "unrelated row filtered out");
+            });
+            if ("draft-spoken".equals(phase)) {
+                checkSpokenDrafts(first, second);
+                expect(before.equals(store.getAll()), "reader made no edits");
+                expect(original.equals(data.notes.getAll()), "regular journal unchanged");
+                return;
+            }
+            tap("Delete draft 2");
+            awaitControl("Delete report draft?");
+            ui(() -> expect(lookup(view -> {
+                if (!(view instanceof TextView)) return false;
+                String message = ((TextView)view).getText().toString();
+                return message.startsWith(secondRow.saved + "\n" + second.title) && message.contains("Another draft has this name")
+                    && !message.contains(first.text) && !message.contains(second.text);
+            }) != null, "confirmation identifies copy without report text"));
+            tap("Cancel");
+            expect(before.equals(store.getAll()), "cancel preserves all copies");
+            ui(() -> expect("VISIT".contentEquals(edit(search).getText()), "cancel retains filter"));
+            tap("Delete draft 2"); tap("Delete");
+            awaitControl("Showing 1 of 2 drafts");
+            expect(!store.contains(second.key) && first.json().equals(store.getString(first.key, null))
+                && other.json().equals(store.getString(other.key, null)), "only selected copy removed");
+            ui(() -> expect("VISIT".contentEquals(edit(search).getText()) && named("Open Different") == null,
+                "confirmed removal retains filter"));
+            if ("draft-export".equals(phase) || "draft-recover".equals(phase)) {
+                // Edit the surviving copy for this handoff only. Intercept the chooser in the test.
+                Map<String, ?> saved = new HashMap<>(store.getAll());
+                tap("Open Visit");
+                awaitControl("Summary to share");
+                ui(() -> {
+                    expect(first.text.contentEquals(edit("Summary to share").getText()), "correct surviving text");
+                    expect(first.title.contentEquals(edit("Private draft name").getText()), "private name retained");
+                });
+                checkChangedDraft(store, first);
+                checkEditedExport("Morning walk. Reviewed copy.");
+                expect(saved.equals(store.getAll()), "export leaves the saved originals alone");
+                expect(original.equals(data.notes.getAll()), "regular data unchanged after export");
+                return;
+            }
+            tap("Clear search");
+            awaitControl("Open Different");
+            tap("Delete Visit");
+            expect(store.edit().putString(first.key, first.edit("Changed while confirming").json()).commit(),
+                "simulate changed record");
+            tap("Delete");
+            expect("Changed while confirming".equals(ReportDraft.read(first.key, store.getString(first.key, null)).text),
+                "stale confirmation refused");
+            expect(original.equals(data.notes.getAll()), "regular data unchanged");
+        } finally {
+            if (app != null) ui(() -> app.finish());
+            SharedPreferences.Editor settings = data.settings.edit();
+            if (hadTour) settings.putBoolean("tourSeen", seen);
+            else settings.remove("tourSeen");
+            expect(settings.commit() && store.edit().clear().commit(), "remove fixtures and restore settings");
+        }
+    }
+
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
             Context c=getTargetContext();
+            if ("logged-list".equals(phase) || "logged-large".equals(phase) || "logged-spoken".equals(phase)) {
+                checkLoggedEntries(c);
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (REMINDER_QA.equals(c.getPackageName())) {
+                expect(Arrays.asList("channel-denied", "channel-enabled", "channel-blocked", "channel-large")
+                    .contains(phase), "reminder channel test only");
+                checkReminderChannel(c);
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("reminder-options".equals(phase) || "reminder-large".equals(phase)) {
+                checkReminderOptions(c);
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("draft-choice".equals(phase) || "draft-export".equals(phase) || "draft-spoken".equals(phase)
+                    || "draft-pack".equals(phase) || "draft-recover".equals(phase) || "draft-properties".equals(phase)
+                    || "draft-keyboard".equals(phase) || "draft-large".equals(phase)) {
+                checkDraftChoice(c);
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("journal-flow".equals(phase) || "large-journal".equals(phase)
+                    || "search-options".equals(phase) || "search-large".equals(phase)
+                    || "pdf-device-lock".equals(phase)
+                    || "mixed-results".equals(phase) || "mixed-large".equals(phase)
+                    || "save-interruption".equals(phase) || "save-reopen".equals(phase)
+                    || "everyday-writing".equals(phase) || "large-writing".equals(phase)
+                    || "reader-navigation".equals(phase) || "spoken-journal".equals(phase)
+                    || "voice-entry".equals(phase) || microphoneTest()) {
+                String packageName = c.getPackageName();
+                expect(PILOT_QA.equals(packageName)
+                    || "au.equinoxsolstice.enchiridion.personal.journalqa".equals(packageName), "isolated app only");
+                expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline test only");
+                data = new JournalData(c);
+                if ("voice-entry".equals(phase) || microphoneTest()) checkVoiceEntry(c);
+                else if (phase.startsWith("save-")) checkInterruptedWriting(c, "save-reopen".equals(phase));
+                else checkJournalFlow(c);
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (MigrationChecks.accepts(c)) {
+                if ("scheduled-picker".equals(phase)) {
+                    DriveCheckActivity.receiveScheduled(this, c, result, expectedDriveHash, expectedDriveName);
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                data = new JournalData(c);
+                MigrationChecks.run(c, data, phase);
+                if ("verify".equals(phase)) {
+                    launch();
+                    try {
+                        tap("Menu");
+                        ui(() -> expect(named("Ask My Journal") == null && named("AI summaries") == null,
+                            "offline menu after migration"));
+                        tap("Privacy and data"); tap("Review saved replies"); tap("View reply");
+                        awaitControl("Sample");
+                        ui(() -> expect(named("Share summary") == null, "offline reply only"));
+                    } finally { ui(() -> app.finish()); }
+                }
+                result.putString("checks", "Passed migration " + phase);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (FieldChecks.isFieldApp(c)) {
+                if ("foreground".equals(phase) || "foreground-simulated".equals(phase))
+                    fieldRetry(c, "foreground-simulated".equals(phase));
+                else FieldChecks.run(c, phase);
+                result.putString("checks", "Passed " + phase);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if ("au.equinoxsolstice.enchiridion.backend.journalqa".equals(c.getPackageName())) {
                 if (phase != null && phase.matches("wifi-(maya|noah|riley)(-short|-close|-goals|-chat|-pilot|-expire)?")) {
                     wirelessTrial();
@@ -3314,6 +5602,124 @@ public final class LiveChecks extends Instrumentation {
                 expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "isolated app");
                 data = new JournalData(c);
                 if ("setup".equals(phase)) scheduleSetup(c);
+                else if ("prepare-daily".equals(phase)) prepareDailyCheck(c);
+                else if ("picker-pair".equals(phase)) {
+                    // Real Android Intent and ClipData containers, fictional URIs only.
+                    android.net.Uri a = android.net.Uri.parse("content://example/A");
+                    android.net.Uri b = android.net.Uri.parse("content://example/B");
+                    JSONObject pair = new JSONObject().put("file0", a.toString()).put("file1", b.toString());
+                    Intent single = new Intent().setData(a);
+                    expect(a.equals(BackupActivity.originalFromPicker(pair, 0, single)), "single A");
+                    expect(BackupActivity.originalFromPicker(pair, 1, single) == null, "wrong single");
+                    ClipData clip = ClipData.newRawUri("B", b);
+                    clip.addItem(new ClipData.Item(a));
+                    Intent both = new Intent();
+                    both.setClipData(clip);
+                    expect(a.equals(BackupActivity.originalFromPicker(pair, 0, both)), "A second");
+                    expect(b.equals(BackupActivity.originalFromPicker(pair, 1, both)), "B first");
+                    clip.addItem(new ClipData.Item(a));
+                    expect(BackupActivity.originalFromPicker(pair, 0, both) == null, "three documents");
+                    both.setClipData(ClipData.newPlainText("bad", "A"));
+                    expect(BackupActivity.originalFromPicker(pair, 0, both) == null, "text is not a grant");
+                    // The test uses a disposable in-memory key. Never touch the installed schedule key.
+                    android.net.Uri moved = android.net.Uri.parse("content://example/A2");
+                    ClipData choices = ClipData.newRawUri("B", b);
+                    choices.addItem(new ClipData.Item(moved));
+                    both.setClipData(choices);
+                    expect(moved.equals(BackupActivity.reviewCandidate(pair, 0, both)), "one candidate with original B");
+                    choices.addItem(new ClipData.Item(a));
+                    expect(BackupActivity.reviewCandidate(pair, 0, both) == null, "reject third document");
+                    javax.crypto.KeyGenerator generator = javax.crypto.KeyGenerator.getInstance("AES");
+                    generator.init(256);
+                    java.security.Key temp = generator.generateKey();
+                    javax.crypto.Cipher seal = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                    seal.init(javax.crypto.Cipher.ENCRYPT_MODE, temp);
+                    seal.updateAAD(("sample\n" + a + "\n" + b).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    pair.put("id", "sample").put("prepared", "discard").put("candidate", "discard");
+                    pair.put("iv", Base64.getEncoder().encodeToString(seal.getIV()));
+                    pair.put("wrapped", Base64.getEncoder().encodeToString(seal.doFinal(new byte[]{1,2,3})));
+                    JSONObject next = AutomaticBackup.withNewAddress(pair, 0, moved, temp);
+                    expect(!next.has("prepared") && !next.has("candidate") && pair.has("prepared"), "old headers retired");
+                    expect(a.toString().equals(pair.getString("file0")) && moved.toString().equals(next.getString("file0"))
+                        && b.toString().equals(next.getString("file1")), "only reviewed address changed");
+                    expect(!next.getString("iv").equals(pair.getString("iv")), "new envelope");
+                    JSONObject reverted = AutomaticBackup.withNewAddress(next, 0, a, temp);
+                    expect(a.toString().equals(reverted.getString("file0")), "new binding opens");
+                    next.put("file0", a.toString());
+                    try {
+                        AutomaticBackup.withNewAddress(next, 0, moved, temp);
+                        throw new AssertionError("accepted unexpected binding");
+                    } catch (java.security.GeneralSecurityException expected) { steps++; }
+                }
+                else if ("return-journal".equals(phase)) {
+                    // First open backups alone, like an independently restored screen.
+                    BackupActivity direct = (BackupActivity) startActivitySync(new Intent(c, BackupActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    expect(direct.isTaskRoot(), "standalone backup screen");
+                    ActivityMonitor opened = addMonitor(JournalActivity.class.getName(), null, false);
+                    tap("Return to journal");
+                    app = (JournalActivity) waitForMonitorWithTimeout(opened, 5000);
+                    removeMonitor(opened);
+                    expect(app != null, "journal opened from standalone backup screen");
+                    awaitBackupView("Menu");
+
+                    // From the drawer, keep the existing journal and avoid a second instance.
+                    tap("Menu"); tap("Backup & recovery");
+                    awaitBackupView("Return to journal");
+                    ActivityMonitor duplicate = addMonitor(JournalActivity.class.getName(), null, false);
+                    tap("Return to journal");
+                    awaitBackupView("Menu");
+                    expect(duplicate.getHits() == 0 && !app.isFinishing(), "original journal retained");
+                    removeMonitor(duplicate);
+                }
+                else if ("reconnect-a".equals(phase)) {
+                    JSONObject before = AutomaticBackup.load(c);
+                    expect(!AutomaticBackup.hasAccess(c, before, 0) && AutomaticBackup.hasAccess(c, before, 1),
+                        "only A needs access");
+                    BackupActivity screen = (BackupActivity) startActivitySync(new Intent(c, BackupActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    tap("Reconnect file A");
+                    // This is an interactive rehearsal. Keep the real screen
+                    // available for retry or cancellation instead of killing
+                    // the app as soon as Android returns a picker result.
+                    long until = SystemClock.elapsedRealtime() + 600000;
+                    String previous = "";
+                    boolean accepted = false;
+                    while (SystemClock.elapsedRealtime() < until) {
+                        String[] visible = {"waiting"};
+                        ui(() -> {
+                            if (screen.isFinishing() || screen.isDestroyed()) visible[0] = "left";
+                            else if (named("File access restored. No backup was written.") != null) visible[0] = "matched";
+                            else if (named("Confirm backup location") != null) visible[0] = "review";
+                            else if (lookup(v -> v instanceof TextView &&
+                                    ((TextView)v).getText().toString().startsWith("You chose file B.")) != null) visible[0] = "other";
+                            else if (lookup(v -> v instanceof TextView &&
+                                    ((TextView)v).getText().toString().startsWith("Could not")) != null) visible[0] = "retry";
+                            else if (named("Authentication cancelled. Nothing changed.") != null ||
+                                    named("File selection cancelled. Nothing changed.") != null) visible[0] = "cancelled";
+                        });
+                        if (!previous.equals(visible[0])) {
+                            previous = visible[0];
+                            Bundle progress = new Bundle();
+                            progress.putString("selection", previous);
+                            sendStatus(0, progress);
+                        }
+                        if ("matched".equals(previous)) { accepted = true; break; }
+                        if ("left".equals(previous) || "cancelled".equals(previous)) break;
+                        SystemClock.sleep(400);
+                    }
+                    expect(accepted, "no selection confirmed");
+                    JSONObject after = AutomaticBackup.load(c);
+                    expect(AutomaticBackup.hasAccess(c, after, 0) && AutomaticBackup.hasAccess(c, after, 1),
+                        "both grants restored");
+                    for (String field : new String[]{"id","file1","hash0","hash1","last","verified","status"}) {
+                        expect(before.get(field).equals(after.get(field)), "reconnection preserves receipts");
+                    }
+                    checkDriveCopies(c, after);
+                    // Give the owner time to read the outcome before the QA session ends.
+                    long remaining = SystemClock.elapsedRealtime() + 30000;
+                    while (!screen.isDestroyed() && SystemClock.elapsedRealtime() < remaining) SystemClock.sleep(400);
+                }
                 else if ("reschedule".equals(phase)) {
                     JSONObject state = AutomaticBackup.load(c);
                     AutomaticBackup.scheduleDaily(c, state.getString("id"));
@@ -3331,6 +5737,26 @@ public final class LiveChecks extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            if (PERSONAL_QA.equals(c.getPackageName())) {
+                expect(c.checkSelfPermission("android.permission.INTERNET") != 0, "offline only");
+                data = new JournalData(c);
+                if ("screens".equals(phase)) checkPersonalScreens();
+                else if ("period-shortcuts".equals(phase)) checkPeriodShortcuts();
+                else if ("appointment".equals(phase)) {
+                    expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "fixture starts at journal");
+                    appointment(c);
+                } else if ("draft-restart".equals(phase)) verifyRestoredDrafts(c);
+                else if ("pdf".equals(phase)) {
+                    pdfEditor(c);
+                    PdfChecks.run(c);
+                } else {
+                    expect("replies".equals(phase) || "replies-restart".equals(phase), "known Personal phase");
+                    checkPersonalReplies(c, "replies-restart".equals(phase));
+                }
+                result.putString("checks", "Passed " + phase + " with " + steps + " checks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             boolean sandbox = offlineSandbox();
             if (!sandbox && !c.getPackageName().equals("au.equinoxsolstice.enchiridion.qacheck")) throw new AssertionError("unexpected test package");
             if (sandbox && c.checkSelfPermission("android.permission.INTERNET") == android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -3338,6 +5764,34 @@ public final class LiveChecks extends Instrumentation {
             data=new JournalData(c);
             if (PLAY_QA.equals(c.getPackageName())) {
                 expect(data.settings.edit().putBoolean("tourSeen", true).commit(), "skip tour for synthetic tests");
+                if ("draft-restart".equals(phase)) {
+                    verifyRestoredDrafts(c);
+                    result.putString("checks", "Passed restored draft after restart");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if ("onedrive-picker".equals(phase)) {
+                    DriveCheckActivity.receiveOneDrive(this, c, result, expectedDriveHash, expectedDriveName);
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if ("scheduled-picker".equals(phase)) {
+                    DriveCheckActivity.receiveScheduled(this, c, result, expectedDriveHash, expectedDriveName);
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if ("schedule-renewal".equals(phase)) {
+                    RotationRetryChecks.checkRenewal(c);
+                    result.putString("checks", "Passed missing, stale, changed and healthy schedule checks");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
+                if ("rotation-retry".equals(phase)) {
+                    RotationRetryChecks.run(c);
+                    result.putString("checks", "Passed offline retry, cancellation, fallback and both credentials");
+                    finish(Activity.RESULT_OK, result);
+                    return;
+                }
                 if ("acknowledge-fixture".equals(phase)) {
                     launch();
                     awaitBackupView("Open journal");
@@ -3348,20 +5802,20 @@ public final class LiveChecks extends Instrumentation {
                     finish(Activity.RESULT_OK, result);
                     return;
                 }
-                if (phase != null && phase.matches("transfer-(export|password|key|verify|interrupt|resume|fail|retry)")) {
+                if (phase != null && phase.matches("transfer-(export|password|key|verify|interrupt|resume|fail|retry|scheduled|scheduled-verify)")) {
                     ReplacementChecks.run(c, phase);
                     result.putString("checks", "Passed " + phase);
                     finish(Activity.RESULT_OK, result);
                     return;
                 }
-                if (phase != null && phase.matches("privacy-(setup|verify|idle|biometric)")) {
+                if (phase != null && phase.matches("privacy-(setup|verify|idle|biometric|fallback|wait|cancel)")) {
                     privacyPhase(c, result);
                     finish(Activity.RESULT_OK, result);
                     return;
                 }
                 // Run existing isolated tests against the same compiled API 36 application.
                 if ("pdf".equals(phase) || "sharing".equals(phase) || "year-history".equals(phase)
-                        || "single-recovery".equals(phase) || "multipart-recovery".equals(phase)) {
+                        || "late-recovery".equals(phase) || "single-recovery".equals(phase) || "multipart-recovery".equals(phase)) {
                     switch (phase) {
                         case "pdf": PdfChecks.run(c); break;
                         case "sharing": sharingDemo(); break;
@@ -3388,7 +5842,7 @@ public final class LiveChecks extends Instrumentation {
             if (PILOT_QA.equals(c.getPackageName()) && !java.util.Arrays.asList("first-day","day-reopen","discoveries","year-history").contains(phase))
                 throw new AssertionError("unexpected offline pilot phase");
             if ((START_QA.equals(c.getPackageName()) || PILOT_QA.equals(c.getPackageName()))
-                    && java.util.Arrays.asList("first-day","day-reopen","connection-recovery","quota-retry","reminders").contains(phase)) {
+                    && java.util.Arrays.asList("first-day","day-reopen","stop-review","connection-recovery","quota-retry","reminders","denied-reminders").contains(phase)) {
                 onboarding(c);result.putString("checks","Passed "+phase+" with "+steps+" checks and actions");
                 finish(Activity.RESULT_OK,result);return;
             }
@@ -3640,6 +6094,7 @@ public final class LiveChecks extends Instrumentation {
                 ReportDraft draft=ReportDraft.create("Fictional title","Private draft text");
                 expect(notes.edit().putString(draft.key,draft.json()).commit(),"seed synthetic report");
                 backupStores(backup,notes,options,replies);
+                BackupTestDocument.usePrivateDownloads(backup);
                 expect(JournalBackup.capture(notes,options,replies).hasJournalRecords(), "report drafts count for recovery");
                 tap("Moving to another phone or app");
                 awaitBackupView("Keep your original journal");
@@ -3662,7 +6117,8 @@ public final class LiveChecks extends Instrumentation {
                         if(Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()) || Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) {
                             pickerCalls[0]++;
                             if(!fileChosen[0])return new ActivityResult(Activity.RESULT_CANCELED,null);
-                            return new ActivityResult(Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://"+c.getPackageName()+".backup/fixture")));
+                            String name = Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) ? "occupied" : "manual";
+                            return new ActivityResult(Activity.RESULT_OK,new Intent().setData(android.net.Uri.parse("content://"+c.getPackageName()+".backup/"+name)));
                         }
                         return null;
                     }
@@ -3710,7 +6166,8 @@ public final class LiveChecks extends Instrumentation {
                     awaitBackupWork("Save without entries or reviews");
                     awaitBackupView("Check what you’re saving");
                     tap("Save without entries or reviews");
-                    awaitBackupWork("Backup saved and read back. Both unlock methods were checked before saving. Before changing phones, verify the file with your stored credentials. Keep the original phone until you compare the restored journal.");
+                    awaitBackupWork("Check file just saved");
+                    expect(pickerCalls[0] == 1, "only the cancelled read picker was opened");
                     tap("Check file just saved");awaitBackupView("Verify file");
                     type("Password or recovery key","Wrong synthetic password");tap("Verify file");
                     awaitBackupWork("Could not unlock or verify this file. Check the password or recovery key and try again. Nothing was restored.");
@@ -3750,7 +6207,7 @@ public final class LiveChecks extends Instrumentation {
                     awaitBackupView("Journal records, including drafts and reports\nIdentical: 0 · In file only: 0\nOn phone only: 0 · Changed: 1");
                     ui(()->expect(named("Restore on this phone")==null,"different report blocks restore"));
                     expect(empty.getString(draft.key,"").contains("Different report"),"preserve changed report");
-                    expect(new java.io.File(c.getCacheDir(),"qa-roundtrip.enc").delete(),"remove synthetic document");
+                    expect(new java.io.File(c.getCacheDir(),"qa-manual.enc").delete(),"remove synthetic document");
 
                 } finally { removeMonitor(monitor); }
                 result.putString("checks","Passed "+steps+" backup screen actions");finish(Activity.RESULT_OK,result); return;

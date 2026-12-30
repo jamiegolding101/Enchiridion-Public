@@ -1,6 +1,7 @@
 # Called by Build-Android.ps1 -PlayCandidate. Never sign a Play bundle with a debug key.
 param(
     [switch] $CommercialPreview,
+    [switch] $PersonalPreview,
     [Parameter(Mandatory=$true)][string] $Folder,
     [Parameter(Mandatory=$true)][string] $Jdk,
     [Parameter(Mandatory=$true)][string] $VersionCode,
@@ -36,7 +37,8 @@ if ((!$CommercialPreview -and !(Test-Path "$module\assets\fern.cer")) -or !(Test
 & "$Jdk\bin\jar.exe" --create --file "$Folder\base.zip" --no-manifest -C $module .
 if ($LASTEXITCODE) { throw 'Could not package the base module.' }
 $name = "Enchiridion-$VersionName-$VersionCode-UNSIGNED.aab"
-if ($CommercialPreview) { $name = "CommercialPreview-$name" }
+if ($PersonalPreview) { $name = "PersonalPreview-$name" }
+elseif ($CommercialPreview) { $name = "CommercialPreview-$name" }
 $bundle = Join-Path $Folder $name
 Invoke-BundleTool @('build-bundle',"--modules=$Folder\base.zip","--output=$bundle")
 Invoke-BundleTool @('validate',"--bundle=$bundle")
@@ -60,9 +62,7 @@ if ($activities.Count -ne $expectedActivities -or $exported.Count -ne 1 -or $exp
     (!$CommercialPreview -and $activities.name -notcontains 'au.equinoxsolstice.enchiridion.dev.FernWifiActivity')) { throw 'Check launcher and pilot activities.' }
 
 # Review additions to permissions and entry points before creating a new Play artifact.
-$allowed = @('INTERNET','ACCESS_NETWORK_STATE','USE_BIOMETRIC','POST_NOTIFICATIONS','RECEIVE_BOOT_COMPLETED')
-$expectedPermissions = @($allowed | ForEach-Object { "android.permission.$_" })
-if (Compare-Object $expectedPermissions @($manifest.manifest.'uses-permission'.name)) { throw 'Review permissions.' }
+& "$PSScriptRoot/Check-PlayPermissions.ps1" -Manifest $manifest -PersonalPreview:$PersonalPreview
 if ($app.service.permission -ne 'android.permission.BIND_JOB_SERVICE' -or $app.receiver.exported -ne 'false') {
     throw 'Check backup service and reminder receiver access.'
 }
@@ -71,7 +71,7 @@ try {
     foreach ($entry in $archive.Entries) {
         if ($entry.FullName -match '^base/assets/' -and
             $entry.FullName -notmatch '^base/assets/(fern\.cer$|com/tom_roush/)') { throw 'Unexpected packaged asset.' }
-        if ($entry.FullName -match '\.(jks|keystore|pfx|p12|dpapi|pem|key|sqlite|db|pdf)$') { throw 'Unexpected private file type.' }
+        if ($entry.FullName -match '\.(jks|keystore|pfx|p12|p8|dpapi|pem|key|sqlite|db|(?:db|sqlite)-(?:wal|shm|journal)|draft|enc|pdf)$') { throw 'Unexpected private file type.' }
     }
 } finally { $archive.Dispose() }
 

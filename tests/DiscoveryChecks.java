@@ -52,6 +52,73 @@ public final class DiscoveryChecks {
         boolean refused=false;
         try { sparse.interpretation(); } catch (IllegalStateException expected) { refused=true; }
         check(refused,"no AI request from insufficient evidence");
+        // Four matched pairs per group in the first half and three in the second.
+        // The overall result favours longer sleep even though the later group reverses.
+        sleep.clear();
+        mood.clear();
+        for (int i = 0; i < 14; i++) {
+            LocalDate day = start.plusDays(i);
+            boolean longer = i % 2 == 1;
+            sleep.put(day, longer ? 8d : 6d);
+            mood.put(day, longer == (i < 8) ? 5d : 1d);
+        }
+        Discovery mixed = new Discovery(Discovery.Kind.SLEEP,start,start.plusDays(15),sleep,mood);
+        check(mixed.direction == 1 && mixed.reversesOverTime(), "earlier and later results disagree");
+        check(mixed.interpretation().contains(mixed.reversalNote()), "explain reversal without exposing dates");
+        check(!longRun.reversesOverTime(), "stable multi-year result");
+        mood.remove(start.plusDays(13));
+        check(!new Discovery(Discovery.Kind.SLEEP,start,start.plusDays(15),sleep,mood).reversesOverTime(),
+            "no reversal claim when a subgroup is too small");
+        // Ten calendar years with just six observations. A displayed percentage
+        // or AI prompt must not silently shorten the denominator to the logged days.
+        LocalDate last = start.plusYears(10).minusDays(1);
+        sleep.clear();
+        mood.clear();
+        for (int i = 0; i < 6; i++) {
+            LocalDate day = start.plusYears(i);
+            sleep.put(day, i < 3 ? 6d : 8d);
+            mood.put(day, i < 3 ? 2d : 4d);
+        }
+        sleep.put(last, Double.NaN);
+        mood.put(last, 4d);
+        Discovery decade = new Discovery(Discovery.Kind.SLEEP, start, last, sleep, mood);
+        check(decade.pairs.size() == 6 && decade.possible == 3653, "leap years and missing data");
+        check(decade.interpretation().contains("6 of 3653 possible pairs"), "coverage in AI preview");
+        check(!decade.reversesOverTime(), "no inferred reversal in empty years");
+        check(decade.interpretation().contains("3647 possible pairs are missing"), "sparse evidence is explicit");
+        check(next.coverageNote().startsWith("1 possible pair is missing"), "single missing pair");
+        check(longRun.coverageNote().isEmpty(), "complete coverage");
+        // Malformed imported readings must never create a comparison or an AI prompt.
+        sleep.put(start, -2d);
+        mood.put(start.plusYears(1), 6d);
+        Discovery damaged = new Discovery(Discovery.Kind.SLEEP, start, last, sleep, mood);
+        check(damaged.pairs.size() == 4 && damaged.direction == 0, "invalid sleep and mood are missing");
+        check(damaged.coverageNote().startsWith("3649 "), "bad data stays in the coverage denominator");
+        // Give every next day a valid mood, isolating the two missing contacts.
+        for (int day = 1; day <= 7; day++) mood.put(start.plusDays(day), 3.5d);
+        social.put(start, 2d);
+        social.put(start.plusDays(1), null);
+        check(new Discovery(Discovery.Kind.CONTACT, start, end, social, mood).pairs.size() == 5,
+            "only explicit zero and one are contact readings");
+        // A pooled tie can hide a complete reversal. The 13th date supplies
+        // energy for the last exercise day, never a new exercise pair.
+        minutes.clear();
+        ratings.clear();
+        for (int i = 0; i < 12; i++) {
+            boolean active = i % 2 == 1;
+            minutes.put(start.plusDays(i), active ? 30d : 0d);
+            ratings.put(start.plusDays(i + 1), active == (i < 6) ? 8d : 3d);
+        }
+        Discovery tie = new Discovery(Discovery.Kind.MOVEMENT, start, start.plusDays(12), minutes, ratings);
+        check(tie.direction == 0 && tie.reversesOverTime(), "opposite halves despite equal overall medians");
+        check(tie.reversal.earlier.lowRating == 3 && tie.reversal.earlier.highRating == 8, "earlier energy");
+        check(tie.reversal.later.lowRating == 8 && tie.reversal.later.highRating == 3, "later energy");
+        check(tie.reversal.later.highCount == 3 && tie.reversal.earlier.lowCount == 3, "lagged counts");
+        check(mixed.reversal.earlier.highCount == 4 && mixed.reversal.later.highCount == 3, "unequal halves");
+        check(!mixed.interpretation().contains(start.toString()), "local dates stay out of the request");
+        ratings.remove(start.plusDays(12));
+        check(!new Discovery(Discovery.Kind.MOVEMENT, start, start.plusDays(12), minutes, ratings)
+            .reversesOverTime(), "incomplete later group");
         System.out.println("PASS " + checks + " discovery checks");
     }
 }

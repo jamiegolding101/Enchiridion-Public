@@ -284,6 +284,12 @@ public final class FernWifiActivity extends Activity {
             label("Waiting for Sam to suggest a goal. Progress stays private until you choose to share it.", 15);
             return;
         }
+        // Keep the old goal readable but remove decisions that can no longer be accepted.
+        if (goal.optBoolean("reviewDue")) {
+            panel("Version " + goal.getInt("version") + " · Closed\n" + goal.getString("text"), 16);
+            label("Review due. Progress is private. A new proposal needs your agreement.", 15);
+            return;
+        }
         panel("Version " + goal.getInt("version") + " · Review " +
             localDate(goal.getLong("review"), "d MMM yyyy") + "\n" + goal.getString("text"), 16);
         switch (goal.getString("status")) {

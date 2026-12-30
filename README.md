@@ -18,11 +18,17 @@
 Enchiridion opens to today’s page. Set a small goal, log a meal or a mood, and write as much or as little as you like. As the days add up, use **Insights** to explore questions like “How did my energy change after days when I exercised?” Open the dates behind a pattern to see what fits and what doesn’t.
 
 > [!IMPORTANT]
-> **Android 0.99 (build 67) is available for testing from source.** There’s no public APK or iPhone download here. Use made-up entries on a fresh test device or emulator. Keep your personal journal separate.
+> **Android 0.99 · Build 108**
+>
+> [Build the app for manual testing](docs/TESTING.md#run-on-android) or [download the offline test APK](https://github.com/jamiegolding101/Enchiridion-Public/releases/tag/android-0.99-108). The APK runs automated checks through ADB and **has no launcher icon**. Use fictional entries on a fresh emulator or spare test device.
+
+## What changed in search
+
+In **Menu → Search**, choose **Last 7 days** or **Last 30 days**. The date range stays visible when you close the date controls. **Clear filters** keeps your search words. For long lists, you can change pages from either end of the results. Focus moves to the new range so you can see where you are.
 
 ## Try your first entry
 
-[Build the Android app](docs/TESTING.md#run-on-android) or use a test build supplied by the organiser. You can do this whole check offline, without signing in.
+[Build the Android app](docs/TESTING.md#run-on-android) for manual testing. The [offline APK instructions](docs/TESTING.md#run-the-offline-test-apk) cover automated testing. You can do this whole check offline, without signing in.
 
 1. In **Quick log**, record a pretend breakfast and choose a mood.
 2. In **Daily reflection → Free writing**, type “I spotted a blue kite.” Wait for **Saved on this phone**.

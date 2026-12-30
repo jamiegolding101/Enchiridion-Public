@@ -302,30 +302,61 @@ class ChatGptPlanClient {
         if (cancelled.getAsBoolean()) throw new Failure("cancelled");
         String status = response.optString("status");
         note(diagnostics, "terminal_status", status.isEmpty() ? "absent" : status.equals("completed") ? "completed" : "other");
-        if (response.has("status") && !status.equals("completed")) throw new Failure("invalid_response", "terminal_status");
-        JSONArray output = response.optJSONArray("output");
-        note(diagnostics, "completed_output_items", output == null ? 0 : output.length());
-        StringBuilder text = new StringBuilder();
-        if (output != null) for (int i = 0; i < output.length(); i++) {
-            JSONObject item = output.getJSONObject(i);
-            if (!"message".equals(item.optString("type"))) continue;
-            JSONArray content = item.getJSONArray("content");
-            for (int j = 0; j < content.length(); j++) {
-                JSONObject part = content.getJSONObject(j);
-                if ("output_text".equals(part.optString("type"))) {
-                    if (text.length() > 0) text.append('\n'); text.append(part.getString("text"));
-                }
-            }
+        if (!"completed".equals(status) || !response.isNull("error")) {
+            throw new Failure("invalid_response", "terminal_status");
         }
-        // Some streams provide text in delta/done events and only metadata in
-        // the terminal response. Completion is still mandatory for this text.
-        String result = text.length() == 0 ? accumulated : text.toString();
+        JSONArray output = response.optJSONArray("output");
+        if (response.has("output") && output == null) throw new Failure("invalid_response", "terminal_output");
+        note(diagnostics, "completed_output_items", output == null ? 0 : output.length());
+
+        // Android accepts a completion containing only metadata. Once the provider
+        // supplies final items, never substitute the draft for refused or invalid text.
+        boolean metadataOnly = output == null || output.length() == 0;
+        String result = metadataOnly ? accumulated : finalMessageText(output);
         note(diagnostics, "completed_text_characters", result.length());
         if (result.trim().isEmpty()) throw new Failure("invalid_response", "empty_completed_output");
         if (result.length() > 24_000) throw new Failure("invalid_response", "response_too_large");
         if (cancelled.getAsBoolean()) throw new Failure("cancelled");
         return result;
     }
+    private static String finalMessageText(JSONArray output) throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < output.length(); i++) {
+            JSONObject item = output.optJSONObject(i);
+            if (item == null || !(item.opt("type") instanceof String)) throw new Failure("invalid_response");
+            if (!"message".equals(item.optString("type"))) continue;
+            // A user message echoed by the service is not an assistant reply.
+            if (item.has("role") && !"assistant".equals(item.opt("role"))) {
+                throw new Failure("invalid_response", "unexpected_role");
+            }
+            if (item.has("status") && !"completed".equals(item.optString("status"))) {
+                throw new Failure("invalid_response", "terminal_status");
+            }
+            JSONArray content = item.optJSONArray("content");
+            if (content == null || content.length() == 0) throw new Failure("invalid_response");
+            for (int j = 0; j < content.length(); j++) {
+                JSONObject part = content.optJSONObject(j);
+                if (part == null || !"output_text".equals(part.optString("type"))
+                        || !(part.opt("text") instanceof String)) throw new Failure("invalid_response");
+                if (text.length() > 0) text.append('\n');
+                text.append(part.getString("text"));
+            }
+        }
+        return text.toString();
+    }
+
+    // Missing indices represent the first part. A malformed index must never
+    // overwrite that part or merge two separate pieces of a response.
+    private static int streamIndex(JSONObject event, String key) throws Failure {
+        if (!event.has(key)) return 0;
+        Object raw = event.opt(key);
+        if (!(raw instanceof Number)) throw new Failure("invalid_response", "invalid_text_index");
+        double index = ((Number) raw).doubleValue();
+        if (!Double.isFinite(index) || index < 0 || index > 255 || index != Math.rint(index))
+            throw new Failure("invalid_response", "invalid_text_index");
+        return (int) index;
+    }
+
     static String completedText(Reader input, BooleanSupplier cancelled, JSONObject diagnostics) throws Exception {
         // readLine itself can allocate an unbounded line, so enforce limits while reading.
         StringBuilder line = new StringBuilder(), data = new StringBuilder();
@@ -341,22 +372,28 @@ class ChatGptPlanClient {
             if (value.isEmpty()) {
                 if (data.length() == 0) continue;
                 String payload = data.toString(); data.setLength(0);
-                if ("[DONE]".equals(payload)) continue;
+                if ("[DONE]".equals(payload)) throw new Failure("interrupted_stream");
                 JSONObject event = new JSONObject(payload);
+                if (!(event.opt("type") instanceof String)) throw new Failure("invalid_response");
                 String type = event.optString("type");
+                if (type.equals("response.refusal.delta") || type.equals("response.refusal.done"))
+                    throw new Failure("invalid_response");
+                if (type.equals("response.cancelled")) throw new Failure("interrupted_stream");
                 if (java.util.Arrays.asList("response.output_text.delta", "response.output_text.done", "response.completed", "response.failed", "response.incomplete", "error").contains(type)) note(diagnostics, "last_event", type);
                 if (type.equals("response.failed") || type.equals("response.incomplete") || type.equals("error")) {
                     throw responseFailure(event);
                 }
                 if (type.equals("response.output_text.delta") || type.equals("response.output_text.done")) {
-                    int outputIndex = event.optInt("output_index", 0), contentIndex = event.optInt("content_index", 0);
-                    if (outputIndex < 0 || outputIndex > 255 || contentIndex < 0 || contentIndex > 255) throw new Failure("invalid_response", "invalid_text_index");
+                    int outputIndex = streamIndex(event, "output_index");
+                    int contentIndex = streamIndex(event, "content_index");
                     java.util.SortedMap<Integer, StringBuilder> parts = textParts.get(outputIndex);
                     if (parts == null) { parts = new java.util.TreeMap<>(); textParts.put(outputIndex, parts); }
                     StringBuilder text = parts.get(contentIndex);
                     if (text == null) { text = new StringBuilder(); parts.put(contentIndex, text); }
                     if (type.equals("response.output_text.done")) { textLength -= text.length(); text.setLength(0); }
-                    String addition = event.getString(type.endsWith(".delta") ? "delta" : "text");
+                    Object fragment = event.opt(type.endsWith(".delta") ? "delta" : "text");
+                    if (!(fragment instanceof String)) throw new Failure("invalid_response");
+                    String addition = (String) fragment;
                     textLength += addition.length();
                     if (textLength > 24_000) throw new Failure("invalid_response", "response_too_large");
                     text.append(addition); note(diagnostics, "stream_text_characters", textLength);

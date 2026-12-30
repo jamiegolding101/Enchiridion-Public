@@ -10,14 +10,21 @@ try {
     $required = @('JournalActivity','BackupActivity','PatientPdf','AutomaticBackup','JournalReminders')
     $classes = 'Lau/equinoxsolstice/enchiridion/dev/'
     foreach ($entry in $archive.Entries) {
-        if ($entry.FullName -match '\.(cer|p12|pem|jks|key|db|sqlite|dpapi|keystore|apk)$') {
-            throw "Unexpected file in preview: $($entry.FullName)"
+        # Also reject named app stores. JSON and XML remain valid for ordinary resources.
+        $privateStore = '(^|/)(native-journal\.xml|journal-settings\.xml|privacy\.xml|ai-summaries\.xml|scheduled-backup\.json|summaries\.json|(?:week-|month-|quarter-|year-)?\d{4}-\d\d-\d\d\.json|reports/[0-9a-f-]{36}\.json)$'
+        # Include temporary copies from an interrupted write and Windows
+        # separators from archive tools. Match the original filename too.
+        $entryName = $entry.FullName.Replace('\','/')
+        $originalName = $entryName -replace '(?:\.(?:tmp|part|partial|new))+$',''
+        if ($originalName -match $privateStore -or
+            $originalName -match '\.(cer|p8|p12|pem|jks|key|draft|enc|db|sqlite|sqlite3|(?:db|sqlite|sqlite3)-(?:wal|shm|journal)|dpapi|keystore|pdf|apks|xapk|apk|aab|ipa|pfx|bak)$') {
+            throw 'Unexpected private or non-release file in preview.'
         }
-        if ($entry.FullName -notmatch '/dex/[^/]+\.dex$') { continue }
+        if ($entryName -notmatch '/dex/[^/]+\.dex$') { continue }
         # Class descriptors are ASCII strings in every Android bytecode file.
         $reader = [IO.StreamReader]::new($entry.Open(), [Text.Encoding]::ASCII)
         try { $code = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($code -match ($classes + '(Fern|ReportAccess|ReportInvitation|SharingDemo|LiveChecks|OwnerPilot|BackupTestDocument)') -or $code.Contains('fern.cer')) {
+        if ($code -match ($classes + '(Fern|ReportAccess|ReportInvitation|SharingDemo|LiveChecks|PdfChecks|PdfPickerChecks|RotationRetryChecks|BackendChecks|BackupChecks|ConnectionProtocolChecks|CredentialStoreChecks|ChatGptProtocolChecks|FieldFiles|FieldChecks|MigrationChecks|ReplacementChecks|DriveCheckActivity|OwnerPilot|BackupTestDocument|AccountRecoveryActivity|ChatGptConnectionCheck|SharingReviewActivity|TrendJournal|UpgradeChecks)') -or $code.Contains('fern.cer')) {
             throw 'Trial or test code is present. Keep this build out of release preparation.'
         }
         $required = @($required | Where-Object { !$code.Contains($classes + $_ + ';') })

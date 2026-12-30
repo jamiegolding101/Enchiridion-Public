@@ -30,6 +30,7 @@ final class Discovery {
     final boolean exception, enough, separated;
     final int direction;
     final long possible;
+    final Reversal reversal;
     final Kind kind;
     final LocalDate start, end;
 
@@ -38,11 +39,11 @@ final class Discovery {
         this.kind=kind; this.start=start; this.end=end;
         possible=end.toEpochDay()-start.toEpochDay()+1-kind.lag;
         for (Map.Entry<LocalDate, Double> item : inputs.subMap(start, true, end, true).entrySet()) {
-            LocalDate day = item.getKey(), target = day.plusDays(kind.lag);
-            if (target.isAfter(end)) break;
-            Double rating = outcomes.get(target);
-            if (rating != null && Double.isFinite(rating) && Double.isFinite(item.getValue()))
-                pairs.add(new Pair(day, item.getValue(), rating));
+            LocalDate day = item.getKey();
+            if (kind.lag == 1 && day.equals(end)) break;
+            Double amount = item.getValue(), rating = outcomes.get(day.plusDays(kind.lag));
+            if (usable(kind.input, amount) && usable(kind.outcome, rating))
+                pairs.add(new Pair(day, amount, rating));
         }
         List<Pair> sorted = new ArrayList<>(pairs);
         sorted.sort(Comparator.comparingDouble(p -> p.amount));
@@ -62,6 +63,77 @@ final class Discovery {
         lowExample = direction == 0 ? null : Collections.max(low, order);
         highExample = direction == 0 ? null : Collections.min(high, order);
         exception = direction != 0 && order.compare(lowExample, highExample) >= 0;
+        reversal = findReversal();
+    }
+
+    // Imported values may predate validation. Keep zero durations and fractional
+    // daily averages, but never count an impossible rating as evidence.
+    static boolean usable(String tracker, Double value) {
+        if (value == null || !Double.isFinite(value)) return false;
+        switch (tracker) {
+            case "Mood": return value >= 1 && value <= 5;
+            case "Energy": return value >= 1 && value <= 10;
+            case "Socialising": return value == 0 || value == 1;
+            case "Sleep":
+            case "Exercise": return value >= 0;
+            default: return true;
+        }
+    }
+
+    // Keep the same duration groups in both halves. Re-splitting each half by
+    // duration would compare different definitions of "longer" and "shorter".
+    private Reversal findReversal() {
+        if (!separated || pairs.size() < 12) return null;
+        // Use eligible input dates. A next-day rating can fall on the final day.
+        LocalDate midpoint = start.plusDays(possible / 2);
+        Half earlier = compareHalf(midpoint, true);
+        if (earlier == null) return null;
+        Half later = compareHalf(midpoint, false);
+        if (later == null || earlier.direction == later.direction) return null;
+        return new Reversal(earlier, later);
+    }
+
+    private Half compareHalf(LocalDate midpoint, boolean earlier) {
+        List<Pair> smaller = new ArrayList<>(), larger = new ArrayList<>();
+        for (Pair pair : low) if (pair.day.isBefore(midpoint) == earlier) smaller.add(pair);
+        for (Pair pair : high) if (pair.day.isBefore(midpoint) == earlier) larger.add(pair);
+        if (smaller.size() < 3 || larger.size() < 3) return null;
+        if (median(larger, false) - median(smaller, false) < kind.inputGap) return null;
+        double smallRating = median(smaller, true);
+        double largeRating = median(larger, true);
+        if (Math.abs(largeRating - smallRating) < kind.ratingGap) return null;
+        return new Half(smallRating, largeRating, smaller.size(), larger.size());
+    }
+
+    // Keep only the summaries needed to explain a change on the phone.
+    static final class Half {
+        final double lowRating, highRating;
+        final int lowCount, highCount, direction;
+
+        Half(double lowRating, double highRating, int lowCount, int highCount) {
+            this.lowRating = lowRating;
+            this.highRating = highRating;
+            this.lowCount = lowCount;
+            this.highCount = highCount;
+            direction = highRating > lowRating ? 1 : -1;
+        }
+    }
+
+    static final class Reversal {
+        final Half earlier, later;
+
+        Reversal(Half earlier, Half later) {
+            this.earlier = earlier;
+            this.later = later;
+        }
+    }
+
+    boolean reversesOverTime() {
+        return reversal != null;
+    }
+
+    String reversalNote() {
+        return "The median differences point in opposite directions in the first and second halves of this period.";
     }
 
     private static double median(List<Pair> rows, boolean rating) {
@@ -75,7 +147,16 @@ final class Discovery {
         return kind == Kind.SLEEP ? (upper ? "Longer sleep" : "Shorter sleep") : (upper ? "More exercise" : "Less exercise");
     }
 
+    // Show the number of missing pairs, even when the medians look convincing.
+    String coverageNote() {
+        long missing = possible - pairs.size();
+        if (missing <= 0) return "";
+        return missing + (missing == 1 ? " possible pair is missing." : " possible pairs are missing.")
+            + " Days without both readings are excluded, so the pattern may differ on unlogged days.";
+    }
+
     String headline() {
+        if (reversesOverTime()) return kind.title + " · Mixed results";
         if (!enough) return "Not enough matched logs";
         if (!separated) return "Groups too similar";
         if (direction == 0) return "No clear difference";
@@ -101,6 +182,8 @@ final class Discovery {
             + (kind == Kind.MOVEMENT ? 10 : 5) + ".\n"
             + groupName(false) + ": " + low.size() + " pairs, median " + lowMedian + ".\n"
             + groupName(true) + ": " + high.size() + " pairs, median " + highMedian + ".\n"
+            + (coverageNote().isEmpty() ? "" : coverageNote() + " ")
+            + (reversesOverTime() ? reversalNote() + " " : "")
             + (exception ? "The rating ranges overlap or touch. Not every pair fits the pattern."
                 : "The logged rating ranges do not overlap in this sample.");
     }

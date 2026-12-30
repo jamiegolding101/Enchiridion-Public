@@ -26,7 +26,7 @@ final class OfflineInsights {
             for (String key : keys) {
                 double n = key.equals("Food") ? value(entry, key, "Meal") + value(entry, key, "Snack")
                     : value(entry, key, "");
-                if (Double.isFinite(n)) series.get(key).put(day, n);
+                if (Discovery.usable(key, n)) series.get(key).put(day, n);
             }
         }
         series.values().removeIf(Map::isEmpty);

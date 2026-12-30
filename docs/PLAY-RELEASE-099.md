@@ -1,6 +1,6 @@
 # Enchiridion 0.99 (67) · Decision on version 1.0
 
-**Hold public release.** Build 67 is an unsigned Android review candidate. The 0.96 recovery work, 0.97 practitioner work and 0.98 iPhone work are development milestones. Only 0.96 and 0.99 were packaged in this round. Production approvals remain open on the [roadmap](ROADMAP-099.md).
+**Production release remains on hold.** [Build 108](TESTING.md) is a separate Android test prerelease. Build 67 is an unsigned Android review candidate. The 0.96 recovery work, 0.97 practitioner work and 0.98 iPhone work are development milestones. Only 0.96 and 0.99 were packaged in this round. Production approvals remain open on the [roadmap](ROADMAP-099.md).
 
 ## Changes since 0.95
 

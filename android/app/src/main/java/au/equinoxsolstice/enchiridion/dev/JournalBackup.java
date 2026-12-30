@@ -124,6 +124,19 @@ final class JournalBackup {
         final EnumSet<Part> missing=EnumSet.noneOf(Part.class);
         final EnumSet<Part> different=EnumSet.noneOf(Part.class);
         private boolean busy;
+        // Keep identifiers in memory only. Counts alone cannot detect two dates trading places.
+        private final Set<String> missingKeys = new HashSet<>();
+        private final JournalBackup source;
+
+        private Review(JournalBackup source) {
+            this.source = source;
+        }
+
+        private boolean samePlan(Review current) {
+            return source == current.source && result() == Comparison.MISSING
+                && current.result() == Comparison.MISSING
+                && missing.equals(current.missing) && missingKeys.equals(current.missingKeys);
+        }
         private int matchingRecords, onlyOnPhone, onlyInFile, changedRecords;
 
         // A saved note and an unsaved draft are separate records. Do not include their dates or contents.
@@ -164,6 +177,7 @@ final class JournalBackup {
             for (Iterator<String> it=backup.keys();it.hasNext();) {
                 String key=it.next();
                 if (!current.containsKey(key)) {
+                    missingKeys.add((preferences ? "setting:" : "note:") + key);
                     if (!preferences) onlyInFile++;
                     missing.add(preferences ? Part.SETTINGS : Part.note(key));
                 }
@@ -173,7 +187,7 @@ final class JournalBackup {
 
     Review review(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) {
         if (!JournalData.writing.compareAndSet(false,true)) {
-            Review review=new Review();
+            Review review=new Review(this);
             review.busy=true;
             return review;
         }
@@ -182,7 +196,7 @@ final class JournalBackup {
     }
 
     private Review inspect(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) {
-        Review review=new Review();
+        Review review=new Review(this);
         review.compareValues(notes,journal.getAll(),false);
         review.compareValues(settings,prefs.getAll(),true);
         String existing=ai.getString("summaries","[]");
@@ -237,9 +251,16 @@ final class JournalBackup {
         }
     }
     void restore(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai) throws Exception {
+        restore(journal, prefs, ai, null);
+    }
+
+    void restore(SharedPreferences journal, SharedPreferences prefs, SharedPreferences ai, Review approved) throws Exception {
         if (!JournalData.writing.compareAndSet(false,true)) throw new Conflict();
         try {
-            checkTarget(journal,prefs,ai);
+            // Check under the write lock before adding anything, including settings.
+            // A deletion since preview must never silently become another restore request.
+            Review current = inspect(journal, prefs, ai);
+            if (!current.different.isEmpty() || (approved != null && !approved.samePlan(current))) throw new Conflict();
             writeValues(prefs,settings);
             checkTarget(journal,prefs,ai,Stage.SETTINGS);
             JSONObject pending=new JSONObject();
