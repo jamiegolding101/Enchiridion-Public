@@ -1,5 +1,7 @@
 # Enchiridion 0.41 | Offline Android trial
 
+> Historical document. See [current project status](PROJECT-STATUS.md) for the latest build, test results and open work.
+
 Thank you for trying the journal. Participation is optional. Stop at any point. Use only fictional information, including names and dates. No ChatGPT account or payment is needed. The offline app has no internet permission. You can still use Android to export or share data, so please avoid sending files or reports during this trial.
 
 ## First session

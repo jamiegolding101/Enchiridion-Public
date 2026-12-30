@@ -1,5 +1,7 @@
 # Enchiridion development notes
 
+> Historical document. See [current project status](PROJECT-STATUS.md) for the latest build, test results and open work.
+
 [Back to Enchiridion](../README.md) · [Current testing guide](TESTING.md)
 
 > [!NOTE]

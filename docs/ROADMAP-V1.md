@@ -1,5 +1,7 @@
 # Enchiridion | From 0.32 to 1.0
 
+> Historical document. See [current project status](PROJECT-STATUS.md) for the latest build, test results and open work.
+
 Draft • 21 December 2026 • Proposed milestones, not dates or approval to launch. Versions are checkpoints; use patch releases for defects. Keep the Android patient journal first. Arrange iPhone hardware and a tester now, without holding up Android.
 
 **What counts as finished?** A patient can start without help, protect and recover years of writing, understand a pattern and prepare a useful report without surrendering their phone. A verified practitioner can work with only what the patient approved. The invited pilot is an earlier milestone, not commercial 1.0.

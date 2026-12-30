@@ -2,7 +2,9 @@
 
 **Android 0.99 · Build 108 is available for testing. Commercial launch remains on hold.**
 
-[Try the journal from source or run the offline test APK](TESTING.md). Build 108 adds date shortcuts and navigation at both ends of long search results. Remaining Android checks include screen reader feedback, screen lock during PDF preparation, external PDF handoff and independent beta testing.
+[Current project status](PROJECT-STATUS.md) · [Install the phone APK](TESTING.md#install-on-a-phone) · [Automated checks](TESTING.md#run-the-offline-test-apk)
+
+Build 108 adds date shortcuts and navigation at both ends of long search results. Remaining Android checks include screen reader feedback, screen lock during PDF preparation, external PDF handoff and independent beta testing.
 
 Build 67 was the earlier commercial review candidate. The [release record](PLAY-RELEASE-099.md) distinguishes the commercial preview from the all-feature rehearsal. Earlier evidence below does not certify a new build.
 

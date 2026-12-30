@@ -4,7 +4,15 @@
 
 **Android 0.99 · Build 108 · Android 8.0 or later**
 
-Use a fresh emulator or a spare test device with made-up data. To try the journal by hand, build the debug app below. To run automated search checks, [use the offline test APK](#run-the-offline-test-apk). The ZIP under **Code** contains source files.
+## Install on a phone
+
+1. On Android, download [Enchiridion-108-Android.apk](https://github.com/jamiegolding101/Enchiridion-Public/releases/download/android-0.99-108/Enchiridion-108-Android.apk). The other APK on the release page is for automation. The source ZIP contains code.
+2. Tap the file in Downloads. Choose **Install**, then **Open**. Stop if Android warns about the file or offers to replace an existing journal. Keep the current app and its data intact.
+3. Open **Enchiridion (Offline 0.99)** from your apps and [try a day offline](#try-a-day-offline) using fictional entries. No ADB, computer or account is required.
+
+This prerelease uses the development signing key. Its package is `au.equinoxsolstice.enchiridion.offlinepilot`. It is separate from Owner and the automated companion. It has no internet permission or scheduled backups. It can still export files through Android. Avoid using real journal data.
+
+For developers, the phone APK was built from the [build 108 source](https://github.com/jamiegolding101/Enchiridion-Public/tree/android-0.99-108) with `./scripts/Build-Android.ps1 -OfflinePilot`. The Android Studio instructions below produce a different debug variant.
 
 ## Run on Android
 
@@ -38,7 +46,7 @@ If a save warning appears, keep the screen open and tap the warning to retry. If
 
 ## Run the offline test APK
 
-[Download the build 108 APK](https://github.com/jamiegolding101/Enchiridion-Public/releases/tag/android-0.99-108). This debug-signed companion has no launcher icon or internet permission. It runs automated checks through Android Debug Bridge (ADB). Its package is `au.equinoxsolstice.enchiridion.personal.journalqa`, separate from the debug app above.
+[Download the automated companion](https://github.com/jamiegolding101/Enchiridion-Public/releases/download/android-0.99-108/Enchiridion-build-108-offline-companion.apk). This debug-signed companion has no launcher icon or internet permission. It runs automated checks through Android Debug Bridge (ADB). Its package is `au.equinoxsolstice.enchiridion.personal.journalqa`, separate from the debug app above.
 
 Use Android Platform Tools with one fresh test device or emulator. Keep the screen awake and unlocked. In the download folder, run the first command. If installation fails, stop and use a fresh emulator. Otherwise, run the second command.
 
